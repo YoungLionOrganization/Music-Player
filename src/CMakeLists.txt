@@ -32,8 +32,12 @@ foreach(component App PlayerShell Visualizer)
     set_source_files_properties("${file}" PROPERTIES QT_RESOURCE_ALIAS "${component}.qml")
     list(APPEND qml_files "${file}")
 endforeach()
+# Qt's generated cache paths for source files above this directory are incompatible with MSBuild.
+if(MSVC)
+    set(qml_cache_option NO_CACHEGEN)
+endif()
 qt_add_qml_module(MusicPlayerApp URI MusicPlayer RESOURCE_PREFIX /qt/qml
-    QML_FILES ${qml_files})
+    ${qml_cache_option} QML_FILES ${qml_files})
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_sources(MusicPlayerApp PRIVATE Mpris.cpp Mpris.h)
