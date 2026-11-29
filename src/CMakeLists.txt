@@ -10,9 +10,15 @@ if(APPLE)
         MACOSX_BUNDLE_SHORT_VERSION_STRING "${MUSICPLAYER_RELEASE}")
 endif()
 if(ANDROID)
+    string(REPLACE "." ";" android_version_parts "${MUSICPLAYER_RELEASE}")
+    list(GET android_version_parts 0 android_major)
+    list(GET android_version_parts 1 android_minor)
+    list(GET android_version_parts 2 android_patch)
+    math(EXPR android_version_code "${android_major} * 1000000 + ${android_minor} * 1000 + ${android_patch}")
     set_target_properties(MusicPlayerApp PROPERTIES
         QT_ANDROID_APP_NAME "YoungLion Music Player"
         QT_ANDROID_PACKAGE_NAME xyz.younglion.musicplayer
+        QT_ANDROID_VERSION_CODE "${android_version_code}"
         QT_ANDROID_VERSION_NAME "${MUSICPLAYER_RELEASE}")
 endif()
 target_include_directories(MusicPlayerApp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${app_root}/sdk")
