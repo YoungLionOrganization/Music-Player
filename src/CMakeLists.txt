@@ -1,0 +1,44 @@
+set(app_root "${CMAKE_CURRENT_SOURCE_DIR}/..")
+qt_add_executable(MusicPlayerApp MANUAL_FINALIZATION
+    "${app_root}/App/main.cpp" Player.cpp Player.h Plugins.cpp Plugins.h)
+set_target_properties(MusicPlayerApp PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+target_compile_definitions(MusicPlayerApp PRIVATE MUSICPLAYER_RELEASE="${MUSICPLAYER_RELEASE}")
+if(APPLE)
+    set_target_properties(MusicPlayerApp PROPERTIES MACOSX_BUNDLE TRUE
+        MACOSX_BUNDLE_GUI_IDENTIFIER xyz.younglion.musicplayer
+        MACOSX_BUNDLE_BUNDLE_NAME "YoungLion Music Player"
+        MACOSX_BUNDLE_SHORT_VERSION_STRING "${MUSICPLAYER_RELEASE}")
+endif()
+if(ANDROID)
+    set_target_properties(MusicPlayerApp PROPERTIES
+        QT_ANDROID_APP_NAME "YoungLion Music Player"
+        QT_ANDROID_PACKAGE_NAME xyz.younglion.musicplayer
+        QT_ANDROID_VERSION_NAME "${MUSICPLAYER_RELEASE}")
+endif()
+target_include_directories(MusicPlayerApp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${app_root}/sdk")
+target_link_libraries(MusicPlayerApp PRIVATE Qt6::Quick Qt6::QuickControls2 Qt6::Multimedia Qt6::Sql DefaultAppearance)
+
+set(branding "${app_root}/MusicPlayer/Constants.qml")
+set_source_files_properties("${branding}" PROPERTIES QT_QML_SINGLETON_TYPE TRUE QT_RESOURCE_ALIAS Constants.qml)
+set(qml_files "${branding}")
+foreach(component App PlayerShell Visualizer)
+    set(file "${app_root}/MusicPlayerContent/${component}.qml")
+    set_source_files_properties("${file}" PROPERTIES QT_RESOURCE_ALIAS "${component}.qml")
+    list(APPEND qml_files "${file}")
+endforeach()
+qt_add_qml_module(MusicPlayerApp URI MusicPlayer RESOURCE_PREFIX /qt/qml
+    QML_FILES ${qml_files})
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_sources(MusicPlayerApp PRIVATE Mpris.cpp Mpris.h)
+    target_link_libraries(MusicPlayerApp PRIVATE Qt6::DBus)
+    target_compile_definitions(MusicPlayerApp PRIVATE MUSICPLAYER_MPRIS)
+endif()
+
+if(NOT ANDROID AND NOT IOS)
+    target_sources(MusicPlayerApp PRIVATE Catalog.cpp Catalog.h)
+    target_link_libraries(MusicPlayerApp PRIVATE Qt6::Network OpenSSL::Crypto LibArchive::LibArchive)
+    target_compile_definitions(MusicPlayerApp PRIVATE MUSICPLAYER_CATALOG)
+endif()
+
+qt_finalize_executable(MusicPlayerApp)

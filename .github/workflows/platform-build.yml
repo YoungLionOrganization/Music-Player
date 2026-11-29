@@ -1,0 +1,96 @@
+name: Platform build
+on:
+  workflow_call:
+    inputs:
+      package:
+        type: boolean
+        default: false
+      prefix:
+        type: string
+        default: ''
+permissions:
+  contents: read
+jobs:
+  desktop:
+    name: ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {target: linux-x64, runner: ubuntu-24.04, qt_arch: linux_gcc_64}
+          - {target: linux-arm64, runner: ubuntu-24.04-arm, qt_arch: linux_gcc_arm64}
+          - {target: windows-x64, runner: windows-2022, qt_arch: win64_msvc2022_64}
+          - {target: macos-x64, runner: macos-15-intel, qt_arch: clang_64}
+          - {target: macos-arm64, runner: macos-15, qt_arch: clang_64}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libarchive-dev libssl-dev libgl-dev libxkbcommon-dev libxcb-cursor0 ffmpeg pulseaudio
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=younglion_ci
+          pactl set-default-sink younglion_ci
+      - if: runner.os == 'macOS'
+        run: brew install libarchive openssl@3 ninja
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: vcpkg install openssl:x64-windows libarchive:x64-windows
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.3'
+          arch: ${{ matrix.qt_arch }}
+          modules: qtmultimedia
+          cache: true
+      - name: Configure on Linux
+        if: runner.os == 'Linux'
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+      - name: Configure on macOS
+        if: runner.os == 'macOS'
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$(brew --prefix libarchive);$(brew --prefix openssl@3)"
+      - name: Configure on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
+      - run: cmake --build build --config Release --parallel 3
+      - run: ctest --test-dir build -C Release --output-on-failure
+      - name: Stage package
+        if: inputs.package
+        shell: bash
+        run: |
+          cmake --install build --config Release --prefix "$PWD/stage"
+          mkdir -p stage/examples stage/docs
+          cp LICENSE README.md stage/
+          cp -r docs/. stage/docs/
+          cp -r plugins/compact stage/examples/
+          cp -r build/examples/spectrum stage/examples/
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            mkdir -p stage/integrations
+            cp -r integrations/linux/plasma stage/integrations/
+          elif [[ "$RUNNER_OS" == Windows ]]; then
+            for dll in build/Release/*.dll; do
+              [[ ! -f "$dll" ]] || cp "$dll" stage/bin/
+            done
+          fi
+      - name: Archive package
+        if: inputs.package
+        shell: bash
+        working-directory: stage
+        env:
+          PACKAGE: ${{ inputs.prefix }}-${{ matrix.target }}
+        run: |
+          mkdir -p ../dist
+          cmake -E tar cf "../dist/$PACKAGE.zip" --format=zip -- .
+      - if: inputs.package
+        uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ matrix.target }}
+          path: dist/*.zip
+          if-no-files-found: error

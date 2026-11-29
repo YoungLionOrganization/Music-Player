@@ -1,0 +1,13 @@
+[
+  "{name}-{tag}-source.zip",
+  "{name}-{tag}-linux-x64.zip",
+  "{name}-{tag}-linux-arm64.zip",
+  "{name}-{tag}-windows-x64.zip",
+  "{name}-{tag}-macos-x64.zip",
+  "{name}-{tag}-macos-arm64.zip",
+  "{name}-{tag}-android-arm64-v8a.apk",
+  "{name}-{tag}-android-armeabi-v7a.apk",
+  "{name}-{tag}-android-x86_64.apk",
+  "{name}-{tag}-android-x86.apk",
+  "{name}-{tag}-SHA256SUMS.txt"
+]

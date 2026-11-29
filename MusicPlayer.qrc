@@ -1,0 +1,13 @@
+<RCC>
+    <qresource>
+        <file>MusicPlayer.qmlproject</file>
+        <file>MusicPlayer/Constants.qml</file>
+        <file>MusicPlayer/EventListModel.qml</file>
+        <file>MusicPlayer/EventListSimulator.qml</file>
+        <file>MusicPlayer/qmldir</file>
+        <file>MusicPlayerContent/App.qml</file>
+        <file>MusicPlayerContent/Footer.qml</file>
+        <file>plugins/compact/manifest.json</file>
+        <file>qtquickcontrols2.conf</file>
+    </qresource>
+</RCC>

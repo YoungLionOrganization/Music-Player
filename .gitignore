@@ -1,0 +1,15 @@
+/build/
+/catalog/.env
+/catalog/*.pem
+/catalog/*.sqlite
+/catalog/packages/
+/catalog/staticfiles/
+__pycache__/
+*.autosave
+*.qmlproject.qtds
+*.jks
+*.keystore
+*.p12
+*.apk
+*.aab
+/dist/

@@ -1,0 +1,50 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Controls.Material
+import MusicPlayer
+
+ApplicationWindow {
+    id: window
+    required property var player
+    required property var plugins
+    readonly property bool shellReady: shell.status === Loader.Ready
+    width: Math.min(1220, Screen.desktopAvailableWidth)
+    height: Math.min(820, Screen.desktopAvailableHeight)
+    minimumWidth: 320
+    minimumHeight: 440
+    visible: true
+    title: Constants.appName
+    color: Constants.background
+    Material.theme: Constants.isDark ? Material.Dark : Material.Light
+    Material.primary: Constants.primary
+    Material.accent: Constants.accent
+    Material.background: Constants.background
+    Material.foreground: Constants.textPrimary
+
+    Loader {
+        id: shell
+        anchors.fill: parent
+        function reload() {
+            setSource(window.plugins.shell, { player: window.player, plugins: window.plugins })
+        }
+        Component.onCompleted: reload()
+        onStatusChanged: {
+            if (status === Loader.Error && window.plugins.shell !== window.plugins.defaultShell)
+                Qt.callLater(function() { window.plugins.shell = window.plugins.defaultShell })
+        }
+    }
+
+    Connections {
+        target: window.plugins
+        function onShellChanged() { shell.reload() }
+    }
+    Shortcut {
+        sequences: [ "Back" ]
+        enabled: window.plugins.shell !== window.plugins.defaultShell
+        onActivated: window.plugins.shell = window.plugins.defaultShell
+    }
+    Shortcut {
+        sequence: "Ctrl+Shift+R"
+        onActivated: window.plugins.shell = window.plugins.defaultShell
+    }
+}

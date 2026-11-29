@@ -1,0 +1,6 @@
+.env
+*.pem
+*.sqlite
+__pycache__/
+packages/
+staticfiles/

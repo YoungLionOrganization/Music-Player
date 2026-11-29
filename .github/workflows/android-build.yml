@@ -1,0 +1,84 @@
+name: Android builds
+on:
+  workflow_call:
+    inputs:
+      prefix:
+        type: string
+        required: true
+    secrets:
+      ANDROID_KEYSTORE_BASE64:
+        required: true
+      ANDROID_KEYSTORE_PASSWORD:
+        required: true
+      ANDROID_KEY_ALIAS:
+        required: true
+      ANDROID_KEY_PASSWORD:
+        required: true
+permissions:
+  contents: read
+jobs:
+  apk:
+    name: Android ${{ matrix.abi }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {abi: arm64-v8a, qt_arch: android_arm64_v8a}
+          - {abi: armeabi-v7a, qt_arch: android_armv7}
+          - {abi: x86_64, qt_arch: android_x86_64}
+          - {abi: x86, qt_arch: android_x86}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.3'
+          target: android
+          arch: ${{ matrix.qt_arch }}
+          modules: qtmultimedia
+          cache: true
+      - name: Prepare Android SDK
+        shell: bash
+        run: sdkmanager 'ndk;26.1.10909125' 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Build unsigned APK
+        shell: bash
+        env:
+          ABI: ${{ matrix.abi }}
+        run: |
+          export ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/26.1.10909125"
+          qt-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DANDROID_ABI="$ABI" -DANDROID_NDK="$ANDROID_NDK_ROOT" \
+            -DQT_ANDROID_TARGET_SDK_VERSION=35 -DBUILD_TESTING=OFF
+          cmake --build build --target apk --parallel 3
+      - name: Sign and verify APK
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          PACKAGE: ${{ inputs.prefix }}-android-${{ matrix.abi }}
+        run: |
+          umask 077
+          keystore=$(mktemp)
+          trap 'rm -- "$keystore"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          apk=$(find build -type f -name '*-release-unsigned.apk' -print -quit)
+          test -n "$apk"
+          mkdir -p dist
+          signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$signer" sign --ks "$keystore" --ks-type JKS --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD --out "dist/$PACKAGE.apk" "$apk"
+          "$signer" verify --verbose "dist/$PACKAGE.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-android-${{ matrix.abi }}
+          path: dist/*.apk
+          if-no-files-found: error

@@ -1,0 +1,6 @@
+{
+  "id": "xyz.younglion.compact",
+  "name": "Compact",
+  "kind": "shell",
+  "entry": "Compact.qml"
+}

@@ -1,0 +1,400 @@
+#include "Player.h"
+
+#include <QAudioBuffer>
+#include <QCoreApplication>
+#include <QDir>
+#include <QDirIterator>
+#include <QFileInfo>
+#include <QMediaMetaData>
+#include <QRandomGenerator>
+#include <QSqlError>
+#include <QSqlQuery>
+#include <QStandardPaths>
+#include <QTimer>
+
+#include <cmath>
+
+namespace {
+QString labelFor(const QUrl &url)
+{
+    if (url.isLocalFile() || url.scheme() == "content") {
+        const auto name = url.fileName();
+        if (!name.isEmpty())
+            return name;
+    }
+    return url.toDisplayString(QUrl::RemoveUserInfo);
+}
+
+bool supported(const QUrl &url)
+{
+    const auto scheme = url.scheme();
+    return url.isLocalFile() || scheme == "content"
+        || ((scheme == "http" || scheme == "https") && !url.host().isEmpty());
+}
+}
+
+Player::Player(QObject *parent) : QObject(parent)
+{
+    m_media.setAudioOutput(&m_audio);
+    m_media.setAudioBufferOutput(&m_tap);
+    m_audio.setVolume(m_settings.value("volume", 0.7).toDouble());
+    m_shuffle = m_settings.value("shuffle", false).toBool();
+    m_repeat = qBound(0, m_settings.value("repeat", 0).toInt(), 2);
+
+    connect(&m_media, &QMediaPlayer::positionChanged, this, &Player::positionChanged);
+    connect(&m_media, &QMediaPlayer::durationChanged, this, &Player::positionChanged);
+    connect(&m_media, &QMediaPlayer::seekableChanged, this, [this](bool seekable) {
+        if (seekable && m_resume >= 0) {
+            seek(m_resume);
+            m_resume = -1;
+        }
+        emit stateChanged();
+    });
+    connect(&m_media, &QMediaPlayer::playbackStateChanged, this, &Player::stateChanged);
+    connect(&m_media, &QMediaPlayer::metaDataChanged, this, &Player::stateChanged);
+    connect(&m_media, &QMediaPlayer::errorOccurred, this, [this](auto, const QString &error) {
+        m_error = error;
+        clearAnalysis();
+        emit stateChanged();
+    });
+    connect(&m_media, &QMediaPlayer::mediaStatusChanged, this, [this](auto status) {
+        if (status != QMediaPlayer::EndOfMedia)
+            return;
+        if (m_repeat == 2)
+            playAt(m_index);
+        else
+            next();
+    });
+    connect(&m_tap, &QAudioBufferOutput::audioBufferReceived, this, &Player::analyze);
+    connect(qApp, &QCoreApplication::aboutToQuit, this, &Player::save);
+    auto *checkpoint = new QTimer(this);
+    checkpoint->setInterval(10000);
+    connect(checkpoint, &QTimer::timeout, this, &Player::save);
+    checkpoint->start();
+
+    const auto data = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    QDir().mkpath(data);
+    m_libraryDb = QSqlDatabase::addDatabase("QSQLITE", "music-library");
+    m_libraryDb.setDatabaseName(QDir(data).filePath("library.sqlite"));
+    if (m_libraryDb.open()) {
+        QSqlQuery schema(m_libraryDb);
+        schema.exec("CREATE TABLE IF NOT EXISTS tracks (url TEXT PRIMARY KEY, title TEXT NOT NULL)");
+        refreshLibrary();
+    }
+    for (const auto &stored : m_settings.value("queue").toStringList()) {
+        QUrl url(stored);
+        if (supported(url))
+            m_queue.append(url);
+    }
+    const int track = m_settings.value("index", -1).toInt();
+    if (track >= 0 && track < m_queue.size()) {
+        select(track);
+        m_resume = m_settings.value("position", 0).toLongLong();
+        if (seekable()) {
+            seek(m_resume);
+            m_resume = -1;
+        }
+    }
+}
+
+QString Player::title() const
+{
+    const auto metadata = m_media.metaData().stringValue(QMediaMetaData::Title);
+    return metadata.isEmpty() ? labelFor(m_media.source()) : metadata;
+}
+
+QVariantList Player::queue() const
+{
+    QVariantList rows;
+    for (const auto &url : m_queue)
+        rows.append(QVariantMap{{"title", labelFor(url)}, {"url", url}});
+    return rows;
+}
+
+void Player::enqueue(QUrl url)
+{
+    if (!supported(url)) {
+        m_error = tr("Select a local file or enter an HTTP or HTTPS stream URL.");
+        emit stateChanged();
+        return;
+    }
+    m_queue.append(url);
+    if (m_index < 0)
+        select(0);
+    emit queueChanged();
+    save();
+}
+
+void Player::enqueueStream(const QString &address)
+{
+    enqueue(QUrl(address.trimmed(), QUrl::StrictMode));
+}
+
+QStringList Player::playlists() const
+{
+    return m_settings.value("playlists").toMap().keys();
+}
+
+void Player::savePlaylist(const QString &name)
+{
+    const QString title = name.trimmed();
+    if (title.isEmpty() || m_queue.isEmpty())
+        return;
+    QStringList tracks;
+    for (const auto &url : m_queue)
+        tracks.append(url.toString(QUrl::FullyEncoded));
+    auto lists = m_settings.value("playlists").toMap();
+    lists.insert(title, tracks);
+    m_settings.setValue("playlists", lists);
+    emit libraryChanged();
+}
+
+void Player::appendPlaylist(const QString &name)
+{
+    const auto tracks = m_settings.value("playlists").toMap().value(name).toStringList();
+    for (const auto &track : tracks) {
+        const QUrl url(track);
+        if (supported(url))
+            m_queue.append(url);
+    }
+    if (m_index < 0 && !m_queue.isEmpty())
+        select(0);
+    emit queueChanged();
+    save();
+}
+
+void Player::removePlaylist(const QString &name)
+{
+    auto lists = m_settings.value("playlists").toMap();
+    if (lists.remove(name)) {
+        m_settings.setValue("playlists", lists);
+        emit libraryChanged();
+    }
+}
+
+void Player::scanFolder(const QUrl &folder)
+{
+    if (!folder.isLocalFile() || !m_libraryDb.isOpen())
+        return;
+    const QStringList filters{"*.mp3", "*.flac", "*.ogg", "*.opus", "*.wav", "*.m4a", "*.aac", "*.wma"};
+    if (!m_libraryDb.transaction())
+        return;
+    QSqlQuery insert(m_libraryDb);
+    insert.prepare("INSERT OR IGNORE INTO tracks (url, title) VALUES (?, ?)");
+    QDirIterator files(folder.toLocalFile(), filters, QDir::Files, QDirIterator::Subdirectories);
+    while (files.hasNext()) {
+        const auto path = QFileInfo(files.next()).canonicalFilePath();
+        if (path.isEmpty())
+            continue;
+        const auto url = QUrl::fromLocalFile(path);
+        insert.bindValue(0, url.toString(QUrl::FullyEncoded));
+        insert.bindValue(1, labelFor(url));
+        if (!insert.exec()) {
+            m_libraryDb.rollback();
+            m_error = insert.lastError().text();
+            emit stateChanged();
+            return;
+        }
+    }
+    if (m_libraryDb.commit())
+        refreshLibrary();
+    else
+        m_libraryDb.rollback();
+}
+
+void Player::refreshLibrary()
+{
+    QSqlQuery read("SELECT url, title FROM tracks ORDER BY title COLLATE NOCASE, url", m_libraryDb);
+    m_library.clear();
+    while (read.next())
+        m_library.append(QVariantMap{{"url", QUrl(read.value(0).toString())}, {"title", read.value(1)}});
+    emit libraryChanged();
+}
+
+void Player::select(int index)
+{
+    m_index = index;
+    m_resume = -1;
+    m_error.clear();
+    clearAnalysis();
+    m_media.setSource(index < 0 ? QUrl() : m_queue.at(index));
+    emit stateChanged();
+}
+
+void Player::playAt(int index)
+{
+    if (index < 0 || index >= m_queue.size())
+        return;
+    if (index != m_index)
+        select(index);
+    else if (m_media.mediaStatus() == QMediaPlayer::EndOfMedia)
+        seek(0);
+    play();
+}
+
+void Player::move(int from, int to)
+{
+    if (from < 0 || to < 0 || from >= m_queue.size() || to >= m_queue.size() || from == to)
+        return;
+    m_queue.move(from, to);
+    if (m_index == from)
+        m_index = to;
+    else if (from < m_index && m_index <= to)
+        --m_index;
+    else if (to <= m_index && m_index < from)
+        ++m_index;
+    emit queueChanged();
+    emit stateChanged();
+    save();
+}
+
+void Player::remove(int index)
+{
+    if (index < 0 || index >= m_queue.size())
+        return;
+    const bool wasPlaying = playing();
+    m_queue.removeAt(index);
+    if (index == m_index) {
+        select(m_queue.isEmpty() ? -1 : qMin(index, int(m_queue.size()) - 1));
+        if (wasPlaying)
+            play();
+    } else if (index < m_index) {
+        --m_index;
+        emit stateChanged();
+    }
+    emit queueChanged();
+    save();
+}
+
+void Player::toggle()
+{
+    playing() ? pause() : play();
+}
+
+void Player::play()
+{
+    if (m_index >= 0)
+        m_media.play();
+}
+
+void Player::pause()
+{
+    m_media.pause();
+}
+
+void Player::next()
+{
+    if (m_queue.isEmpty())
+        return;
+    if (m_shuffle && m_queue.size() > 1) {
+        const int candidate = QRandomGenerator::global()->bounded(int(m_queue.size()) - 1);
+        playAt(candidate >= m_index ? candidate + 1 : candidate);
+    } else if (m_index + 1 < m_queue.size()) {
+        playAt(m_index + 1);
+    } else if (m_repeat == 1) {
+        playAt(0);
+    }
+}
+
+void Player::previous()
+{
+    if (position() > 3000)
+        seek(0);
+    else if (m_index > 0)
+        playAt(m_index - 1);
+    else
+        seek(0);
+}
+
+void Player::seek(qint64 position)
+{
+    if (seekable())
+        m_media.setPosition(qBound(qint64(0), position, duration()));
+}
+
+void Player::setVolume(qreal volume)
+{
+    m_audio.setVolume(qBound(0.0, volume, 1.0));
+    emit stateChanged();
+    save();
+}
+
+void Player::setShuffle(bool enabled)
+{
+    m_shuffle = enabled;
+    emit stateChanged();
+    save();
+}
+
+void Player::setRepeat(int mode)
+{
+    m_repeat = qBound(0, mode, 2);
+    emit stateChanged();
+    save();
+}
+
+void Player::save()
+{
+    QStringList urls;
+    for (const auto &url : m_queue)
+        urls.append(url.toString(QUrl::FullyEncoded));
+    m_settings.setValue("queue", urls);
+    m_settings.setValue("index", m_index);
+    m_settings.setValue("position", m_resume < 0 ? position() : m_resume);
+    m_settings.setValue("volume", volume());
+    m_settings.setValue("shuffle", shuffle());
+    m_settings.setValue("repeat", repeat());
+}
+
+void Player::clearAnalysis()
+{
+    m_waveform.clear();
+    m_spectrum.clear();
+    emit audioChanged();
+}
+
+void Player::analyze(const QAudioBuffer &buffer)
+{
+    if (!buffer.isValid()) {
+        clearAnalysis();
+        return;
+    }
+    const auto format = buffer.format();
+    const int frames = qMin(buffer.frameCount(), 2048);
+    if (frames < 2 || format.sampleRate() < 1)
+        return;
+    const int channels = format.channelCount();
+    const int bytes = format.bytesPerSample();
+    const auto *samples = buffer.constData<char>();
+    QVector<float> mono(frames);
+    for (int frame = 0; frame < frames; ++frame) {
+        float sum = 0;
+        for (int channel = 0; channel < channels; ++channel)
+            sum += format.normalizedSampleValue(samples + (frame * channels + channel) * bytes);
+        mono[frame] = sum / channels;
+    }
+
+    m_waveform.clear();
+    for (int i = 0; i < 96; ++i)
+        m_waveform.append(mono.at(i * (frames - 1) / 95));
+
+    const double pi = std::acos(-1.0);
+    for (int frame = 0; frame < frames; ++frame)
+        mono[frame] *= 0.5 - 0.5 * std::cos(2 * pi * frame / (frames - 1));
+    m_spectrum.clear();
+    const double top = qMin(16000.0, format.sampleRate() * 0.45);
+    for (int band = 0; band < 32; ++band) {
+        const double frequency = 40 * std::pow(top / 40, band / 31.0);
+        const double coefficient = 2 * std::cos(2 * pi * frequency / format.sampleRate());
+        double previous = 0;
+        double older = 0;
+        for (const float value : mono) {
+            const double current = value + coefficient * previous - older;
+            older = previous;
+            previous = current;
+        }
+        const double power = previous * previous + older * older - coefficient * previous * older;
+        m_spectrum.append(qBound(0.0, std::sqrt(qMax(0.0, power)) * 8 / frames, 1.0));
+    }
+    emit audioChanged();
+}

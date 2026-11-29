@@ -1,0 +1,98 @@
+#pragma once
+
+#include <QAudioBufferOutput>
+#include <QAudioOutput>
+#include <QMediaPlayer>
+#include <QSettings>
+#include <QSqlDatabase>
+#include <QVariantList>
+
+class Player final : public QObject
+{
+    Q_OBJECT
+    Q_PROPERTY(QVariantList queue READ queue NOTIFY queueChanged)
+    Q_PROPERTY(QStringList playlists READ playlists NOTIFY libraryChanged)
+    Q_PROPERTY(QVariantList library READ library NOTIFY libraryChanged)
+    Q_PROPERTY(QString title READ title NOTIFY stateChanged)
+    Q_PROPERTY(QString error READ error NOTIFY stateChanged)
+    Q_PROPERTY(int index READ index NOTIFY stateChanged)
+    Q_PROPERTY(bool playing READ playing NOTIFY stateChanged)
+    Q_PROPERTY(bool seekable READ seekable NOTIFY stateChanged)
+    Q_PROPERTY(qint64 position READ position NOTIFY positionChanged)
+    Q_PROPERTY(qint64 duration READ duration NOTIFY positionChanged)
+    Q_PROPERTY(qreal volume READ volume WRITE setVolume NOTIFY stateChanged)
+    Q_PROPERTY(QVariantList waveform READ waveform NOTIFY audioChanged)
+    Q_PROPERTY(QVariantList spectrum READ spectrum NOTIFY audioChanged)
+    Q_PROPERTY(bool shuffle READ shuffle WRITE setShuffle NOTIFY stateChanged)
+    Q_PROPERTY(int repeat READ repeat WRITE setRepeat NOTIFY stateChanged)
+
+public:
+    explicit Player(QObject *parent = nullptr);
+    QVariantList queue() const;
+    QStringList playlists() const;
+    QVariantList library() const { return m_library; }
+    QString title() const;
+    QString error() const { return m_error; }
+    int index() const { return m_index; }
+    bool playing() const { return m_media.playbackState() == QMediaPlayer::PlayingState; }
+    bool paused() const { return m_media.playbackState() == QMediaPlayer::PausedState; }
+    QUrl source() const { return m_media.source(); }
+    int queueSize() const { return int(m_queue.size()); }
+    bool canGoNext() const { return !m_queue.isEmpty() && (m_index + 1 < queueSize() || m_repeat == 1 || (m_shuffle && queueSize() > 1)); }
+    void stop() { m_media.stop(); }
+    bool seekable() const { return m_media.isSeekable(); }
+    qint64 position() const { return m_media.position(); }
+    qint64 duration() const { return m_media.duration(); }
+    qreal volume() const { return m_audio.volume(); }
+    QVariantList waveform() const { return m_waveform; }
+    QVariantList spectrum() const { return m_spectrum; }
+    bool shuffle() const { return m_shuffle; }
+    int repeat() const { return m_repeat; }
+
+    Q_INVOKABLE void enqueue(QUrl url);
+    Q_INVOKABLE void enqueueStream(const QString &address);
+    Q_INVOKABLE void savePlaylist(const QString &name);
+    Q_INVOKABLE void appendPlaylist(const QString &name);
+    Q_INVOKABLE void removePlaylist(const QString &name);
+    Q_INVOKABLE void scanFolder(const QUrl &folder);
+    Q_INVOKABLE void playAt(int index);
+    Q_INVOKABLE void move(int from, int to);
+    Q_INVOKABLE void remove(int index);
+    Q_INVOKABLE void toggle();
+    Q_INVOKABLE void play();
+    Q_INVOKABLE void pause();
+    Q_INVOKABLE void next();
+    Q_INVOKABLE void previous();
+    Q_INVOKABLE void seek(qint64 position);
+    void setVolume(qreal volume);
+    void setShuffle(bool enabled);
+    void setRepeat(int mode);
+    void save();
+
+signals:
+    void queueChanged();
+    void libraryChanged();
+    void stateChanged();
+    void positionChanged();
+    void audioChanged();
+
+private:
+    void select(int index);
+    void refreshLibrary();
+    void analyze(const QAudioBuffer &buffer);
+    void clearAnalysis();
+    QAudioOutput m_audio;
+    QAudioBufferOutput m_tap;
+    QMediaPlayer m_media;
+    QSettings m_settings;
+    QSqlDatabase m_libraryDb;
+    QList<QUrl> m_queue;
+    QVariantList m_library;
+    QVariantList m_waveform;
+    QVariantList m_spectrum;
+    QString m_error;
+    qint64 m_resume = -1;
+    int m_index = -1;
+    int m_repeat = 0;
+    bool m_shuffle = false;
+};

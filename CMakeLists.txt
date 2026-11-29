@@ -1,0 +1,67 @@
+cmake_minimum_required(VERSION 3.21)
+if(POLICY CMP0207)
+    cmake_policy(SET CMP0207 NEW)
+endif()
+project(MusicPlayerApp LANGUAGES CXX)
+
+find_package(Qt6 6.8 REQUIRED COMPONENTS Quick QuickControls2 Multimedia Sql)
+qt_standard_project_setup(REQUIRES 6.8)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    find_package(Qt6 REQUIRED COMPONENTS DBus)
+endif()
+if(NOT ANDROID AND NOT IOS)
+    find_package(Qt6 REQUIRED COMPONENTS Network)
+    find_package(OpenSSL REQUIRED)
+    find_package(LibArchive REQUIRED)
+endif()
+
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/releases/release.json" release_metadata)
+string(JSON MUSICPLAYER_RELEASE GET "${release_metadata}" version)
+qt_add_plugin(DefaultAppearance STATIC CLASS_NAME DefaultAppearance plugins/DefaultAppearance.cpp)
+target_include_directories(DefaultAppearance PRIVATE sdk)
+target_link_libraries(DefaultAppearance PRIVATE Qt6::Core)
+add_subdirectory(src)
+
+if(NOT ANDROID AND NOT IOS)
+    qt_add_plugin(SpectrumExample SHARED CLASS_NAME SpectrumExample plugins/spectrum/Spectrum.cpp)
+    target_include_directories(SpectrumExample PRIVATE sdk)
+    target_link_libraries(SpectrumExample PRIVATE Qt6::Core)
+    qt_add_resources(SpectrumExample radial PREFIX /younglion/radial
+        BASE plugins/spectrum FILES plugins/spectrum/Radial.qml)
+    set_target_properties(SpectrumExample PROPERTIES
+        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/examples/spectrum"
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/examples/spectrum")
+endif()
+
+include(CTest)
+if(BUILD_TESTING AND TARGET SpectrumExample)
+    add_test(NAME plugin-startup COMMAND ${CMAKE_COMMAND}
+        -DAPP=$<TARGET_FILE:MusicPlayerApp> -DNATIVE=$<TARGET_FILE:SpectrumExample>
+        -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR} -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/startup.cmake)
+    set_tests_properties(plugin-startup PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+endif()
+
+if(BUILD_TESTING AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    find_program(DBUS_RUN_SESSION dbus-run-session)
+    find_program(FFMPEG_EXECUTABLE ffmpeg)
+    find_program(BUSCTL_EXECUTABLE busctl)
+    if(DBUS_RUN_SESSION AND FFMPEG_EXECUTABLE AND BUSCTL_EXECUTABLE)
+        add_test(NAME linux-media-controls COMMAND ${DBUS_RUN_SESSION} --
+            bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/mpris.sh
+            $<TARGET_FILE:MusicPlayerApp> ${FFMPEG_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/plugins/compact/manifest.json)
+        set_tests_properties(linux-media-controls PROPERTIES TIMEOUT 20)
+    endif()
+endif()
+
+include(GNUInstallDirs)
+install(TARGETS MusicPlayerApp BUNDLE DESTINATION . RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    install(FILES integrations/linux/xyz.younglion.musicplayer.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+else()
+    qt_generate_deploy_qml_app_script(TARGET MusicPlayerApp OUTPUT_SCRIPT deploy_script NO_UNSUPPORTED_PLATFORM_ERROR)
+    install(SCRIPT ${deploy_script})
+endif()

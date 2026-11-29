@@ -1,0 +1,10 @@
+{
+  "KPlugin": {
+    "Id": "xyz.younglion.musicplayer.widget",
+    "Name": "YoungLion Mini Player",
+    "Description": "Control the YoungLion playback session.",
+    "Icon": "multimedia-player"
+  },
+  "KPackageStructure": "Plasma/Applet",
+  "X-Plasma-API-Minimum-Version": "6.0"
+}

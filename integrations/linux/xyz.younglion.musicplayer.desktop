@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=YoungLion Music Player
+Exec=MusicPlayerApp
+Icon=multimedia-player
+Categories=AudioVideo;Audio;Player;
