@@ -28,13 +28,14 @@ Choose a package from [GitHub Releases](https://github.com/YoungLionOrganization
 
 - Open **Add** to select files, scan a folder, or enter a stream URL. Select an item in the queue to play it.
 - Save the active queue from **Add → Playlists**, then append it in a later session.
+- Under **Plugins → Appearance**, choose a custom logo color or use the active theme color.
 - Open **Plugins**, load `examples/compact/manifest.json` from a release archive or `plugins/compact/manifest.json` from a source checkout, and choose **Compact** while music plays. Use **Return to YoungLion** or **Ctrl+Shift+R** to switch back.
 - Load the native example from `examples/spectrum` and choose **Radial Spectrum** in the visualizer menu. Load executable plugins from sources you trust.
 - Choose **Mini** to open a compact playback window. On Linux, MPRIS connects the same queue to desktop media controls. KDE Plasma users can install the [panel and desktop widget](integrations/linux/plasma).
 
 ## Build and test
 
-Install a Qt 6 kit with Qt Quick Controls, Qt Multimedia with its FFmpeg backend, Qt SQL with SQLite, and Qt D-Bus on Linux. Desktop catalog support requires OpenSSL and libarchive.
+Install a Qt 6 kit with Qt Quick Controls, Qt Multimedia with its FFmpeg backend, Qt SQL with SQLite, Qt SVG, and Qt D-Bus on Linux. Desktop catalog support requires OpenSSL and libarchive.
 
 ```sh
 cmake -S . -B build
