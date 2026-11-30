@@ -11,7 +11,22 @@ Item {
     required property var player
     required property var plugins
     property int section: 0
-    readonly property int browserSection: section === 0 ? 1 : section
+    property int sectionBeforeQueue: 0
+    property bool settingsOpen: false
+    readonly property int browserSection: section === 0 ? 2 : section
+    readonly property bool showingQueue: section === 1 && !settingsOpen
+    readonly property bool compactBrowsing: compact && (section !== 0 || settingsOpen) && !expanded
+
+    function switchSection(nextSection) {
+        if (nextSection === 1 && section !== 1)
+            sectionBeforeQueue = section
+        section = nextSection
+        settingsOpen = false
+    }
+
+    function toggleQueue() {
+        switchSection(showingQueue ? sectionBeforeQueue : 1)
+    }
     readonly property var libraryResults: {
         const query = search.text.trim().toLowerCase()
         return query ? player.library.filter(track => track.title.toLowerCase().includes(query)) : player.library
@@ -337,6 +352,7 @@ Item {
                     opacity: action.enabled ? 1 : 0.45
                 }
                 Label {
+                    visible: action.display !== AbstractButton.IconOnly
                     Layout.fillWidth: true
                     text: action.text
                     font: action.font
@@ -568,6 +584,9 @@ Item {
                 leftPadding: shell.compact ? 12 : padding
                 rightPadding: shell.compact ? 12 : padding
                 text: qsTr("Add music")
+                display: shell.width < 360 ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
+                Layout.preferredWidth: display === AbstractButton.IconOnly ? 48 : implicitWidth
+                Accessible.name: text
                 icon.source: shell.accentArtwork("plus")
                 onClicked: addMenu.open()
 
@@ -581,6 +600,17 @@ Item {
                     ThemeMenuItem { text: qsTr("Playlists…"); icon.source: shell.artwork("playlist"); onTriggered: playlistsDialog.open() }
                 }
             }
+            ArtworkButton {
+                id: settingsButton
+                text: qsTr("Settings")
+                icon.source: shell.artwork("more-horizontal")
+                display: shell.compact ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
+                implicitWidth: shell.compact ? 48 : Math.max(48, implicitContentWidth + leftPadding + rightPadding)
+                checkable: true
+                checked: shell.settingsOpen
+                Accessible.name: qsTr("Settings")
+                onClicked: shell.settingsOpen = checked
+            }
         }
 
         RowLayout {
@@ -590,7 +620,7 @@ Item {
 
             Rectangle {
                 id: visualScene
-                visible: !shell.compact || shell.section === 0 || shell.expanded
+                visible: !shell.compactBrowsing
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 radius: 18
@@ -618,7 +648,6 @@ Item {
                         }
                         ThemeComboBox {
                             id: visualMode
-
                             objectName: "visualizationSelector"
                             visible: shell.player.index >= 0
                             Layout.minimumWidth: 106
@@ -633,7 +662,6 @@ Item {
                         }
                         ArtworkButton {
                             id: fullScreenButton
-
                             Layout.preferredWidth: 48
                             Layout.preferredHeight: 48
                             Accessible.name: shell.expanded ? qsTr("Exit full screen") : qsTr("Full screen")
@@ -688,7 +716,6 @@ Item {
                             }
                             AccentButton {
                                 text: qsTr("Open audio files")
-
                                 Layout.alignment: Qt.AlignHCenter
                                 onClicked: openTracks.open()
                             }
@@ -728,7 +755,7 @@ Item {
 
             Pane {
                 id: browser
-                visible: !shell.expanded && (!shell.compact || shell.section !== 0)
+                visible: !shell.expanded && (!shell.compact || shell.compactBrowsing)
                 Layout.fillHeight: true
                 Layout.fillWidth: shell.compact
                 Layout.preferredWidth: shell.compact ? -1 : Math.min(shell.width * 0.43, 510)
@@ -746,23 +773,24 @@ Item {
 
                     TabBar {
                         id: desktopNav
-                        visible: !shell.compact
+                        visible: !shell.compact && !shell.settingsOpen
                         Layout.fillWidth: true
-                        currentIndex: shell.browserSection - 1
+                        currentIndex: shell.browserSection === 1 ? 1 : 0
                         background: Item {}
-                        Repeater {
-                            model: [qsTr("Queue"), qsTr("Library"), qsTr("Plugins")]
-                            TabButton {
-                                required property int index
-                                required property string modelData
-                                text: modelData
-                                onClicked: shell.section = index + 1
-                            }
+                        TabButton {
+                            id: libraryTab
+                            text: qsTr("Library")
+                            onClicked: shell.switchSection(2)
+                        }
+                        TabButton {
+                            id: queueTab
+                            text: qsTr("Queue")
+                            onClicked: shell.switchSection(1)
                         }
                     }
 
                     RowLayout {
-                        visible: shell.browserSection !== 3
+                        visible: !shell.settingsOpen
                         Layout.fillWidth: true
                         Label {
                             text: shell.browserSection === 1 ? qsTr("Play queue") : qsTr("Music library")
@@ -780,7 +808,7 @@ Item {
                     }
 
                     RowLayout {
-                        visible: shell.browserSection === 2
+                        visible: shell.browserSection === 2 && !shell.settingsOpen
                         Layout.fillWidth: true
                         ThemeTextField {
                             id: search
@@ -792,12 +820,13 @@ Item {
                     }
 
                     Item {
-                        visible: shell.browserSection !== 3
+                        visible: !shell.settingsOpen
                         Layout.fillWidth: true
                         Layout.fillHeight: true
 
                         ListView {
                             id: tracks
+
                             anchors.fill: parent
                             clip: true
                             model: shell.browserSection === 2 ? shell.libraryResults : shell.player.queue
@@ -891,7 +920,6 @@ Item {
                             }
                             Button {
                                 Layout.alignment: Qt.AlignHCenter
-                                visible: shell.compact || shell.browserSection !== 1
                                 text: shell.browserSection === 1 ? qsTr("Open audio files")
                                     : search.text.trim() ? qsTr("Clear search") : qsTr("Scan a folder")
                                 onClicked: {
@@ -907,7 +935,14 @@ Item {
                     }
 
                     ScrollView {
-                        visible: shell.browserSection === 3
+                        id: settingsPanel
+                        visible: opacity > 0
+                        enabled: shell.settingsOpen
+                        opacity: shell.settingsOpen ? 1 : 0
+                        Behavior on opacity {
+                            enabled: !preferences.reduceMotion && shell.settingsOpen
+                            NumberAnimation { duration: 150; easing.type: Easing.OutQuad }
+                        }
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         contentWidth: availableWidth
@@ -916,6 +951,8 @@ Item {
                         ColumnLayout {
                             width: parent.width
                             spacing: 8
+
+                            Label { text: qsTr("Settings"); font.pixelSize: 22; font.weight: Font.DemiBold }
 
                             Label { text: qsTr("Appearance"); font.pixelSize: 18; font.weight: Font.DemiBold }
                             ThemeComboBox {
@@ -1001,7 +1038,13 @@ Item {
             id: transport
             Layout.fillWidth: true
             padding: shell.compact ? 8 : 14
-            readonly property int sideWidth: shell.compact ? 44 : 152
+            opacity: shell.showSceneControls ? 1 : 0
+            enabled: shell.showSceneControls
+            Behavior on opacity {
+                enabled: !preferences.reduceMotion
+                NumberAnimation { duration: 150; easing.type: Easing.OutQuad }
+            }
+            readonly property int sideWidth: shell.compact ? 48 : 202
             background: Rectangle {
                 radius: 16
                 color: Constants.surfaceRaised
@@ -1021,15 +1064,35 @@ Item {
                     color: Constants.accent
                 }
 
-                Label {
-                    visible: shell.compact && shell.section !== 0 && !shell.expanded && shell.player.index >= 0
+                RowLayout {
+                    visible: shell.compactBrowsing
                     Layout.fillWidth: true
-                    text: shell.player.title
-                    elide: Text.ElideMiddle
-                    font.weight: Font.DemiBold
+                    ToolButton {
+                        id: compactTitle
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        Layout.minimumHeight: 48
+                        text: shell.player.title || qsTr("No track selected")
+                        Accessible.name: qsTr("Open Now Playing: %1").arg(text)
+                        contentItem: Label {
+                            text: compactTitle.text
+                            verticalAlignment: Text.AlignVCenter
+                            elide: Text.ElideRight
+                            font.weight: Font.DemiBold
+                        }
+                        onClicked: shell.switchSection(0)
+                    }
+                    ArtworkButton {
+                        id: compactPlay
+                        icon.source: shell.artwork(shell.player.playing ? "pause" : "play")
+                        Accessible.name: shell.player.playing ? qsTr("Pause") : qsTr("Play")
+                        enabled: shell.player.index >= 0
+                        onClicked: shell.player.toggle()
+                    }
                 }
 
                 RowLayout {
+                    visible: !shell.compactBrowsing
                     Layout.fillWidth: true
                     Label {
                         text: shell.time(seek.pressed ? seek.value * shell.player.duration : shell.player.position)
@@ -1063,14 +1126,15 @@ Item {
                     }
                     Label {
                         text: shell.player.index >= 0 && !shell.player.seekable && shell.player.duration === 0
-                              ? "–:––" : shell.time(shell.player.duration)
+                              ? qsTr("Live") : shell.time(shell.player.duration)
                         color: Constants.textSecondary
                     }
                 }
 
                 RowLayout {
+                    visible: !shell.compactBrowsing
                     Layout.fillWidth: true
-                    spacing: 4
+                    spacing: shell.compact ? 2 : 4
 
                     Item {
                         Layout.fillWidth: true
@@ -1087,8 +1151,6 @@ Item {
                         }
                     }
                     ArtworkButton {
-                        Layout.preferredWidth: 44
-                        Layout.minimumWidth: 44
                         padding: 0
                         icon.source: shell.artwork("skip-back")
                         Accessible.name: qsTr("Previous track")
@@ -1096,19 +1158,23 @@ Item {
                         onClicked: shell.player.previous()
                     }
                     AccentButton {
-                        Layout.preferredWidth: shell.compact ? 88 : implicitWidth
+                        id: playPause
+                        display: shell.width < 375 ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
+                        Layout.preferredWidth: shell.compact ? 78 : implicitWidth
+                        Accessible.name: text
                         leftPadding: shell.compact ? 6 : padding
                         rightPadding: shell.compact ? 6 : padding
                         text: shell.player.playing ? qsTr("Pause") : qsTr("Play")
                         icon.source: shell.accentArtwork(shell.player.playing ? "pause" : "play")
                         enabled: shell.player.index >= 0
                         scale: down && !preferences.reduceMotion ? 0.96 : 1
-                        Behavior on scale { NumberAnimation { duration: 110; easing.type: Easing.OutQuad } }
+                        Behavior on scale {
+                            enabled: !preferences.reduceMotion
+                            NumberAnimation { duration: 150; easing.type: Easing.OutQuad }
+                        }
                         onClicked: shell.player.toggle()
                     }
                     ArtworkButton {
-                        Layout.preferredWidth: 44
-                        Layout.minimumWidth: 44
                         padding: 0
                         icon.source: shell.artwork("skip-forward")
                         Accessible.name: qsTr("Next track")
@@ -1127,9 +1193,16 @@ Item {
                             spacing: 4
 
                             ArtworkButton {
+                                id: queueToggle
+                                visible: !shell.compact && !shell.expanded
+                                icon.source: shell.artwork("playlist")
+                                checkable: true
+                                checked: shell.showingQueue
+                                Accessible.name: shell.showingQueue ? qsTr("Close play queue") : qsTr("Open play queue")
+                                onClicked: shell.toggleQueue()
+                            }
+                            ArtworkButton {
                                 id: playbackOptions
-                                Layout.preferredWidth: 44
-                                Layout.minimumWidth: 44
                                 padding: 0
                                 icon.source: shell.artwork("more-horizontal")
                                 Accessible.name: qsTr("Playback options")
@@ -1160,7 +1233,6 @@ Item {
                                 }
                             }
                             Slider {
-                                id: desktopVolume
                                 visible: !shell.compact
                                 Layout.preferredWidth: 92
                                 value: shell.player.volume
@@ -1178,17 +1250,19 @@ Item {
         }
 
         TabBar {
+            id: compactNav
             visible: shell.compact && !shell.expanded
             Layout.fillWidth: true
             currentIndex: shell.section
             background: Item {}
             Repeater {
-                model: [qsTr("Playing"), qsTr("Queue"), qsTr("Library"), qsTr("Plugins")]
+                model: [qsTr("Playing"), qsTr("Queue"), qsTr("Library")]
                 TabButton {
                     required property int index
                     required property string modelData
                     text: modelData
-                    onClicked: shell.section = index
+                    implicitHeight: 48
+                    onClicked: shell.switchSection(index)
                 }
             }
         }
