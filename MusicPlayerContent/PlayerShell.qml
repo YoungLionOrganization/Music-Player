@@ -958,6 +958,14 @@ Item {
 
 
                             Label { text: qsTr("Extensions"); font.pixelSize: 18; font.weight: Font.DemiBold; Layout.topMargin: 8 }
+                            Button {
+                                readonly property var selectedPlugin: shell.plugins.items.find(item =>
+                                    item.removable && item.kind === "visualizer"
+                                    && "plugin:" + item.id === shell.visualEffect.key)
+                                text: qsTr("Remove selected visualizer")
+                                visible: !!selectedPlugin
+                                onClicked: shell.plugins.remove(selectedPlugin.id)
+                            }
                             ThemeComboBox {
                                 id: extensions
                                 Layout.fillWidth: true

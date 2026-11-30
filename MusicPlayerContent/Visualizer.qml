@@ -17,13 +17,18 @@ Canvas {
         }
     }
 
+    Connections {
+        target: Constants
+        function onIsDarkChanged() { canvas.requestPaint() }
+    }
+
     onVisibleChanged: if (visible) requestPaint()
     onPaint: {
         const ctx = getContext("2d")
         ctx.reset()
         ctx.clearRect(0, 0, width, height)
         const gradient = ctx.createLinearGradient(0, height, 0, 0)
-        gradient.addColorStop(0, Constants.accentSoft)
+        gradient.addColorStop(0, Constants.tone(Constants.gold700, Constants.gold600))
         gradient.addColorStop(1, Constants.accent)
         ctx.fillStyle = gradient
         ctx.strokeStyle = Constants.accent
