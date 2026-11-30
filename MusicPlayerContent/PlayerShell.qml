@@ -26,8 +26,12 @@ Item {
         property bool lightTheme: false
         property bool reduceMotion: false
         property string customLogoColor: ""
+        onReduceMotionChanged: Constants.reduceMotion = reduceMotion
         onLightThemeChanged: Constants.themeMode = lightTheme ? "light" : "dark"
-        Component.onCompleted: Constants.themeMode = lightTheme ? "light" : "dark"
+        Component.onCompleted: {
+            Constants.themeMode = lightTheme ? "light" : "dark"
+            Constants.reduceMotion = reduceMotion
+        }
     }
 
     Timer {
@@ -184,13 +188,67 @@ Item {
         }
     }
 
+    component ThemeMenu: Menu {
+        popupType: Popup.Item
+        margins: 8
+        horizontalPadding: 5
+        verticalPadding: 5
+        width: parent && parent.Window.window ? Math.min(implicitWidth, parent.Window.width - 16) : implicitWidth
+        height: parent && parent.Window.window ? Math.min(implicitHeight, parent.Window.height - 16) : implicitHeight
+        Material.theme: Constants.isDark ? Material.Dark : Material.Light
+        Material.foreground: Constants.textPrimary
+        Material.accent: Constants.accent
+
+        background: ThemeSurface { implicitWidth: 208 }
+        delegate: ThemeMenuItem {}
+        enter: Transition {
+            NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Constants.reduceMotion ? 0 : 140 }
+        }
+        exit: Transition {
+            NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Constants.reduceMotion ? 0 : 120 }
+        }
+    }
+
+    component ThemeDialog: Dialog {
+        modal: true
+        focus: true
+        Material.theme: Constants.isDark ? Material.Dark : Material.Light
+        Material.background: Constants.surfaceRaised
+        Material.foreground: Constants.textPrimary
+        Material.accent: Constants.accent
+        background: ThemeSurface {}
+        enter: Transition {
+            NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Constants.reduceMotion ? 0 : 140 }
+        }
+        exit: Transition {
+            NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Constants.reduceMotion ? 0 : 120 }
+        }
+    }
+
+    component ThemeToolTip: ToolTip {
+        delay: 600
+        timeout: 4000
+        padding: 8
+        Material.theme: Constants.isDark ? Material.Dark : Material.Light
+        Material.foreground: Constants.textInverted
+        background: Rectangle {
+            radius: 6
+            color: Constants.surfaceInverted
+            border.color: Constants.borderStrong
+        }
+        enter: Transition {}
+        exit: Transition {}
+    }
+
     component ArtworkButton: ToolButton {
+        id: artworkButton
+        implicitWidth: 48
+        implicitHeight: 48
         display: AbstractButton.IconOnly
         icon.width: 22
         icon.height: 22
         icon.color: enabled ? Constants.textPrimary : Constants.textDisabled
-        ToolTip.visible: hovered
-        ToolTip.text: Accessible.name
+        ThemeToolTip { visible: artworkButton.hovered; text: artworkButton.Accessible.name }
     }
 
     component AccentButton: Button {
@@ -271,7 +329,7 @@ Item {
         nameFilters: [qsTr("Plugin library (*.so *.dll *.dylib)")]
         onAccepted: shell.plugins.loadNative(selectedFile)
     }
-    Dialog {
+    ThemeDialog {
         id: playlistsDialog
         anchors.centerIn: parent
         width: Math.min(parent.width - 24, 440)
@@ -302,7 +360,7 @@ Item {
             }
         }
     }
-    Dialog {
+    ThemeDialog {
         id: streamDialog
         anchors.centerIn: parent
         width: Math.min(parent.width - 24, 440)
@@ -315,7 +373,7 @@ Item {
         }
         TextField { id: streamUrl; width: parent.width; placeholderText: "https://"; Accessible.name: qsTr("Stream URL"); inputMethodHints: Qt.ImhUrlCharactersOnly }
     }
-    Dialog {
+    ThemeDialog {
         id: catalogDialog
         anchors.centerIn: parent
         width: Math.min(parent.width - 24, 560)
@@ -369,7 +427,7 @@ Item {
         }
     }
 
-    Dialog {
+    ThemeDialog {
         id: extensionDialog
         anchors.centerIn: parent
         width: Math.min(parent.width - 24, 720)
@@ -384,7 +442,7 @@ Item {
         Loader { id: extensionView; anchors.fill: parent }
     }
 
-    Dialog {
+    ThemeDialog {
         id: confirmInstall
         property int releaseIndex: -1
         anchors.centerIn: parent
@@ -446,14 +504,14 @@ Item {
                 icon.source: shell.accentArtwork("plus")
                 onClicked: addMenu.open()
 
-                Menu {
+                ThemeMenu {
                     id: addMenu
                     y: addMusic.height
-                    MenuItem { text: qsTr("Open files…"); icon.source: shell.artwork("file-audio"); onTriggered: openTracks.open() }
-                    MenuItem { text: qsTr("Scan a folder…"); icon.source: shell.artwork("folder-open"); onTriggered: openFolder.open() }
-                    MenuItem { text: qsTr("Add a stream…"); onTriggered: streamDialog.open() }
+                    ThemeMenuItem { text: qsTr("Open files…"); icon.source: shell.artwork("file-audio"); onTriggered: openTracks.open() }
+                    ThemeMenuItem { text: qsTr("Scan a folder…"); icon.source: shell.artwork("folder-open"); onTriggered: openFolder.open() }
+                    ThemeMenuItem { text: qsTr("Add a stream…"); onTriggered: streamDialog.open() }
                     MenuSeparator {}
-                    MenuItem { text: qsTr("Playlists…"); icon.source: shell.artwork("playlist"); onTriggered: playlistsDialog.open() }
+                    ThemeMenuItem { text: qsTr("Playlists…"); icon.source: shell.artwork("playlist"); onTriggered: playlistsDialog.open() }
                 }
             }
         }
@@ -706,19 +764,19 @@ Item {
                                         icon.source: shell.artwork("more-horizontal")
                                         Accessible.name: qsTr("Actions for %1").arg(track.modelData.title)
                                         onClicked: trackMenu.open()
-                                        Menu {
+                                        ThemeMenu {
                                             id: trackMenu
-                                            MenuItem {
+                                            ThemeMenuItem {
                                                 text: qsTr("Move up")
                                                 enabled: track.index > 0
                                                 onTriggered: shell.player.move(track.index, track.index - 1)
                                             }
-                                            MenuItem {
+                                            ThemeMenuItem {
                                                 text: qsTr("Move down")
                                                 enabled: track.index + 1 < shell.player.queue.length
                                                 onTriggered: shell.player.move(track.index, track.index + 1)
                                             }
-                                            MenuItem { text: qsTr("Remove from queue"); onTriggered: shell.player.remove(track.index) }
+                                            ThemeMenuItem { text: qsTr("Remove from queue"); onTriggered: shell.player.remove(track.index) }
                                         }
                                     }
                                 }
@@ -768,7 +826,7 @@ Item {
                             spacing: 8
 
                             Label { text: qsTr("Appearance"); font.pixelSize: 18; font.weight: Font.DemiBold }
-                            ComboBox {
+                            ThemeComboBox {
                                 id: appearances
                                 Layout.fillWidth: true
                                 textRole: "name"
@@ -808,7 +866,7 @@ Item {
 
 
                             Label { text: qsTr("Extensions"); font.pixelSize: 18; font.weight: Font.DemiBold; Layout.topMargin: 8 }
-                            ComboBox {
+                            ThemeComboBox {
                                 id: extensions
                                 Layout.fillWidth: true
                                 textRole: "name"
@@ -976,23 +1034,23 @@ Item {
                                 icon.source: shell.artwork("more-horizontal")
                                 Accessible.name: qsTr("Playback options")
                                 onClicked: playbackMenu.open()
-                                Menu {
+                                ThemeMenu {
                                     id: playbackMenu
                                     y: -height
                                     x: playbackOptions.width - width
-                                    MenuItem {
+                                    ThemeMenuItem {
                                         text: qsTr("Shuffle")
                                         icon.source: shell.artwork("shuffle")
                                         checkable: true
                                         checked: shell.player.shuffle
                                         onTriggered: shell.player.shuffle = checked
                                     }
-                                    MenuItem {
+                                    ThemeMenuItem {
                                         text: shell.repeatLabel
                                         icon.source: shell.artwork("repeat")
                                         onTriggered: shell.player.repeat = (shell.player.repeat + 1) % 3
                                     }
-                                    MenuItem {
+                                    ThemeMenuItem {
                                         visible: shell.compact
                                         height: visible ? implicitHeight : 0
                                         text: qsTr("Volume…")
@@ -1002,12 +1060,15 @@ Item {
                                 }
                             }
                             Slider {
+                                id: desktopVolume
                                 visible: !shell.compact
                                 Layout.preferredWidth: 92
                                 value: shell.player.volume
                                 Accessible.name: qsTr("Volume")
-                                ToolTip.visible: hovered || pressed
-                                ToolTip.text: qsTr("Volume %1%").arg(Math.round(value * 100))
+                                ThemeToolTip {
+                                    visible: desktopVolume.hovered || desktopVolume.pressed
+                                    text: qsTr("Volume %1%").arg(Math.round(desktopVolume.value * 100))
+                                }
                                 onMoved: shell.player.volume = value
                             }
                         }
@@ -1035,12 +1096,20 @@ Item {
 
     Popup {
         id: volumePopup
+        focus: true
+        Material.theme: Constants.isDark ? Material.Dark : Material.Light
+        Material.background: Constants.surfaceRaised
+        Material.foreground: Constants.textPrimary
+        Material.accent: Constants.accent
+        background: ThemeSurface {}
         anchors.centerIn: Overlay.overlay
         width: Math.min(shell.width - 40, 300)
         modal: true
+        onOpened: volumeSlider.forceActiveFocus(Qt.PopupFocusReason)
         contentItem: ColumnLayout {
             Label { text: qsTr("Volume"); font.weight: Font.DemiBold }
             Slider {
+                id: volumeSlider
                 Layout.fillWidth: true
                 value: shell.player.volume
                 Accessible.name: qsTr("Volume")
@@ -1058,6 +1127,9 @@ Item {
         flags: Qt.Tool
         Material.theme: Constants.isDark ? Material.Dark : Material.Light
         Material.accent: Constants.accent
+        Material.foreground: Constants.textPrimary
+        Material.background: Constants.background
+        color: Constants.background
         ColumnLayout {
             anchors.fill: parent
             anchors.margins: 10

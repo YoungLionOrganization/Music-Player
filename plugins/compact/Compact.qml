@@ -1,10 +1,18 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Controls.Material
 import QtQuick.Layouts
+import MusicPlayer
 
 Pane {
     required property var player
     required property var plugins
+    Material.theme: Constants.isDark ? Material.Dark : Material.Light
+    Material.background: Constants.surface
+    Material.foreground: Constants.textPrimary
+    Material.accent: Constants.accent
+
+    background: Rectangle { color: Constants.background }
 
     ColumnLayout {
         anchors.centerIn: parent

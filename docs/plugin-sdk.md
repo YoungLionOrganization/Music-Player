@@ -15,3 +15,46 @@ Native extensions run in the same process as the player and must use a compatibl
 The SDK will follow `MAJOR.MINOR.PATCH`. Keep existing interfaces compatible across additive releases. Document and test any breaking contract before changing its compatibility identifier.
 
 The `page`, `source`, and `settings` kinds receive the same two properties as a shell and open in the default shell's extension panel. A source panel can use `player.enqueue(url)` to deliver local tracks and direct streams to the queue.
+
+## Theme and menus
+
+QML contributions can import `MusicPlayer` and use its `Constants` singleton. Bind the theme and colors so already-open views follow changes. Keep a visible keyboard focus indicator and use text or an icon in addition to color for selected states. A visualizer may choose its own artwork colors.
+
+```qml
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Controls.Material
+import MusicPlayer
+
+Button {
+    id: trigger
+    text: qsTr("Options")
+    onClicked: options.open()
+
+    Menu {
+        id: options
+        y: trigger.height
+        popupType: Popup.Item
+        Material.theme: Constants.isDark ? Material.Dark : Material.Light
+        Material.foreground: Constants.textPrimary
+        Material.accent: Constants.accent
+
+        background: Rectangle {
+            implicitWidth: 200
+            radius: 12
+            color: Constants.surfaceRaised
+            border.color: Constants.borderStrong
+        }
+
+        MenuItem {
+            id: option
+            text: qsTr("Show details")
+            background: Rectangle {
+                color: option.highlighted ? Constants.surfaceSelected : "transparent"
+                border.width: option.highlighted || option.visualFocus ? 2 : 0
+                border.color: Constants.focusRing
+            }
+        }
+    }
+}
+```
