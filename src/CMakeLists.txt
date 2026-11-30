@@ -22,7 +22,7 @@ if(ANDROID)
         QT_ANDROID_VERSION_NAME "${MUSICPLAYER_RELEASE}")
 endif()
 target_include_directories(MusicPlayerApp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${app_root}/sdk")
-target_link_libraries(MusicPlayerApp PRIVATE Qt6::Quick Qt6::QuickControls2 Qt6::Multimedia Qt6::Sql DefaultAppearance)
+target_link_libraries(MusicPlayerApp PRIVATE Qt6::Quick Qt6::QuickControls2 Qt6::Multimedia Qt6::Sql Qt6::Svg DefaultAppearance)
 
 set(branding "${app_root}/MusicPlayer/Constants.qml")
 set_source_files_properties("${branding}" PROPERTIES QT_QML_SINGLETON_TYPE TRUE QT_RESOURCE_ALIAS Constants.qml)
@@ -36,8 +36,39 @@ endforeach()
 if(MSVC)
     set(qml_cache_option NO_CACHEGEN)
 endif()
+set(logo "${app_root}/MusicPlayerContent/images/musicplayer.svg")
+set_source_files_properties("${logo}" PROPERTIES QT_RESOURCE_ALIAS images/musicplayer.svg)
 qt_add_qml_module(MusicPlayerApp URI MusicPlayer RESOURCE_PREFIX /qt/qml
-    ${qml_cache_option} QML_FILES ${qml_files})
+    ${qml_cache_option} QML_FILES ${qml_files} RESOURCES "${logo}")
+
+set(younglion_assets "${app_root}/MusicPlayerContent/images/younglion")
+set(younglion_files
+    file-audio.png
+    folder-open.png
+    maximize.png
+    minimize.png
+    more-horizontal.png
+    music-ink.png
+    music.png
+    pause-ink.png
+    pause.png
+    play-ink.png
+    play.png
+    playlist.png
+    plus-ink.png
+    plus.png
+    repeat.png
+    shuffle.png
+    skip-back.png
+    skip-forward.png
+    volume.png
+    LICENSE
+)
+list(TRANSFORM younglion_files PREPEND "${younglion_assets}/")
+qt_add_resources(MusicPlayerApp younglion_assets
+    PREFIX /qt/qml/MusicPlayer/images/younglion
+    BASE "${younglion_assets}"
+    FILES ${younglion_files})
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_sources(MusicPlayerApp PRIVATE Mpris.cpp Mpris.h)

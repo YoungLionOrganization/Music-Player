@@ -4,7 +4,7 @@ if(POLICY CMP0207)
 endif()
 project(MusicPlayerApp LANGUAGES CXX)
 
-find_package(Qt6 6.8 REQUIRED COMPONENTS Quick QuickControls2 Multimedia Sql)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Quick QuickControls2 Multimedia Sql Svg)
 qt_standard_project_setup(REQUIRES 6.8)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -59,9 +59,14 @@ endif()
 
 if(NOT ANDROID)
     include(GNUInstallDirs)
+    install(FILES MusicPlayerContent/images/younglion/LICENSE
+        DESTINATION "${CMAKE_INSTALL_DOCDIR}" RENAME YoungLionAssets-LICENSE.txt)
     install(TARGETS MusicPlayerApp BUNDLE DESTINATION . RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         install(FILES integrations/linux/xyz.younglion.musicplayer.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+        install(FILES MusicPlayerContent/images/musicplayer.svg
+            DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps"
+            RENAME xyz.younglion.musicplayer.svg)
     else()
         qt_generate_deploy_qml_app_script(TARGET MusicPlayerApp OUTPUT_SCRIPT deploy_script NO_UNSUPPORTED_PLATFORM_ERROR)
         install(SCRIPT ${deploy_script})

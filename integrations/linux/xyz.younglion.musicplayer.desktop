@@ -2,5 +2,5 @@
 Type=Application
 Name=YoungLion Music Player
 Exec=MusicPlayerApp
-Icon=multimedia-player
+Icon=xyz.younglion.musicplayer
 Categories=AudioVideo;Audio;Player;

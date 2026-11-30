@@ -2,6 +2,10 @@
 #include "Plugins.h"
 
 #include <QGuiApplication>
+#include <QIcon>
+#include <QPainter>
+#include <QQuickImageProvider>
+#include <QSvgRenderer>
 #include <QEvent>
 #include <QFile>
 #include <QKeyEvent>
@@ -23,6 +27,39 @@
 #include "Mpris.h"
 #include <QDBusConnection>
 #endif
+
+namespace {
+constexpr auto logoResource = ":/qt/qml/MusicPlayer/images/musicplayer.svg";
+
+class LogoImageProvider final : public QQuickImageProvider
+{
+public:
+    LogoImageProvider() : QQuickImageProvider(QQuickImageProvider::Image) {}
+
+    QImage requestImage(const QString &id, QSize *size, const QSize &requestedSize) override
+    {
+        const QSize naturalSize(256, 256);
+        if (size)
+            *size = naturalSize;
+        const QSize pixelSize = requestedSize.isEmpty() ? naturalSize : requestedSize;
+        QSvgRenderer renderer(QString::fromLatin1(logoResource));
+        if (!renderer.isValid())
+            return {};
+
+        QImage image(pixelSize, QImage::Format_ARGB32_Premultiplied);
+        image.fill(Qt::transparent);
+        QPainter painter(&image);
+        painter.setRenderHint(QPainter::Antialiasing);
+        renderer.render(&painter);
+        const QColor tint(QStringLiteral("#") + id);
+        if (tint.isValid()) {
+            painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
+            painter.fillRect(image.rect(), tint);
+        }
+        return image;
+    }
+};
+}
 
 class PlayerApplication final : public QGuiApplication
 {
@@ -52,6 +89,7 @@ int main(int argc, char **argv)
     app.setApplicationName("YoungLion Music Player");
     app.setApplicationVersion(QStringLiteral(MUSICPLAYER_RELEASE));
     app.setDesktopFileName("xyz.younglion.musicplayer");
+    app.setWindowIcon(QIcon(QString::fromLatin1(logoResource)));
     QQuickStyle::setStyle("Material");
 
     Player player;
@@ -65,6 +103,7 @@ int main(int argc, char **argv)
 #endif
     Plugins plugins;
     QQmlApplicationEngine engine;
+    engine.addImageProvider(QStringLiteral("musicplayer-logo"), new LogoImageProvider);
     const auto args = app.arguments();
     const bool verify = args.size() == 4 && args.at(1) == "--verify-plugins";
 #ifdef MUSICPLAYER_CATALOG
