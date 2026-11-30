@@ -72,6 +72,118 @@ Item {
         return artwork(Constants.isDark ? name + "-ink" : name)
     }
 
+    component ThemeSurface: Rectangle {
+        radius: 12
+        color: Constants.surfaceRaised
+        border.color: Constants.borderStrong
+    }
+
+    component ThemeMenuItem: MenuItem {
+        id: row
+        property bool selected: checked
+        implicitHeight: 48
+        hoverEnabled: true
+        Material.foreground: enabled ? Constants.textPrimary : Constants.textDisabled
+        Material.accent: Constants.accent
+
+        indicator: Label {
+            x: row.mirrored ? row.width - width - row.rightPadding : row.leftPadding
+            anchors.verticalCenter: parent.verticalCenter
+            visible: row.checkable || row.selected
+            text: row.selected ? "✓" : " "
+            color: Constants.accent
+            width: 18
+            horizontalAlignment: Text.AlignHCenter
+        }
+
+        background: Rectangle {
+            implicitWidth: 200
+            radius: 7
+            color: row.down ? Constants.surfacePressed
+                 : row.selected ? Constants.surfaceSelected
+                 : row.hovered ? Constants.surfaceHover : "transparent"
+            border.width: row.highlighted || row.visualFocus ? 2 : 0
+            border.color: Constants.focusRing
+        }
+    }
+
+    component ThemeComboBox: ComboBox {
+        id: selector
+        property int minimumPopupWidth: 180
+        hoverEnabled: true
+        implicitHeight: 48
+        Material.foreground: Constants.textPrimary
+        Material.accent: Constants.accent
+
+        contentItem: Label {
+            text: selector.displayText
+            elide: Text.ElideRight
+            verticalAlignment: Text.AlignVCenter
+            color: selector.enabled ? Constants.textPrimary : Constants.textDisabled
+        }
+
+        background: Rectangle {
+            implicitWidth: 96
+            radius: 8
+            color: !selector.enabled ? Constants.surfaceDisabled
+                 : selector.down ? Constants.surfacePressed
+                 : selector.hovered ? Constants.surfaceHover : Constants.surface
+            border.width: selector.visualFocus || selector.down ? 2 : 1
+            border.color: selector.visualFocus || selector.down ? Constants.focusRing : Constants.borderStrong
+        }
+
+        delegate: ThemeMenuItem {
+            required property int index
+            width: ListView.view.width
+            text: selector.textAt(index)
+            checkable: true
+            checked: selector.currentIndex === index
+            selected: selector.currentIndex === index
+            highlighted: selector.highlightedIndex === index
+        }
+
+        popup: Popup {
+            y: selector.height + 4
+            x: selector.mirrored ? selector.width - width : 0
+            margins: 8
+            padding: 5
+            width: Math.min(Math.max(selector.width, selector.minimumPopupWidth), selector.Window.width - 16)
+            height: Math.min(popupList.implicitHeight + topPadding + bottomPadding,
+                             Math.max(58, selector.Window.height - 16))
+            Material.theme: Constants.isDark ? Material.Dark : Material.Light
+            Material.background: Constants.surfaceRaised
+            Material.foreground: Constants.textPrimary
+            Material.accent: Constants.accent
+            background: ThemeSurface {}
+
+            enter: Transition {
+                NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Constants.reduceMotion ? 0 : 140 }
+            }
+            exit: Transition {
+                NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Constants.reduceMotion ? 0 : 120 }
+            }
+
+            contentItem: ListView {
+                id: popupList
+                clip: true
+                implicitHeight: contentHeight
+                model: selector.delegateModel
+                currentIndex: selector.highlightedIndex
+                highlightMoveDuration: 0
+
+                ScrollBar.vertical: ScrollBar {
+                    contentItem: Rectangle {
+                        implicitWidth: 4
+                        implicitHeight: 24
+                        radius: 2
+                        color: Constants.textSecondary
+                        opacity: parent.active ? 0.85 : 0
+                    }
+                }
+            }
+        }
+    }
+
     component ArtworkButton: ToolButton {
         display: AbstractButton.IconOnly
         icon.width: 22
@@ -175,7 +287,7 @@ Item {
                     onClicked: shell.player.savePlaylist(playlistName.text)
                 }
             }
-            ComboBox { id: savedPlaylist; model: shell.player.playlists; Layout.fillWidth: true }
+            ThemeComboBox { id: savedPlaylist; model: shell.player.playlists; Layout.fillWidth: true }
             RowLayout {
                 Button {
                     text: qsTr("Add to queue")
