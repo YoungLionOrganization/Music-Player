@@ -8,3 +8,4 @@ YoungLion is a Qt music player for Linux and Windows desktops and for Android ph
 - Build out of tree. The root CMake project builds the runtime. Qt Design Studio can retain its own generated project files.
 - Use `MAJOR.MINOR.PATCH` for application and plugin releases. Keep concrete product release identifiers in release automation and distribution metadata. Organize the roadmap by acceptance gates.
 - Report platform support only after running the relevant workflow on the target. Record remaining gaps in the roadmap.
+- Commit completed changes frequently in small, focused commits. Keep unrelated local changes out of each commit.
