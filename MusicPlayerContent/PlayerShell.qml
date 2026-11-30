@@ -26,6 +26,7 @@ Item {
         property bool lightTheme: false
         property bool reduceMotion: false
         property string customLogoColor: ""
+        property string visualizationId: "builtin:spectrum"
         onReduceMotionChanged: Constants.reduceMotion = reduceMotion
         onLightThemeChanged: Constants.themeMode = lightTheme ? "light" : "dark"
         Component.onCompleted: {
@@ -49,17 +50,74 @@ Item {
     readonly property bool compact: width < 820
     property bool expanded: false
     property int priorVisibility: Window.Windowed
+    property bool sceneControlsAwake: true
+    readonly property var sceneFocus: shell.Window.window?.activeFocusItem
+    readonly property bool sceneKeyboardFocus: sceneFocus?.focusReason === Qt.TabFocusReason
+                                               || sceneFocus?.focusReason === Qt.BacktabFocusReason
+                                               || sceneFocus?.focusReason === Qt.ShortcutFocusReason
+    readonly property bool scenePopupOpen: visualMode.popup.visible || playbackMenu.visible || volumePopup.visible
+    readonly property bool showSceneControls: !expanded || sceneControlsAwake || sceneKeyboardFocus || scenePopupOpen
+    readonly property var visualizations: [
+        { key: "builtin:spectrum", name: qsTr("Spectrum") },
+        { key: "builtin:waveform", name: qsTr("Waveform") }
+    ].concat(plugins.items.filter(item => item.kind === "visualizer").map(item => ({
+        key: "plugin:" + item.id,
+        name: item.name,
+        entry: item.entry
+    })))
+    readonly property var visualEffect: visualizations.find(effect => effect.key === preferences.visualizationId)
+                                       || visualizations[0]
+
+    function restoreVisualization() {
+        if (visualEffect.key !== preferences.visualizationId)
+            preferences.visualizationId = "builtin:spectrum"
+    }
+
+    onVisualizationsChanged: Qt.callLater(restoreVisualization)
+    Component.onCompleted: restoreVisualization()
+
+    function revealSceneControls() {
+        if (!expanded)
+            return
+        sceneControlsAwake = true
+        sceneTimeout.restart()
+    }
+
+    Timer {
+        id: sceneTimeout
+        interval: 3000
+        onTriggered: {
+            if (!shell.scenePopupOpen && !shell.sceneKeyboardFocus)
+                shell.forceActiveFocus(Qt.OtherFocusReason)
+            shell.sceneControlsAwake = false
+        }
+    }
+
+    onScenePopupOpenChanged: if (expanded) revealSceneControls()
+    HoverHandler { onPointChanged: shell.revealSceneControls() }
+    TapHandler { onPressedChanged: if (pressed) shell.revealSceneControls() }
+    Keys.onPressed: event => {
+        if (expanded && !showSceneControls && event.key !== Qt.Key_Escape && event.key !== Qt.Key_Back) {
+            revealSceneControls()
+            visualMode.forceActiveFocus(Qt.ShortcutFocusReason)
+            event.accepted = true
+        }
+    }
+
     function toggleVisualization() {
         const window = shell.Window.window
         if (!window)
             return
         if (expanded) {
             expanded = false
+            sceneTimeout.stop()
             window.visibility = priorVisibility
+            fullScreenButton.forceActiveFocus(Qt.ShortcutFocusReason)
         } else {
             priorVisibility = window.visibility
             expanded = true
             window.showFullScreen()
+            revealSceneControls()
         }
     }
 
@@ -463,7 +521,11 @@ Item {
         onAccepted: catalogDialog.catalog.install(releaseIndex)
     }
 
-    Shortcut { sequence: "Escape"; enabled: shell.expanded; onActivated: shell.toggleVisualization() }
+    Shortcut {
+        sequences: ["Escape", "Back"]
+        enabled: shell.expanded && !shell.scenePopupOpen
+        onActivated: shell.toggleVisualization()
+    }
     Shortcut { sequences: [StandardKey.Open]; onActivated: openTracks.open() }
     Shortcut {
         sequence: "Ctrl+Space"
@@ -527,6 +589,7 @@ Item {
             spacing: 16
 
             Rectangle {
+                id: visualScene
                 visible: !shell.compact || shell.section === 0 || shell.expanded
                 Layout.fillWidth: true
                 Layout.fillHeight: true
@@ -541,6 +604,9 @@ Item {
 
                     RowLayout {
                         Layout.fillWidth: true
+                        enabled: shell.showSceneControls
+                        opacity: shell.showSceneControls ? 1 : 0
+                        Behavior on opacity { NumberAnimation { duration: preferences.reduceMotion ? 0 : 150 } }
 
                         Label {
                             text: qsTr("Now playing")
@@ -548,9 +614,29 @@ Item {
                             font.weight: Font.DemiBold
                             color: Constants.accent
                             Layout.fillWidth: true
+                            elide: Text.ElideRight
                         }
-                        ToolButton {
-                            text: shell.expanded ? qsTr("Exit full screen") : qsTr("Full screen")
+                        ThemeComboBox {
+                            id: visualMode
+
+                            objectName: "visualizationSelector"
+                            visible: shell.player.index >= 0
+                            Layout.minimumWidth: 106
+                            Layout.preferredWidth: Math.min(implicitWidth, visualScene.width * 0.48)
+                            Layout.preferredHeight: 48
+                            textRole: "name"
+                            Accessible.name: qsTr("Visualization: %1").arg(shell.visualEffect.name)
+                            model: shell.visualizations
+                            valueRole: "key"
+                            currentValue: shell.visualEffect.key
+                            onActivated: index => preferences.visualizationId = shell.visualizations[index].key
+                        }
+                        ArtworkButton {
+                            id: fullScreenButton
+
+                            Layout.preferredWidth: 48
+                            Layout.preferredHeight: 48
+                            Accessible.name: shell.expanded ? qsTr("Exit full screen") : qsTr("Full screen")
                             icon.source: shell.artwork(shell.expanded ? "minimize" : "maximize")
                             visible: shell.player.index >= 0 || shell.expanded
                             onClicked: shell.toggleVisualization()
@@ -560,6 +646,8 @@ Item {
                     Label {
                         visible: shell.player.index >= 0
                         text: shell.player.title
+                        opacity: shell.showSceneControls ? 1 : 0
+                        Behavior on opacity { NumberAnimation { duration: preferences.reduceMotion ? 0 : 150 } }
                         font.pixelSize: shell.compact ? 24 : 36
                         font.weight: Font.DemiBold
                         Layout.fillWidth: true
@@ -600,6 +688,7 @@ Item {
                             }
                             AccentButton {
                                 text: qsTr("Open audio files")
+
                                 Layout.alignment: Qt.AlignHCenter
                                 onClicked: openTracks.open()
                             }
@@ -607,34 +696,32 @@ Item {
 
                         Visualizer {
                             anchors.fill: parent
-                            visible: shell.player.index >= 0 && (visualMode.currentIndex < 2 || visualPlugin.status !== Loader.Ready)
+                            visible: shell.player.index >= 0 && visualPlugin.status !== Loader.Ready
                             player: shell.player
-                            bars: visualMode.currentIndex !== 1
+                            bars: shell.visualEffect.key !== "builtin:waveform"
                         }
                         Loader {
                             id: visualPlugin
                             anchors.fill: parent
-                            visible: shell.player.index >= 0
-                            active: visible
+                            active: visualScene.visible && shell.player.index >= 0
+                            readonly property url entry: shell.visualEffect.entry || ""
+
                             function reload() {
-                                const selection = visualMode.model[visualMode.currentIndex]
-                                if (visualMode.currentIndex < 2 || !selection)
-                                    source = ""
-                                else
-                                    setSource(selection.entry, { player: shell.player })
+                                if (entry.toString() !== source.toString())
+                                    setSource(entry, { player: shell.player })
+                            }
+
+                            onEntryChanged: reload()
+                            Component.onCompleted: reload()
+                            onStatusChanged: {
+                                if (status === Loader.Error) {
+                                    Qt.callLater(function() {
+                                        if (visualPlugin.status === Loader.Error)
+                                            preferences.visualizationId = "builtin:spectrum"
+                                    })
+                                }
                             }
                         }
-                    }
-
-                    ComboBox {
-                        id: visualMode
-                        visible: shell.player.index >= 0
-                        textRole: "name"
-                        Accessible.name: qsTr("Visualization")
-                        model: [{ name: qsTr("Spectrum") }, { name: qsTr("Waveform") }].concat(
-                            shell.plugins.items.filter(function(item) { return item.kind === "visualizer" }))
-                        onCurrentIndexChanged: visualPlugin.reload()
-                        onModelChanged: visualPlugin.reload()
                     }
                 }
             }
