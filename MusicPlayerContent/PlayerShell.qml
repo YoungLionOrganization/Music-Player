@@ -113,7 +113,8 @@ Item {
 
     component ThemeComboBox: ComboBox {
         id: selector
-        property int minimumPopupWidth: 180
+        property int minimumPopupWidth: 216
+        padding: 12
         hoverEnabled: true
         implicitHeight: 48
         Material.foreground: Constants.textPrimary
@@ -223,6 +224,10 @@ Item {
         exit: Transition {
             NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Constants.reduceMotion ? 0 : 120 }
         }
+    }
+
+    component ThemeTextField: TextField {
+        placeholderTextColor: Constants.textPlaceholder
     }
 
     component ThemeToolTip: ToolTip {
@@ -338,7 +343,7 @@ Item {
         ColumnLayout {
             anchors.fill: parent
             RowLayout {
-                TextField { id: playlistName; Layout.fillWidth: true; placeholderText: qsTr("Playlist name") }
+                ThemeTextField { id: playlistName; Layout.fillWidth: true; placeholderText: qsTr("Playlist name") }
                 Button {
                     text: qsTr("Save queue")
                     enabled: playlistName.text.trim().length > 0 && shell.player.queue.length > 0
@@ -371,7 +376,7 @@ Item {
         onAccepted: {
             shell.player.enqueueStream(streamUrl.text)
         }
-        TextField { id: streamUrl; width: parent.width; placeholderText: "https://"; Accessible.name: qsTr("Stream URL"); inputMethodHints: Qt.ImhUrlCharactersOnly }
+        ThemeTextField { id: streamUrl; width: parent.width; placeholderText: "https://"; Accessible.name: qsTr("Stream URL"); inputMethodHints: Qt.ImhUrlCharactersOnly }
     }
     ThemeDialog {
         id: catalogDialog
@@ -384,7 +389,7 @@ Item {
 
         ColumnLayout {
             anchors.fill: parent
-            TextField {
+            ThemeTextField {
                 id: catalogUrl
                 Layout.fillWidth: true
                 placeholderText: qsTr("Catalog URL")
@@ -392,14 +397,14 @@ Item {
             ScrollView {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 90
-                TextArea { id: catalogKey; placeholderText: qsTr("Catalog public key (PEM)"); wrapMode: TextEdit.Wrap }
+                TextArea { id: catalogKey; placeholderText: qsTr("Catalog public key (PEM)"); placeholderTextColor: Constants.textPlaceholder; wrapMode: TextEdit.Wrap }
             }
             Button {
                 text: qsTr("Refresh")
                 enabled: !!catalogDialog.catalog && !catalogDialog.catalog.busy
                 onClicked: catalogDialog.catalog.refresh(catalogUrl.text, catalogKey.text)
             }
-            TextField { id: catalogSearch; Layout.fillWidth: true; placeholderText: qsTr("Find a plugin") }
+            ThemeTextField { id: catalogSearch; Layout.fillWidth: true; placeholderText: qsTr("Find a plugin") }
             Label {
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
@@ -690,7 +695,7 @@ Item {
                     RowLayout {
                         visible: shell.browserSection === 2
                         Layout.fillWidth: true
-                        TextField {
+                        ThemeTextField {
                             id: search
                             Layout.fillWidth: true
                             placeholderText: qsTr("Search tracks")
