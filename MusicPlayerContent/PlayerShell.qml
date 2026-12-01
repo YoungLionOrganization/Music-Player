@@ -677,7 +677,8 @@ Item {
                             objectName: "visualizationSelector"
                             visible: shell.player.index >= 0
                             Layout.minimumWidth: 106
-                            Layout.preferredWidth: Math.min(implicitWidth, visualScene.width * 0.48)
+                            Layout.preferredWidth: shell.width < 360 ? 108
+                                                   : Math.min(implicitWidth, visualScene.width * 0.48)
                             Layout.preferredHeight: 48
                             textRole: "name"
                             Accessible.name: qsTr("Visualization: %1").arg(shell.visualEffect.name)
