@@ -24,3 +24,9 @@ The integrating engineer owns shell integration and focused commits. The theme a
 - With keyboard or remote, open audio, play, switch effects, visit the queue and return. Compare selection with keyboard focus. Test Back and Escape first with an open popup, then in full screen. Check touch, rotation, and reduced motion.
 - Exercise built-in effects, a bundled plugin, a broken plugin and plugin removal, plus the effect preference after relaunch. Compare playback position, track and queue before and after.
 - Run plugin-startup and Linux media control tests. Record desktop, emulator and physical-device results according to the environment used.
+
+## Verification record
+
+- Linux desktop with Qt: checked both themes, focus versus selection, Escape and Enter, the queue toggle, settings return, repeat launch, bundled radial visualization, removed and broken effect fallback, and the six target dimensions. Tested TV-style directional and Select input with synthetic keys. The final desktop build passed both repository tests.
+- Android phone emulator: installed the x86_64 debug APK. Opened an untagged WAV with the native picker, confirmed playback and its provider filename, switched to Waveform, and checked the two-step Back behavior in full screen. Switched to the queue, rotated into landscape, and confirmed the selected section and track remained visible. Confirmed the compact track button returns to the stage.
+- Physical phone, tablet and TV testing remains open. The emulator and synthetic remote input cover the interaction paths described above.
