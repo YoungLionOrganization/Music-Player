@@ -393,8 +393,10 @@ Item {
         id: openTracks
         title: qsTr("Open audio files")
         fileMode: FileDialog.OpenFiles
-        nameFilters: [qsTr("Audio files (*.mp3 *.flac *.ogg *.opus *.wav *.m4a *.aac *.wma *.aiff *.alac)"),
-                      qsTr("All files (*)")]
+        // Android providers can report an audio MIME alias that differs from Qt's extension mapping.
+        nameFilters: Qt.platform.os === "android" ? []
+                     : [qsTr("Audio files (*.mp3 *.flac *.ogg *.opus *.wav *.m4a *.aac *.wma *.aiff *.alac)"),
+                        qsTr("All files (*)")]
         onAccepted: {
             for (const file of selectedFiles)
                 shell.player.enqueue(file)
