@@ -729,8 +729,18 @@ Item {
                             Accessible.name: qsTr("Visualization: %1").arg(shell.visualEffect.name)
                             model: shell.visualizations
                             valueRole: "key"
-                            currentValue: shell.visualEffect.key
                             onActivated: index => preferences.visualizationId = shell.visualizations[index].key
+                            onModelChanged: syncSelection()
+                            Component.onCompleted: syncSelection()
+
+                            function syncSelection() {
+                                currentIndex = indexOfValue(shell.visualEffect.key)
+                            }
+
+                            Connections {
+                                target: shell
+                                function onVisualEffectChanged() { visualMode.syncSelection() }
+                            }
                         }
                         ArtworkButton {
                             id: fullScreenButton
