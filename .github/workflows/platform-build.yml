@@ -17,8 +17,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {target: linux-x64, runner: ubuntu-24.04, qt_arch: linux_gcc_64}
-          - {target: linux-arm64, runner: ubuntu-24.04-arm, qt_arch: linux_gcc_arm64}
+          - {target: linux-x64, runner: ubuntu-24.04, qt_arch: linux_gcc_64, linux_arch: x86_64}
+          - {target: linux-arm64, runner: ubuntu-24.04-arm, qt_arch: linux_gcc_arm64, linux_arch: aarch64}
           - {target: windows-x64, runner: windows-2022, qt_arch: win64_msvc2022_64}
           - {target: macos-x64, runner: macos-15-intel, qt_arch: clang_64}
           - {target: macos-arm64, runner: macos-15, qt_arch: clang_64}
@@ -88,6 +88,14 @@ jobs:
         run: |
           mkdir -p ../dist
           cmake -E tar cf "../dist/$PACKAGE.zip" --format=zip -- .
+      - name: Verify Linux ZIP architecture
+        if: inputs.package && runner.os == 'Linux'
+        uses: YoungLionOrganization/github-release-template/.github/actions/linux-package-validation@b17631f729768d1032a8321fcbc6b0cecb576bf0
+        with:
+          package: dist/${{ inputs.prefix }}-${{ matrix.target }}.zip
+          format: zip
+          architecture: ${{ matrix.linux_arch }}
+          zip-executable: bin/MusicPlayerApp
       - if: inputs.package
         uses: actions/upload-artifact@v4
         with:

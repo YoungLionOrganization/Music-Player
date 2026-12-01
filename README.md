@@ -59,3 +59,5 @@ kpackagetool6 --type Plasma/Applet --install integrations/linux/plasma
 - [Release guide](docs/releases.md) covers CI, release artifacts, signing and publication.
 
 Source code is available under the terms in [LICENSE](LICENSE).
+
+The Linux release workflow checks the ELF architecture of `bin/MusicPlayerApp` inside each ZIP before upload. Compatibility with NuraOS depends on separate tests on the target system.
