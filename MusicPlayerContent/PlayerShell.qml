@@ -815,6 +815,7 @@ Item {
                             sourceComponent: IntegratedEffect {
                                 player: shell.player
                                 mode: shell.visualEffect.mode || ""
+                                logoColor: shell.logoColor
                             }
                         }
                         Loader {
