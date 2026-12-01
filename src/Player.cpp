@@ -17,6 +17,13 @@
 namespace {
 QString labelFor(const QUrl &url)
 {
+#ifdef Q_OS_ANDROID
+    if (url.scheme() == "content") {
+        const auto displayName = QFileInfo(url.toString(QUrl::FullyEncoded)).fileName();
+        if (!displayName.isEmpty())
+            return displayName;
+    }
+#endif
     if (url.isLocalFile() || url.scheme() == "content") {
         const auto name = url.fileName();
         if (!name.isEmpty())
