@@ -81,7 +81,9 @@ Item {
     readonly property bool showSceneControls: !expanded || sceneControlsAwake || sceneKeyboardFocus || scenePopupOpen
     readonly property var visualizations: [
         { key: "builtin:spectrum", name: qsTr("Spectrum") },
-        { key: "builtin:waveform", name: qsTr("Waveform") }
+        { key: "builtin:waveform", name: qsTr("Waveform") },
+        { key: "builtin:orbit", name: qsTr("Orbit"), mode: "orbit" },
+        { key: "builtin:waterfall", name: qsTr("Waterfall"), mode: "waterfall" }
     ].concat(plugins.items.filter(item => item.kind === "visualizer").map(item => ({
         key: "plugin:" + item.id,
         name: item.name,
@@ -802,9 +804,18 @@ Item {
 
                         Visualizer {
                             anchors.fill: parent
-                            visible: shell.player.index >= 0 && visualPlugin.status !== Loader.Ready
+                            visible: shell.player.index >= 0 && !shell.visualEffect.mode
+                                     && visualPlugin.status !== Loader.Ready
                             player: shell.player
                             bars: shell.visualEffect.key !== "builtin:waveform"
+                        }
+                        Loader {
+                            anchors.fill: parent
+                            active: visualScene.visible && shell.player.index >= 0 && !!shell.visualEffect.mode
+                            sourceComponent: IntegratedEffect {
+                                player: shell.player
+                                mode: shell.visualEffect.mode || ""
+                            }
                         }
                         Loader {
                             id: visualPlugin
