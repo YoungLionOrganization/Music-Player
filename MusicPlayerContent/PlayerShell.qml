@@ -327,18 +327,61 @@ Item {
 
     component ArtworkButton: ToolButton {
         id: artworkButton
-        implicitWidth: 48
-        implicitHeight: 48
+        implicitWidth: Math.max(48, implicitContentWidth + leftPadding + rightPadding)
+        implicitHeight: Math.max(48, implicitContentHeight + topPadding + bottomPadding)
+        padding: 8
         display: AbstractButton.IconOnly
-        icon.width: 22
-        icon.height: 22
-        icon.color: enabled ? Constants.textPrimary : Constants.textDisabled
-        ThemeToolTip { visible: artworkButton.hovered; text: artworkButton.Accessible.name }
+        icon.width: 28
+        icon.height: 28
+        icon.color: enabled ? (checked ? Constants.accent : Constants.textPrimary) : Constants.textDisabled
+
+        background: Rectangle {
+            radius: 12
+            color: !artworkButton.enabled ? "transparent"
+                 : artworkButton.down ? Constants.surfacePressed
+                 : artworkButton.checked ? Constants.surfaceSelected
+                 : artworkButton.hovered ? Constants.surfaceHover : "transparent"
+            border.width: artworkButton.visualFocus ? 2 : artworkButton.checked ? 1 : 0
+            border.color: artworkButton.visualFocus ? Constants.focusRing : Constants.accent
+        }
+
+        ThemeToolTip {
+            visible: artworkButton.hovered && artworkButton.display === AbstractButton.IconOnly
+                     && artworkButton.Accessible.name.length > 0
+            text: artworkButton.Accessible.name
+        }
     }
 
     component AccentButton: Button {
         id: action
+        property real labelWidthLimit: Infinity
+        readonly property bool hasArtwork: icon.source.toString() !== ""
+        readonly property int artworkSize: 26
+        readonly property int labelPadding: 14
+        readonly property real labeledWidth: labelMetrics.advanceWidth + 2 * labelPadding
+                                            + (hasArtwork ? artworkSize + spacing : 0)
+        display: hasArtwork && labeledWidth > labelWidthLimit ? AbstractButton.IconOnly
+                                                             : AbstractButton.TextBesideIcon
+        implicitWidth: Math.max(48, implicitContentWidth + leftPadding + rightPadding)
+        implicitHeight: Math.max(48, implicitContentHeight + topPadding + bottomPadding)
+        topInset: 0
+        bottomInset: 0
+        spacing: 8
+        leftPadding: display === AbstractButton.IconOnly ? 0 : labelPadding
+        rightPadding: leftPadding
+        verticalPadding: 6
         font.weight: Font.DemiBold
+
+        TextMetrics {
+            id: labelMetrics
+            font: action.font
+            text: action.text
+        }
+
+        ThemeToolTip {
+            visible: action.hovered && action.display === AbstractButton.IconOnly
+            text: action.text
+        }
 
         contentItem: Item {
             implicitWidth: actionContents.implicitWidth
@@ -348,13 +391,14 @@ Item {
                 id: actionContents
                 anchors.centerIn: parent
                 width: Math.min(implicitWidth, parent.width)
-                spacing: 6
+                spacing: action.spacing
+                layoutDirection: action.mirrored ? Qt.RightToLeft : Qt.LeftToRight
 
                 Image {
-                    visible: action.icon.source.toString() !== ""
+                    visible: action.hasArtwork
                     source: action.icon.source
-                    Layout.preferredWidth: 20
-                    Layout.preferredHeight: 20
+                    Layout.preferredWidth: action.artworkSize
+                    Layout.preferredHeight: action.artworkSize
                     fillMode: Image.PreserveAspectFit
                     opacity: action.enabled ? 1 : 0.45
                 }
@@ -363,8 +407,7 @@ Item {
                     Layout.fillWidth: true
                     text: action.text
                     font: action.font
-                    color: action.enabled ? (Constants.isDark ? Constants.lionBlack : Constants.lionWhite)
-                                          : Constants.textDisabled
+                    color: action.enabled ? Constants.textOnPrimary : Constants.textDisabled
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
                     elide: Text.ElideRight
@@ -373,14 +416,12 @@ Item {
         }
 
         background: Rectangle {
-            implicitWidth: 88
-            implicitHeight: 48
-            radius: height / 2
+            radius: 12
             color: !action.enabled ? Constants.surfaceDisabled
                  : action.down ? Constants.accentPressed
                  : action.hovered ? Constants.accentHover : Constants.accent
             border.width: action.visualFocus ? 2 : 0
-            border.color: Constants.textPrimary
+            border.color: Constants.textOnPrimary
         }
     }
 
@@ -559,6 +600,7 @@ Item {
     }
 
     ColumnLayout {
+        id: shellLayout
         anchors.fill: parent
         anchors.margins: shell.compact ? 12 : shell.shortViewport ? 8 : 24
         spacing: shell.compact || shell.shortViewport ? 8 : 16
@@ -584,8 +626,10 @@ Item {
                 Layout.fillWidth: true
                 elide: Text.ElideRight
             }
-            ToolButton {
+            ArtworkButton {
                 id: openMini
+                display: AbstractButton.TextOnly
+                KeyNavigation.right: addMusic
                 text: qsTr("Mini player")
                 visible: !shell.compact && !Constants.preferTouch
                 onClicked: mini.show()
@@ -596,11 +640,8 @@ Item {
                 KeyNavigation.left: openMini.visible ? openMini : null
                 KeyNavigation.right: settingsButton
                 KeyNavigation.down: visualScene.visible ? shell.stageAction : shell.browserAction
-                leftPadding: shell.compact ? 12 : padding
-                rightPadding: shell.compact ? 12 : padding
                 text: qsTr("Add music")
-                display: shell.width < 360 ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
-                Layout.preferredWidth: display === AbstractButton.IconOnly ? 48 : implicitWidth
+                labelWidthLimit: shell.width < 360 ? 48 : 144
                 Accessible.name: text
                 icon.source: shell.accentArtwork("plus")
                 onClicked: addMenu.open()
@@ -622,7 +663,6 @@ Item {
                 text: qsTr("Settings")
                 icon.source: shell.artwork("more-horizontal")
                 display: shell.compact ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
-                implicitWidth: shell.compact ? 48 : Math.max(48, implicitContentWidth + leftPadding + rightPadding)
                 checkable: true
                 checked: shell.settingsOpen
                 Accessible.name: qsTr("Settings")
@@ -884,7 +924,13 @@ Item {
                             placeholderText: qsTr("Search tracks")
                             Accessible.name: qsTr("Search library")
                         }
-                        ToolButton { text: qsTr("Scan folder"); onClicked: openFolder.open() }
+                        ArtworkButton {
+                            display: shell.compact ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
+                            text: qsTr("Scan folder")
+                            icon.source: shell.artwork("folder-open")
+                            Accessible.name: text
+                            onClicked: openFolder.open()
+                        }
                     }
 
                     Item {
@@ -1143,7 +1189,7 @@ Item {
                 enabled: !preferences.reduceMotion
                 NumberAnimation { duration: 150; easing.type: Easing.OutQuad }
             }
-            readonly property int sideWidth: shell.compact ? 48 : 202
+            readonly property real sideWidth: playbackActions.implicitWidth
             background: Rectangle {
                 radius: 16
                 color: Constants.surfaceRaised
@@ -1166,8 +1212,9 @@ Item {
                 RowLayout {
                     visible: shell.compactBrowsing
                     Layout.fillWidth: true
-                    ToolButton {
+                    ArtworkButton {
                         id: compactTitle
+                        display: AbstractButton.TextOnly
                         KeyNavigation.right: compactPlay.enabled ? compactPlay : null
                         KeyNavigation.up: shell.browserAction
                         Layout.fillWidth: true
@@ -1177,6 +1224,7 @@ Item {
                         Accessible.name: qsTr("Open Now Playing: %1").arg(text)
                         contentItem: Label {
                             text: compactTitle.text
+                            color: Constants.textPrimary
                             verticalAlignment: Text.AlignVCenter
                             elide: Text.ElideRight
                             font.weight: Font.DemiBold
@@ -1240,6 +1288,7 @@ Item {
 
                 RowLayout {
                     visible: !shell.compactBrowsing
+                    id: playbackRow
                     Layout.fillWidth: true
                     spacing: shell.compact ? 2 : 4
 
@@ -1250,6 +1299,8 @@ Item {
                         Layout.minimumWidth: transport.sideWidth
                         Label {
                             anchors.fill: parent
+                            anchors.leftMargin: 4
+                            anchors.rightMargin: 8
                             verticalAlignment: Text.AlignVCenter
                             visible: !shell.compact
                             text: shell.player.title || qsTr("No track selected")
@@ -1258,7 +1309,7 @@ Item {
                         }
                     }
                     ArtworkButton {
-                        padding: 0
+                        id: previousTrack
                         icon.source: shell.artwork("skip-back")
                         Accessible.name: qsTr("Previous track")
                         enabled: shell.player.index >= 0
@@ -1267,11 +1318,10 @@ Item {
                     AccentButton {
                         id: playPause
                         KeyNavigation.up: shell.stageAction
-                        display: shell.width < 375 ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
-                        Layout.preferredWidth: shell.compact ? 78 : implicitWidth
+                        labelWidthLimit: shell.width - 2 * shellLayout.anchors.margins - transport.leftPadding
+                                         - transport.rightPadding - 2 * transport.sideWidth - 4 * playbackRow.spacing
+                                         - previousTrack.implicitWidth - nextTrack.implicitWidth
                         Accessible.name: text
-                        leftPadding: shell.compact ? 6 : padding
-                        rightPadding: shell.compact ? 6 : padding
                         text: shell.player.playing ? qsTr("Pause") : qsTr("Play")
                         icon.source: shell.accentArtwork(shell.player.playing ? "pause" : "play")
                         enabled: shell.player.index >= 0
@@ -1283,7 +1333,7 @@ Item {
                         onClicked: shell.player.toggle()
                     }
                     ArtworkButton {
-                        padding: 0
+                        id: nextTrack
                         icon.source: shell.artwork("skip-forward")
                         Accessible.name: qsTr("Next track")
                         enabled: shell.player.index >= 0
@@ -1296,6 +1346,7 @@ Item {
                         Layout.minimumWidth: transport.sideWidth
 
                         RowLayout {
+                            id: playbackActions
                             anchors.right: parent.right
                             anchors.verticalCenter: parent.verticalCenter
                             spacing: 4
@@ -1313,7 +1364,6 @@ Item {
                             ArtworkButton {
                                 id: playbackOptions
                                 KeyNavigation.up: visualScene.visible ? shell.stageAction : shell.browserAction
-                                padding: 0
                                 icon.source: shell.artwork("more-horizontal")
                                 Accessible.name: qsTr("Playback options")
                                 onClicked: playbackMenu.open()
@@ -1421,9 +1471,25 @@ Item {
             anchors.margins: 10
             Label { text: shell.player.title || qsTr("No track selected"); Layout.fillWidth: true; elide: Text.ElideRight }
             RowLayout {
-                Button { text: qsTr("Previous"); onClicked: shell.player.previous() }
-                Button { text: shell.player.playing ? qsTr("Pause") : qsTr("Play"); onClicked: shell.player.toggle() }
-                Button { text: qsTr("Next"); onClicked: shell.player.next() }
+                Layout.alignment: Qt.AlignHCenter
+                ArtworkButton {
+                    icon.source: shell.artwork("skip-back")
+                    Accessible.name: qsTr("Previous track")
+                    enabled: shell.player.index >= 0
+                    onClicked: shell.player.previous()
+                }
+                AccentButton {
+                    text: shell.player.playing ? qsTr("Pause") : qsTr("Play")
+                    icon.source: shell.accentArtwork(shell.player.playing ? "pause" : "play")
+                    enabled: shell.player.index >= 0
+                    onClicked: shell.player.toggle()
+                }
+                ArtworkButton {
+                    icon.source: shell.artwork("skip-forward")
+                    Accessible.name: qsTr("Next track")
+                    enabled: shell.player.index >= 0
+                    onClicked: shell.player.next()
+                }
             }
         }
     }
