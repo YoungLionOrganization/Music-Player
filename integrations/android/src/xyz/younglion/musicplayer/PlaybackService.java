@@ -1,0 +1,288 @@
+package xyz.younglion.musicplayer;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Context;
+import android.content.Intent;
+import android.media.MediaMetadata;
+import android.media.session.MediaSession;
+import android.media.session.PlaybackState;
+import android.os.Build;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.util.Log;
+
+public final class PlaybackService extends Service {
+    private static final int PLAY = 1;
+    private static final int PAUSE = 2;
+    private static final int PREVIOUS = 3;
+    private static final int NEXT = 4;
+    private static final int SEEK = 5;
+    private static final int STOP = 6;
+
+    private static final int NOTIFICATION = 1;
+    private static final String CHANNEL = "playback";
+    private static final String COMMAND = "transport";
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+
+    // All session and service lifecycle operations run on the main Android looper.
+    private static Controller controller;
+    private static PlaybackService instance;
+    private boolean foreground;
+    private boolean stopping;
+
+    private static native void nativeCommand(int command, long position);
+
+    public static void install(Context context) {
+        Context application = context.getApplicationContext();
+        MAIN.post(() -> {
+            if (controller == null)
+                controller = new Controller(application);
+        });
+    }
+
+    public static void update(String title, int state, long position, long duration, boolean hasTrack,
+                              boolean seekable, boolean previous, boolean next) {
+        MAIN.post(() -> {
+            if (controller != null)
+                controller.update(title, state, position, duration, hasTrack, seekable, previous, next);
+        });
+    }
+
+    public static void close() {
+        MAIN.post(() -> {
+            if (controller != null) {
+                controller.release();
+                controller = null;
+            }
+        });
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        instance = this;
+        Controller owner = controller;
+        if (owner == null) {
+            stopSelf(startId);
+            return START_NOT_STICKY;
+        }
+
+        int command = intent == null ? 0 : intent.getIntExtra(COMMAND, 0);
+        if (command != 0) {
+            nativeCommand(command, 0);
+        } else {
+            owner.startPending = false;
+            // Satisfy startForegroundService even when pause arrived before onStartCommand.
+            startForeground(NOTIFICATION, owner.notification());
+            foreground = true;
+            if (owner.present)
+                owner.updateNotification();
+            else
+                owner.removeNotification();
+        }
+        return START_NOT_STICKY;
+    }
+
+    @Override
+    public void onDestroy() {
+        if (instance == this) {
+            instance = null;
+            if (stopping && controller != null && controller.present
+                && controller.state == PlaybackState.STATE_PLAYING) {
+                controller.startPlaybackService();
+            }
+        }
+        super.onDestroy();
+    }
+
+    private void leaveForeground(boolean remove) {
+        if (Build.VERSION.SDK_INT >= 24)
+            stopForeground(remove ? STOP_FOREGROUND_REMOVE : STOP_FOREGROUND_DETACH);
+        else
+            stopForeground(remove);
+        foreground = false;
+    }
+
+    private static final class Controller {
+        final Context context;
+        final NotificationManager notifications;
+        final MediaSession session;
+        final PendingIntent openPlayer;
+        boolean present;
+        boolean startPending;
+        boolean startAttempted;
+        String title = "";
+        long duration;
+        int state = PlaybackState.STATE_STOPPED;
+        boolean previous;
+        boolean next;
+
+        Controller(Context context) {
+            this.context = context;
+            notifications = context.getSystemService(NotificationManager.class);
+            if (Build.VERSION.SDK_INT >= 26) {
+                notifications.createNotificationChannel(new NotificationChannel(
+                    CHANNEL, context.getString(R.string.playback_channel), NotificationManager.IMPORTANCE_LOW));
+            }
+            Intent launch = context.getPackageManager().getLaunchIntentForPackage(context.getPackageName());
+            openPlayer = launch == null ? null : PendingIntent.getActivity(context, 0, launch, PendingIntent.FLAG_IMMUTABLE);
+            session = new MediaSession(context, "YoungLion");
+            if (Build.VERSION.SDK_INT < 26) {
+                session.setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS
+                    | MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS);
+            }
+            session.setSessionActivity(openPlayer);
+            session.setCallback(new MediaSession.Callback() {
+                @Override public void onPlay() { nativeCommand(PLAY, 0); }
+                @Override public void onPause() { nativeCommand(PAUSE, 0); }
+                @Override public void onSkipToPrevious() { nativeCommand(PREVIOUS, 0); }
+                @Override public void onSkipToNext() { nativeCommand(NEXT, 0); }
+                @Override public void onSeekTo(long position) { nativeCommand(SEEK, position); }
+                @Override public void onStop() { nativeCommand(STOP, 0); }
+            }, MAIN);
+        }
+
+        void update(String title, int state, long position, long duration, boolean hasTrack,
+                    boolean seekable, boolean previous, boolean next) {
+            if (!hasTrack) {
+                if (present)
+                    removeNotification();
+                return;
+            }
+
+            boolean playing = state == PlaybackState.STATE_PLAYING;
+            if (!playing && !present)
+                return;
+
+            boolean metadataChanged = !present || !this.title.equals(title) || this.duration != duration;
+            boolean notificationChanged = metadataChanged || this.state != state
+                || this.previous != previous || this.next != next;
+            this.title = title;
+            this.duration = duration;
+            this.state = state;
+            this.previous = previous;
+            this.next = next;
+            present = true;
+
+            if (metadataChanged) {
+                MediaMetadata.Builder metadata = new MediaMetadata.Builder()
+                    .putString(MediaMetadata.METADATA_KEY_TITLE, title)
+                    .putString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE, title);
+                if (duration > 0)
+                    metadata.putLong(MediaMetadata.METADATA_KEY_DURATION, duration);
+                session.setMetadata(metadata.build());
+            }
+
+            long actions = PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE
+                | PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_STOP;
+            if (seekable)
+                actions |= PlaybackState.ACTION_SEEK_TO;
+            if (previous)
+                actions |= PlaybackState.ACTION_SKIP_TO_PREVIOUS;
+            if (next)
+                actions |= PlaybackState.ACTION_SKIP_TO_NEXT;
+            session.setPlaybackState(new PlaybackState.Builder().setActions(actions)
+                .setState(state, position, playing ? 1.0f : 0.0f, SystemClock.elapsedRealtime()).build());
+            if (!session.isActive())
+                session.setActive(true);
+
+            if (playing && instance == null && !startPending && !startAttempted)
+                startPlaybackService();
+            if (!playing)
+                startAttempted = false;
+            if (notificationChanged && !startPending)
+                updateNotification();
+        }
+
+        void startPlaybackService() {
+            startAttempted = true;
+            try {
+                Intent service = new Intent(context, PlaybackService.class);
+                if (Build.VERSION.SDK_INT >= 26)
+                    context.startForegroundService(service);
+                else
+                    context.startService(service);
+                startPending = true;
+            } catch (IllegalStateException exception) {
+                // The app may have moved to the background before it could promote the service.
+                Log.w("YoungLion", "Could not start the playback foreground service", exception);
+            }
+        }
+
+        void updateNotification() {
+            Notification notification = notification();
+            if (instance != null && !instance.stopping) {
+                if (state == PlaybackState.STATE_PLAYING && !instance.foreground) {
+                    instance.startForeground(NOTIFICATION, notification);
+                    instance.foreground = true;
+                    return;
+                }
+                if (state != PlaybackState.STATE_PLAYING && instance.foreground)
+                    instance.leaveForeground(false);
+            }
+            notifications.notify(NOTIFICATION, notification);
+        }
+
+        Notification notification() {
+            Notification.Builder builder = Build.VERSION.SDK_INT >= 26
+                ? new Notification.Builder(context, CHANNEL) : new Notification.Builder(context);
+            boolean playing = state == PlaybackState.STATE_PLAYING;
+            builder.setSmallIcon(R.drawable.ic_music_player)
+                .setContentTitle(title)
+                .setContentIntent(openPlayer)
+                .setCategory(Notification.CATEGORY_TRANSPORT)
+                .setOngoing(playing)
+                .setOnlyAlertOnce(true)
+                .setShowWhen(false)
+                .setVisibility(Notification.VISIBILITY_PUBLIC);
+
+            int[] compactActions = new int[1 + (previous ? 1 : 0) + (next ? 1 : 0)];
+            for (int index = 0; index < compactActions.length; ++index)
+                compactActions[index] = index;
+            if (previous)
+                addAction(builder, PREVIOUS, android.R.drawable.ic_media_previous, R.string.playback_previous);
+            if (playing)
+                addAction(builder, PAUSE, android.R.drawable.ic_media_pause, R.string.playback_pause);
+            else
+                addAction(builder, PLAY, android.R.drawable.ic_media_play, R.string.playback_play);
+            if (next)
+                addAction(builder, NEXT, android.R.drawable.ic_media_next, R.string.playback_next);
+            return builder.setStyle(new Notification.MediaStyle().setMediaSession(session.getSessionToken())
+                .setShowActionsInCompactView(compactActions)).build();
+        }
+
+        void addAction(Notification.Builder builder, int command, int icon, int label) {
+            Intent intent = new Intent(context, PlaybackService.class).putExtra(COMMAND, command);
+            PendingIntent pending = PendingIntent.getService(context, command, intent, PendingIntent.FLAG_IMMUTABLE);
+            builder.addAction(new Notification.Action.Builder(icon, context.getString(label), pending).build());
+        }
+
+        void removeNotification() {
+            present = false;
+            startAttempted = false;
+            session.setActive(false);
+            if (instance != null) {
+                if (instance.foreground)
+                    instance.leaveForeground(true);
+                instance.stopping = true;
+                instance.stopSelf();
+            }
+            notifications.cancel(NOTIFICATION);
+        }
+
+        void release() {
+            removeNotification();
+            session.release();
+        }
+    }
+}

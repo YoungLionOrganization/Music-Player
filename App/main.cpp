@@ -23,6 +23,11 @@
 #include "Catalog.h"
 #endif
 
+#ifdef Q_OS_ANDROID
+#include "AndroidAudioOpen.h"
+#include "AndroidMediaSession.h"
+#endif
+
 #ifdef MUSICPLAYER_MPRIS
 #include "Mpris.h"
 #include <QDBusConnection>
@@ -93,6 +98,9 @@ int main(int argc, char **argv)
     QQuickStyle::setStyle("Material");
 
     Player player;
+#ifdef Q_OS_ANDROID
+    AndroidMediaSession mediaSession(player);
+#endif
 #ifdef MUSICPLAYER_MPRIS
     QObject mprisHost;
     new MprisRoot(&mprisHost);
@@ -157,6 +165,9 @@ int main(int argc, char **argv)
     engine.loadFromModule("MusicPlayer", "App");
     if (engine.rootObjects().isEmpty())
         return 1;
+#ifdef Q_OS_ANDROID
+    enableAndroidAudioOpen(player);
+#endif
     if (verifyPlayback) {
         if (!plugins.loadManifest(QUrl::fromLocalFile(args.at(3))))
             return 1;

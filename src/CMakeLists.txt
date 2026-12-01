@@ -10,6 +10,7 @@ if(APPLE)
         MACOSX_BUNDLE_SHORT_VERSION_STRING "${MUSICPLAYER_RELEASE}")
 endif()
 if(ANDROID)
+    target_sources(MusicPlayerApp PRIVATE AndroidMediaSession.cpp AndroidAudioOpen.cpp)
     string(REPLACE "." ";" android_version_parts "${MUSICPLAYER_RELEASE}")
     list(GET android_version_parts 0 android_major)
     list(GET android_version_parts 1 android_minor)
@@ -18,6 +19,7 @@ if(ANDROID)
     set_target_properties(MusicPlayerApp PROPERTIES
         QT_ANDROID_APP_NAME "YoungLion Music Player"
         QT_ANDROID_PACKAGE_NAME xyz.younglion.musicplayer
+        QT_ANDROID_PACKAGE_SOURCE_DIR "${app_root}/integrations/android"
         QT_ANDROID_VERSION_CODE "${android_version_code}"
         QT_ANDROID_VERSION_NAME "${MUSICPLAYER_RELEASE}")
 endif()
