@@ -31,29 +31,6 @@ Canvas {
         function onIsDarkChanged() { canvas.updatePlot() }
     }
 
-    function drawGuides(ctx, left, top, plotWidth, plotHeight, baseline) {
-        ctx.beginPath()
-        for (let i = 0; i <= 4; ++i) {
-            const y = top + plotHeight * i / 4
-            ctx.moveTo(left, y)
-            ctx.lineTo(left + plotWidth, y)
-        }
-        for (let i = 0; i <= 8; ++i) {
-            const x = left + plotWidth * i / 8
-            ctx.moveTo(x, top)
-            ctx.lineTo(x, top + plotHeight)
-        }
-        ctx.lineWidth = 1
-        ctx.strokeStyle = Constants.withAlpha(Constants.borderSubtle, 0.65)
-        ctx.stroke()
-
-        ctx.beginPath()
-        ctx.moveTo(left, baseline)
-        ctx.lineTo(left + plotWidth, baseline)
-        ctx.strokeStyle = Constants.withAlpha(Constants.accent, 0.32)
-        ctx.stroke()
-    }
-
     function drawSpectrum(ctx, samples, left, top, plotWidth, plotHeight) {
         if (!samples.length)
             return
@@ -125,12 +102,9 @@ Canvas {
         const verticalInset = Math.min(18, height * 0.10)
         const plotWidth = width - 2 * horizontalInset
         const plotHeight = height - 2 * verticalInset
-        const baseline = bars ? verticalInset + plotHeight : height / 2
-        drawGuides(ctx, horizontalInset, verticalInset, plotWidth, plotHeight, baseline)
-
         if (bars)
             drawSpectrum(ctx, player.spectrum, horizontalInset, verticalInset, plotWidth, plotHeight)
         else
-            drawWaveform(ctx, player.waveform, horizontalInset, plotWidth, baseline, plotHeight / 2)
+            drawWaveform(ctx, player.waveform, horizontalInset, plotWidth, height / 2, plotHeight / 2)
     }
 }
