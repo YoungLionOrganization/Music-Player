@@ -5,49 +5,132 @@ Canvas {
     id: canvas
     required property var player
     property bool bars: true
-    onBarsChanged: requestPaint()
-    onWidthChanged: requestPaint()
-    onHeightChanged: requestPaint()
+    readonly property bool plotActive: visible && Window.window !== null
+                                       && Window.window.visible && Window.window.visibility !== Window.Minimized
+                                       && Qt.application.state !== Qt.ApplicationSuspended
+                                       && Qt.application.state !== Qt.ApplicationHidden
+
+    function updatePlot() {
+        if (plotActive)
+            requestPaint()
+    }
+
+    onBarsChanged: updatePlot()
+    onWidthChanged: updatePlot()
+    onHeightChanged: updatePlot()
+    onPlotActiveChanged: updatePlot()
 
     Connections {
         target: canvas.player
-        function onAudioChanged() {
-            if (canvas.visible)
-                canvas.requestPaint()
-        }
+        enabled: canvas.plotActive
+        function onAudioChanged() { canvas.updatePlot() }
     }
 
     Connections {
         target: Constants
-        function onIsDarkChanged() { canvas.requestPaint() }
+        function onIsDarkChanged() { canvas.updatePlot() }
     }
 
-    onVisibleChanged: if (visible) requestPaint()
+    function drawGuides(ctx, left, top, plotWidth, plotHeight, baseline) {
+        ctx.beginPath()
+        for (let i = 0; i <= 4; ++i) {
+            const y = top + plotHeight * i / 4
+            ctx.moveTo(left, y)
+            ctx.lineTo(left + plotWidth, y)
+        }
+        for (let i = 0; i <= 8; ++i) {
+            const x = left + plotWidth * i / 8
+            ctx.moveTo(x, top)
+            ctx.lineTo(x, top + plotHeight)
+        }
+        ctx.lineWidth = 1
+        ctx.strokeStyle = Constants.withAlpha(Constants.borderSubtle, 0.65)
+        ctx.stroke()
+
+        ctx.beginPath()
+        ctx.moveTo(left, baseline)
+        ctx.lineTo(left + plotWidth, baseline)
+        ctx.strokeStyle = Constants.withAlpha(Constants.accent, 0.32)
+        ctx.stroke()
+    }
+
+    function drawSpectrum(ctx, samples, left, top, plotWidth, plotHeight) {
+        if (!samples.length)
+            return
+
+        const bottom = top + plotHeight
+        const step = plotWidth / samples.length
+        const barWidth = step * 0.66
+        const gradient = ctx.createLinearGradient(0, bottom, 0, top)
+        gradient.addColorStop(0, Constants.tone(Constants.gold700, Constants.gold600))
+        gradient.addColorStop(1, Constants.accent)
+        ctx.fillStyle = gradient
+
+        ctx.beginPath()
+        for (let i = 0; i < samples.length; ++i) {
+            const level = Math.max(0, Math.min(1, samples[i]))
+            const barHeight = Math.sqrt(level) * plotHeight
+            if (barHeight < 1)
+                continue
+            const radius = Math.min(4, barWidth / 2, barHeight / 2)
+            ctx.roundedRect(left + step * i + (step - barWidth) / 2, bottom - barHeight,
+                            barWidth, barHeight, radius, radius)
+        }
+        ctx.fill()
+    }
+
+    function drawWaveform(ctx, samples, left, plotWidth, center, amplitude) {
+        if (samples.length < 2)
+            return
+
+        const step = plotWidth / (samples.length - 1)
+        const yFor = sample => center - Math.max(-1, Math.min(1, sample * 1.65)) * amplitude
+        let x = left
+        let y = yFor(samples[0])
+        ctx.beginPath()
+        ctx.moveTo(x, y)
+        for (let i = 1; i < samples.length; ++i) {
+            const nextX = left + i * step
+            const nextY = yFor(samples[i])
+            ctx.quadraticCurveTo(x, y, (x + nextX) / 2, (y + nextY) / 2)
+            x = nextX
+            y = nextY
+        }
+        ctx.lineTo(x, y)
+
+        ctx.lineCap = "round"
+        ctx.lineJoin = "round"
+        ctx.lineWidth = 6
+        ctx.strokeStyle = Constants.withAlpha(Constants.accent, 0.16)
+        ctx.stroke()
+        ctx.lineWidth = 2
+        ctx.strokeStyle = Constants.accent
+        ctx.stroke()
+
+        ctx.lineTo(left + plotWidth, center)
+        ctx.lineTo(left, center)
+        ctx.closePath()
+        ctx.fillStyle = Constants.withAlpha(Constants.accent, 0.13)
+        ctx.fill()
+    }
+
     onPaint: {
         const ctx = getContext("2d")
         ctx.reset()
         ctx.clearRect(0, 0, width, height)
-        const gradient = ctx.createLinearGradient(0, height, 0, 0)
-        gradient.addColorStop(0, Constants.tone(Constants.gold700, Constants.gold600))
-        gradient.addColorStop(1, Constants.accent)
-        ctx.fillStyle = gradient
-        ctx.strokeStyle = Constants.accent
-        ctx.lineWidth = 2
-        const data = bars ? player.spectrum : player.waveform
-        if (bars) {
-            const step = width / (data.length || 32)
-            for (let i = 0; i < (data.length || 32); ++i) {
-                const barHeight = Math.max(2, Math.sqrt(data[i] || 0) * height)
-                ctx.fillRect(i * step + 1, height - barHeight, Math.max(1, step - 3), barHeight)
-            }
-        } else {
-            ctx.beginPath()
-            ctx.moveTo(0, height / 2)
-            for (let i = 0; i < data.length; ++i)
-                ctx.lineTo(i * width / Math.max(1, data.length - 1), height * (0.5 - data[i] * 0.45))
-            if (!data.length)
-                ctx.lineTo(width, height / 2)
-            ctx.stroke()
-        }
+        if (width < 16 || height < 16)
+            return
+
+        const horizontalInset = Math.min(12, width * 0.04)
+        const verticalInset = Math.min(18, height * 0.10)
+        const plotWidth = width - 2 * horizontalInset
+        const plotHeight = height - 2 * verticalInset
+        const baseline = bars ? verticalInset + plotHeight : height / 2
+        drawGuides(ctx, horizontalInset, verticalInset, plotWidth, plotHeight, baseline)
+
+        if (bars)
+            drawSpectrum(ctx, player.spectrum, horizontalInset, verticalInset, plotWidth, plotHeight)
+        else
+            drawWaveform(ctx, player.waveform, horizontalInset, plotWidth, baseline, plotHeight / 2)
     }
 }
