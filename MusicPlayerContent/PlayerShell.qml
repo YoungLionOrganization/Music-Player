@@ -63,6 +63,12 @@ Item {
     }
 
     readonly property bool compact: width < 820
+    readonly property Item stageAction: player.index >= 0 ? visualMode : openAudioFiles
+    readonly property Item transportAction: compactBrowsing ? compactTitle
+                                           : playPause.enabled ? playPause : playbackOptions
+    readonly property Item browserAction: settingsOpen ? settingsButton
+                                         : desktopNav.visible ? (showingQueue ? queueTab : libraryTab)
+                                         : search.visible ? search : compactNav.currentItem
     property bool expanded: false
     property int priorVisibility: Window.Windowed
     property bool sceneControlsAwake: true
@@ -555,6 +561,7 @@ Item {
         spacing: shell.compact ? 8 : 16
 
         RowLayout {
+            id: mainHeader
             visible: !shell.expanded
             Layout.fillWidth: true
             spacing: 8
@@ -575,12 +582,17 @@ Item {
                 elide: Text.ElideRight
             }
             ToolButton {
+                id: openMini
                 text: qsTr("Mini player")
                 visible: !shell.compact
                 onClicked: mini.show()
             }
             AccentButton {
                 id: addMusic
+                focus: true
+                KeyNavigation.left: openMini.visible ? openMini : null
+                KeyNavigation.right: settingsButton
+                KeyNavigation.down: visualScene.visible ? shell.stageAction : shell.browserAction
                 leftPadding: shell.compact ? 12 : padding
                 rightPadding: shell.compact ? 12 : padding
                 text: qsTr("Add music")
@@ -602,6 +614,8 @@ Item {
             }
             ArtworkButton {
                 id: settingsButton
+                KeyNavigation.left: addMusic
+                KeyNavigation.down: shell.settingsOpen ? appearances : shell.browserAction
                 text: qsTr("Settings")
                 icon.source: shell.artwork("more-horizontal")
                 display: shell.compact ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
@@ -648,6 +662,18 @@ Item {
                         }
                         ThemeComboBox {
                             id: visualMode
+                            KeyNavigation.right: fullScreenButton
+                            Keys.onPressed: event => {
+                                if (popup.visible)
+                                    return
+                                if (event.key === Qt.Key_Up && !shell.expanded) {
+                                    addMusic.forceActiveFocus(Qt.TabFocusReason)
+                                    event.accepted = true
+                                } else if (event.key === Qt.Key_Down) {
+                                    shell.transportAction.forceActiveFocus(Qt.TabFocusReason)
+                                    event.accepted = true
+                                }
+                            }
                             objectName: "visualizationSelector"
                             visible: shell.player.index >= 0
                             Layout.minimumWidth: 106
@@ -662,6 +688,11 @@ Item {
                         }
                         ArtworkButton {
                             id: fullScreenButton
+                            KeyNavigation.priority: KeyNavigation.BeforeItem
+                            KeyNavigation.left: visualMode
+                            KeyNavigation.right: browser.visible ? shell.browserAction : null
+                            KeyNavigation.down: shell.transportAction
+                            KeyNavigation.up: mainHeader.visible ? addMusic : null
                             Layout.preferredWidth: 48
                             Layout.preferredHeight: 48
                             Accessible.name: shell.expanded ? qsTr("Exit full screen") : qsTr("Full screen")
@@ -716,6 +747,10 @@ Item {
                             }
                             AccentButton {
                                 text: qsTr("Open audio files")
+                                id: openAudioFiles
+                                KeyNavigation.right: browser.visible ? shell.browserAction : null
+                                KeyNavigation.up: addMusic
+                                KeyNavigation.down: shell.transportAction
                                 Layout.alignment: Qt.AlignHCenter
                                 onClicked: openTracks.open()
                             }
@@ -779,11 +814,33 @@ Item {
                         background: Item {}
                         TabButton {
                             id: libraryTab
+                            KeyNavigation.left: shell.stageAction
+                            KeyNavigation.right: queueTab
+                            KeyNavigation.up: settingsButton
+                            Keys.onDownPressed: {
+                                if (search.visible)
+                                    search.forceActiveFocus(Qt.TabFocusReason)
+                                else if (tracks.count > 0)
+                                    tracks.focusTrack(tracks.currentIndex)
+                                else
+                                    emptyBrowserAction.forceActiveFocus(Qt.TabFocusReason)
+                            }
                             text: qsTr("Library")
                             onClicked: shell.switchSection(2)
                         }
                         TabButton {
                             id: queueTab
+                            KeyNavigation.left: libraryTab
+                            KeyNavigation.right: null
+                            KeyNavigation.up: settingsButton
+                            Keys.onDownPressed: {
+                                if (search.visible)
+                                    search.forceActiveFocus(Qt.TabFocusReason)
+                                else if (tracks.count > 0)
+                                    tracks.focusTrack(tracks.currentIndex)
+                                else
+                                    emptyBrowserAction.forceActiveFocus(Qt.TabFocusReason)
+                            }
                             text: qsTr("Queue")
                             onClicked: shell.switchSection(1)
                         }
@@ -812,6 +869,13 @@ Item {
                         Layout.fillWidth: true
                         ThemeTextField {
                             id: search
+                            Keys.onDownPressed: {
+                                if (tracks.count > 0)
+                                    tracks.focusTrack(tracks.currentIndex)
+                                else
+                                    emptyBrowserAction.forceActiveFocus(Qt.TabFocusReason)
+                            }
+                            KeyNavigation.up: desktopNav.visible ? libraryTab : addMusic
                             Layout.fillWidth: true
                             placeholderText: qsTr("Search tracks")
                             Accessible.name: qsTr("Search library")
@@ -826,6 +890,14 @@ Item {
 
                         ListView {
                             id: tracks
+                            function focusTrack(index) {
+                                const row = Math.max(0, Math.min(count - 1, index))
+                                currentIndex = row
+                                positionViewAtIndex(row, ListView.Contain)
+                                Qt.callLater(function() {
+                                    tracks.itemAtIndex(row)?.forceActiveFocus(Qt.TabFocusReason)
+                                })
+                            }
 
                             anchors.fill: parent
                             clip: true
@@ -834,6 +906,22 @@ Item {
 
                             delegate: ItemDelegate {
                                 id: track
+                                KeyNavigation.right: inLibrary ? addTrackAction : queueTrackAction
+                                KeyNavigation.left: visualScene.visible ? shell.stageAction : null
+                                Keys.onUpPressed: {
+                                    if (index > 0)
+                                        tracks.focusTrack(index - 1)
+                                    else if (search.visible)
+                                        search.forceActiveFocus(Qt.TabFocusReason)
+                                    else
+                                        (queueTab.visible ? queueTab : addMusic).forceActiveFocus(Qt.TabFocusReason)
+                                }
+                                Keys.onDownPressed: {
+                                    if (index + 1 < tracks.count)
+                                        tracks.focusTrack(index + 1)
+                                    else
+                                        shell.transportAction.forceActiveFocus(Qt.TabFocusReason)
+                                }
                                 required property var modelData
                                 required property int index
                                 readonly property bool inLibrary: shell.browserSection === 2
@@ -875,12 +963,16 @@ Item {
                                         font.weight: track.currentTrack ? Font.DemiBold : Font.Normal
                                     }
                                     ArtworkButton {
+                                        id: addTrackAction
+                                        KeyNavigation.left: track
                                         visible: track.inLibrary
                                         icon.source: shell.artwork("plus")
                                         Accessible.name: qsTr("Add %1 to queue").arg(track.modelData.title)
                                         onClicked: shell.enqueueFromLibrary(track.modelData.url)
                                     }
                                     ArtworkButton {
+                                        id: queueTrackAction
+                                        KeyNavigation.left: track
                                         visible: !track.inLibrary
                                         icon.source: shell.artwork("more-horizontal")
                                         Accessible.name: qsTr("Actions for %1").arg(track.modelData.title)
@@ -919,6 +1011,9 @@ Item {
                                 wrapMode: Text.WordWrap
                             }
                             Button {
+                                id: emptyBrowserAction
+                                KeyNavigation.up: search.visible ? search : (queueTab.visible ? queueTab : addMusic)
+                                KeyNavigation.down: shell.transportAction
                                 Layout.alignment: Qt.AlignHCenter
                                 text: shell.browserSection === 1 ? qsTr("Open audio files")
                                     : search.text.trim() ? qsTr("Clear search") : qsTr("Scan a folder")
@@ -1069,6 +1164,8 @@ Item {
                     Layout.fillWidth: true
                     ToolButton {
                         id: compactTitle
+                        KeyNavigation.right: compactPlay.enabled ? compactPlay : null
+                        KeyNavigation.up: shell.browserAction
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
                         Layout.minimumHeight: 48
@@ -1080,10 +1177,16 @@ Item {
                             elide: Text.ElideRight
                             font.weight: Font.DemiBold
                         }
-                        onClicked: shell.switchSection(0)
+                        onClicked: {
+                            shell.switchSection(0)
+                            Qt.callLater(function() {
+                                shell.stageAction.forceActiveFocus(Qt.TabFocusReason)
+                            })
+                        }
                     }
                     ArtworkButton {
                         id: compactPlay
+                        KeyNavigation.left: compactTitle
                         icon.source: shell.artwork(shell.player.playing ? "pause" : "play")
                         Accessible.name: shell.player.playing ? qsTr("Pause") : qsTr("Play")
                         enabled: shell.player.index >= 0
@@ -1159,6 +1262,7 @@ Item {
                     }
                     AccentButton {
                         id: playPause
+                        KeyNavigation.up: shell.stageAction
                         display: shell.width < 375 ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
                         Layout.preferredWidth: shell.compact ? 78 : implicitWidth
                         Accessible.name: text
@@ -1194,6 +1298,7 @@ Item {
 
                             ArtworkButton {
                                 id: queueToggle
+                                KeyNavigation.up: shell.browserAction
                                 visible: !shell.compact && !shell.expanded
                                 icon.source: shell.artwork("playlist")
                                 checkable: true
@@ -1203,6 +1308,7 @@ Item {
                             }
                             ArtworkButton {
                                 id: playbackOptions
+                                KeyNavigation.up: visualScene.visible ? shell.stageAction : shell.browserAction
                                 padding: 0
                                 icon.source: shell.artwork("more-horizontal")
                                 Accessible.name: qsTr("Playback options")
@@ -1233,6 +1339,7 @@ Item {
                                 }
                             }
                             Slider {
+                                id: desktopVolume
                                 visible: !shell.compact
                                 Layout.preferredWidth: 92
                                 value: shell.player.volume
@@ -1262,6 +1369,7 @@ Item {
                     required property string modelData
                     text: modelData
                     implicitHeight: 48
+                    KeyNavigation.up: shell.transportAction
                     onClicked: shell.switchSection(index)
                 }
             }
