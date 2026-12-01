@@ -11,7 +11,7 @@
 [![CMake](https://img.shields.io/badge/build-CMake-064F8C?logo=cmake&logoColor=white)](https://cmake.org/)
 [![Open issues](https://img.shields.io/github/issues/YoungLionOrganization/Music-Player)](https://github.com/YoungLionOrganization/Music-Player/issues)
 
-Play local audio files and direct HTTP(S) streams in a Qt Quick Material player. Organize your music in a searchable folder library, save queues as playlists, and switch between a spectrum and waveform driven by the playing audio.
+Play local audio files and direct HTTP(S) streams in a Qt Quick Material player. Organize your music in a searchable folder library, save queues as playlists, and choose from four built-in visualizers driven by the playing audio.
 
 ## Download
 
@@ -26,12 +26,14 @@ Choose a package from [GitHub Releases](https://github.com/YoungLionOrganization
 
 ## Play music and try extensions
 
-- Open **Add** to select files, scan a folder, or enter a stream URL. Select an item in the queue to play it.
-- Save the active queue from **Add → Playlists**, then append it in a later session.
-- Under **Plugins → Appearance**, choose a custom logo color or use the active theme color.
-- Open **Plugins**, load `examples/compact/manifest.json` from a release archive or `plugins/compact/manifest.json` from a source checkout, and choose **Compact** while music plays. Use **Return to YoungLion** or **Ctrl+Shift+R** to switch back.
+- Open **Add music** to select files, scan a folder, or enter a stream URL. Select an item in the queue to play it.
+- Save the active queue from **Add music → Playlists**, then append it in a later session.
+- Under **Settings → Appearance**, choose a custom logo color or use the active theme color.
+- Open **Settings**, load `examples/compact/manifest.json` from a release archive or `plugins/compact/manifest.json` from a source checkout, and choose **Compact** while music plays. Use **Return to YoungLion** or **Ctrl+Shift+R** to switch back.
+- Open the visualizer selector beside **Now playing** to choose **Spectrum**, **Waveform**, **Orbit**, or **Waterfall**. Orbit arranges the frequency bands around a circle. Waterfall shows recent frequency activity over time.
 - Load the native example from `examples/spectrum` and choose **Radial Spectrum** in the visualizer menu. Load executable plugins from sources you trust.
-- Choose **Mini** to open a compact playback window. On Linux, MPRIS connects the same queue to desktop media controls. KDE Plasma users can install the [panel and desktop widget](integrations/linux/plasma).
+- Choose **Mini player** to open a compact playback window. On Linux, MPRIS connects the same queue to desktop media controls. KDE Plasma users can install the [panel and desktop widget](integrations/linux/plasma).
+- On Android, start playback to use the system media controls, including when the app is in the background. You can also open supported audio files from Android's app chooser.
 
 ## Build and test
 
