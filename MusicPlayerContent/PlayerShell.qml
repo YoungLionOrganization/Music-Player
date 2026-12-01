@@ -63,6 +63,7 @@ Item {
     }
 
     readonly property bool compact: width < 820
+    readonly property bool shortViewport: !compact && height < 410
     readonly property Item stageAction: player.index >= 0 ? visualMode : openAudioFiles
     readonly property Item transportAction: compactBrowsing ? compactTitle
                                            : playPause.enabled ? playPause : playbackOptions
@@ -559,8 +560,8 @@ Item {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: shell.compact ? 12 : 24
-        spacing: shell.compact ? 8 : 16
+        anchors.margins: shell.compact ? 12 : shell.shortViewport ? 8 : 24
+        spacing: shell.compact || shell.shortViewport ? 8 : 16
 
         RowLayout {
             id: mainHeader
@@ -578,7 +579,7 @@ Item {
             }
             Label {
                 text: shell.compact ? qsTr("YoungLion") : Constants.appName
-                font.pixelSize: shell.compact ? 23 : 28
+                font.pixelSize: shell.shortViewport ? 20 : shell.compact ? 23 : 28
                 font.weight: Font.DemiBold
                 Layout.fillWidth: true
                 elide: Text.ElideRight
@@ -586,7 +587,7 @@ Item {
             ToolButton {
                 id: openMini
                 text: qsTr("Mini player")
-                visible: !shell.compact
+                visible: !shell.compact && !Constants.preferTouch
                 onClicked: mini.show()
             }
             AccentButton {
@@ -645,7 +646,7 @@ Item {
 
                 ColumnLayout {
                     anchors.fill: parent
-                    anchors.margins: shell.compact ? 14 : 24
+                    anchors.margins: shell.shortViewport ? 10 : shell.compact ? 14 : 24
                     spacing: 8
 
                     RowLayout {
@@ -710,7 +711,7 @@ Item {
                         text: shell.player.title
                         opacity: shell.showSceneControls ? 1 : 0
                         Behavior on opacity { NumberAnimation { duration: preferences.reduceMotion ? 0 : 150 } }
-                        font.pixelSize: shell.compact ? 24 : 36
+                        font.pixelSize: shell.shortViewport ? 22 : shell.compact ? 24 : 36
                         font.weight: Font.DemiBold
                         Layout.fillWidth: true
                         elide: Text.ElideMiddle
@@ -797,7 +798,7 @@ Item {
                 Layout.fillHeight: true
                 Layout.fillWidth: shell.compact
                 Layout.preferredWidth: shell.compact ? -1 : Math.min(shell.width * 0.43, 510)
-                padding: 12
+                padding: shell.shortViewport ? 8 : 12
 
                 background: Rectangle {
                     radius: 18
@@ -1135,7 +1136,7 @@ Item {
         Pane {
             id: transport
             Layout.fillWidth: true
-            padding: shell.compact ? 8 : 14
+            padding: shell.shortViewport ? 6 : shell.compact ? 8 : 14
             opacity: shell.showSceneControls ? 1 : 0
             enabled: shell.showSceneControls
             Behavior on opacity {
