@@ -7,6 +7,9 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
 import android.media.MediaMetadata;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
@@ -85,10 +88,12 @@ public final class PlaybackService extends Service {
             // Satisfy startForegroundService even when pause arrived before onStartCommand.
             startForeground(NOTIFICATION, owner.notification());
             foreground = true;
-            if (owner.present)
+            if (owner.present) {
                 owner.updateNotification();
-            else
+                owner.updateAudioFocus();
+            } else {
                 owner.removeNotification();
+            }
         }
         return START_NOT_STICKY;
     }
@@ -118,6 +123,11 @@ public final class PlaybackService extends Service {
         final NotificationManager notifications;
         final MediaSession session;
         final PendingIntent openPlayer;
+        final AudioManager audioManager;
+        final AudioManager.OnAudioFocusChangeListener focusListener;
+        final AudioFocusRequest focusRequest;
+        boolean hasAudioFocus;
+        boolean focusRequested;
         boolean present;
         boolean startPending;
         boolean startAttempted;
@@ -130,6 +140,16 @@ public final class PlaybackService extends Service {
         Controller(Context context) {
             this.context = context;
             notifications = context.getSystemService(NotificationManager.class);
+            audioManager = context.getSystemService(AudioManager.class);
+            focusListener = this::onAudioFocusChanged;
+            focusRequest = Build.VERSION.SDK_INT >= 26
+                ? new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                    .setAudioAttributes(new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
+                    .setOnAudioFocusChangeListener(focusListener, MAIN)
+                    .build()
+                : null;
             if (Build.VERSION.SDK_INT >= 26) {
                 notifications.createNotificationChannel(new NotificationChannel(
                     CHANNEL, context.getString(R.string.playback_channel), NotificationManager.IMPORTANCE_LOW));
@@ -202,6 +222,46 @@ public final class PlaybackService extends Service {
                 startAttempted = false;
             if (notificationChanged && !startPending)
                 updateNotification();
+            updateAudioFocus();
+        }
+
+        private void onAudioFocusChanged(int change) {
+            // Android 8 and newer can duck and restore volume itself.
+            boolean duckOnLegacyAndroid = Build.VERSION.SDK_INT < 26
+                && change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK;
+            if (hasAudioFocus && (duckOnLegacyAndroid || change == AudioManager.AUDIOFOCUS_LOSS
+                                  || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)) {
+                hasAudioFocus = false;
+                nativeCommand(PAUSE, 0);
+            }
+        }
+
+        void updateAudioFocus() {
+            if (state != PlaybackState.STATE_PLAYING) {
+                abandonAudioFocus();
+            } else if (!startPending && !focusRequested) {
+                // On recent Android versions, the service must already be foreground
+                // to request focus while the activity is in the background.
+                focusRequested = true;
+                int result = Build.VERSION.SDK_INT >= 26
+                    ? audioManager.requestAudioFocus(focusRequest)
+                    : audioManager.requestAudioFocus(focusListener, AudioManager.STREAM_MUSIC,
+                                                     AudioManager.AUDIOFOCUS_GAIN);
+                hasAudioFocus = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
+                if (!hasAudioFocus)
+                    nativeCommand(PAUSE, 0);
+            }
+        }
+
+        private void abandonAudioFocus() {
+            if (!focusRequested)
+                return;
+            focusRequested = false;
+            hasAudioFocus = false;
+            if (Build.VERSION.SDK_INT >= 26)
+                audioManager.abandonAudioFocusRequest(focusRequest);
+            else
+                audioManager.abandonAudioFocus(focusListener);
         }
 
         void startPlaybackService() {
@@ -270,6 +330,7 @@ public final class PlaybackService extends Service {
         void removeNotification() {
             present = false;
             startAttempted = false;
+            abandonAudioFocus();
             session.setActive(false);
             if (instance != null) {
                 if (instance.foreground)
