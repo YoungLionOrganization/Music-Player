@@ -1,8 +1,11 @@
 # YoungLion Music Player
 
+<img src="MusicPlayerContent/images/musicplayer.svg" alt="YoungLion Music Player logo" width="96">
+
 [![CI](https://github.com/YoungLionOrganization/Music-Player/actions/workflows/ci.yml/badge.svg)](https://github.com/YoungLionOrganization/Music-Player/actions/workflows/ci.yml)
 [![Build release artifacts](https://github.com/YoungLionOrganization/Music-Player/actions/workflows/build-artifacts.yml/badge.svg)](https://github.com/YoungLionOrganization/Music-Player/actions/workflows/build-artifacts.yml)
 [![Publish release](https://github.com/YoungLionOrganization/Music-Player/actions/workflows/publish-release.yml/badge.svg)](https://github.com/YoungLionOrganization/Music-Player/actions/workflows/publish-release.yml)
+[![Distribute published release](https://github.com/YoungLionOrganization/Music-Player/actions/workflows/distribute-release.yml/badge.svg)](https://github.com/YoungLionOrganization/Music-Player/actions/workflows/distribute-release.yml)
 [![Latest release](https://img.shields.io/github/v/release/YoungLionOrganization/Music-Player?label=latest%20release)](https://github.com/YoungLionOrganization/Music-Player/releases/latest)
 [![Release downloads](https://img.shields.io/github/downloads/YoungLionOrganization/Music-Player/total?label=downloads)](https://github.com/YoungLionOrganization/Music-Player/releases)
 [![GPL-3.0](https://img.shields.io/github/license/YoungLionOrganization/Music-Player)](LICENSE)
@@ -19,10 +22,12 @@ Choose a package from [GitHub Releases](https://github.com/YoungLionOrganization
 
 | Platform | Package | How to start |
 | --- | --- | --- |
-| Linux | x64 or ARM64 ZIP | Extract the archive and run `bin/MusicPlayerApp` with system Qt installed. |
-| Windows | x64 ZIP | Extract the archive and run `bin/MusicPlayerApp.exe`. |
-| macOS | Intel or Apple Silicon ZIP | Extract and open `MusicPlayerApp.app`. GitHub builds use ad-hoc signing. |
+| Linux | x64 or ARM64 ZIP, DEB, RPM | Extract the ZIP for a system Qt install. Choose DEB for Debian 13 or RPM for Fedora 43. |
+| Windows | x64 or ARM64 ZIP | Extract the archive and run `bin/MusicPlayerApp.exe`. |
+| macOS | Intel or Apple Silicon ZIP or DMG | Open `MusicPlayerApp.app` from the archive or copy it from the disk image to Applications. Builds use ad-hoc signing. |
 | Android | Signed APK for the device ABI | Choose `arm64-v8a` for most modern phones, tablets, and TVs. Other APKs target `armeabi-v7a`, `x86_64`, or `x86`. |
+
+The Linux workflow checks the executable architecture before uploading each ZIP. For signed APT and RPM repositories and the package mirror, see the [distribution guide](docs/releases.md#distribution-after-publication).
 
 ## Play music and try extensions
 
