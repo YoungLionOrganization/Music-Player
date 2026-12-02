@@ -59,9 +59,19 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
           QT_QUICK_BACKEND: software
+          QT_FORCE_STDERR_LOGGING: '1'
         run: |
+          HOME=$(mktemp -d)
+          export HOME XDG_CONFIG_HOME="$HOME/config" XDG_DATA_HOME="$HOME/data" XDG_RUNTIME_DIR="$HOME/runtime"
+          mkdir -m 700 "$XDG_RUNTIME_DIR"
           examples=/usr/share/doc/younglion-music-player/examples
-          /usr/bin/MusicPlayerApp --verify-plugins "$examples/compact/manifest.json" "$examples/spectrum/libSpectrumExample.so"
+          manifest="$examples/compact/manifest.json"
+          native="$examples/spectrum/libSpectrumExample.so"
+          test -r "$manifest"
+          test -r "$native"
+          if ! /usr/bin/MusicPlayerApp --verify-plugins "$manifest" "$native"; then
+            QT_DEBUG_PLUGINS=1 /usr/bin/MusicPlayerApp --verify-plugins "$manifest" "$native"
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: package-${{ matrix.label }}
