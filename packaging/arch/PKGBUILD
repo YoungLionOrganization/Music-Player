@@ -1,0 +1,18 @@
+pkgname=younglion-music-player
+pkgver=VERSION_PLACEHOLDER
+pkgrel=1
+pkgdesc="YoungLion Music Player"
+arch=('x86_64')
+url="https://github.com/YoungLionOrganization/Music-Player"
+license=('GPL-3.0-only')
+depends=('qt6-base>=6.8' 'qt6-declarative>=6.8' 'qt6-multimedia>=6.8' 'qt6-multimedia-ffmpeg' 'qt6-svg' 'qt6-wayland' 'openssl' 'libarchive')
+makedepends=('cmake' 'ninja')
+source=("$pkgname-$pkgver.tar.gz")
+sha256sums=('CHECKSUM_PLACEHOLDER')
+build() {
+    cmake -S "$srcdir/$pkgname-$pkgver" -B "$srcdir/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DBUILD_TESTING=OFF
+    cmake --build "$srcdir/build" --parallel 2
+}
+package() {
+    DESTDIR="$pkgdir" cmake --install "$srcdir/build"
+}
