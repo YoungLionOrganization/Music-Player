@@ -21,6 +21,8 @@ set(CPACK_RPM_PACKAGE_REQUIRES "qt6-qtbase, qt6-qtdeclarative")
 set(CPACK_RPM_SPEC_MORE_DEFINE "%define _rpmformat 4")
 
 install(FILES LICENSE README.md DESTINATION "${CMAKE_INSTALL_DOCDIR}")
-install(DIRECTORY plugins/compact DESTINATION "${CMAKE_INSTALL_DOCDIR}/examples")
-install(TARGETS SpectrumExample LIBRARY DESTINATION "${CMAKE_INSTALL_DOCDIR}/examples/spectrum")
+# Keep runnable extensions available when the package manager omits documentation.
+set(native_examples "${CMAKE_INSTALL_LIBEXECDIR}/younglion-music-player/examples")
+install(DIRECTORY plugins/compact DESTINATION "${native_examples}")
+install(TARGETS SpectrumExample LIBRARY DESTINATION "${native_examples}/spectrum")
 include(CPack)

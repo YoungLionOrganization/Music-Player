@@ -42,7 +42,8 @@ jobs:
       - name: Configure and build
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DMUSICPLAYER_NATIVE_PACKAGES=ON -DCMAKE_INSTALL_DOCDIR=share/doc/younglion-music-player
+            -DMUSICPLAYER_NATIVE_PACKAGES=ON -DCMAKE_INSTALL_DOCDIR=share/doc/younglion-music-player \
+            -DCMAKE_INSTALL_LIBEXECDIR=libexec
           cmake --build build --parallel 3
       - name: Create native package
         env:
@@ -64,11 +65,13 @@ jobs:
           HOME=$(mktemp -d)
           export HOME XDG_CONFIG_HOME="$HOME/config" XDG_DATA_HOME="$HOME/data" XDG_RUNTIME_DIR="$HOME/runtime"
           mkdir -m 700 "$XDG_RUNTIME_DIR"
-          examples=/usr/share/doc/younglion-music-player/examples
+          examples=/usr/libexec/younglion-music-player/examples
           manifest="$examples/compact/manifest.json"
           native="$examples/spectrum/libSpectrumExample.so"
-          test -r "$manifest"
-          test -r "$native"
+          if [[ ! -r "$manifest" || ! -r "$native" ]]; then
+            printf 'Installed examples missing under %s\n' "$examples" >&2
+            exit 1
+          fi
           if ! /usr/bin/MusicPlayerApp --verify-plugins "$manifest" "$native"; then
             QT_DEBUG_PLUGINS=1 /usr/bin/MusicPlayerApp --verify-plugins "$manifest" "$native"
           fi
