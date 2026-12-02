@@ -5,6 +5,7 @@ Canvas {
     id: canvas
     required property var player
     property bool bars: true
+    property real waveformGain: 1
     readonly property bool plotActive: visible && Window.window !== null
                                        && Window.window.visible && Window.window.visibility !== Window.Minimized
                                        && Qt.application.state !== Qt.ApplicationSuspended
@@ -15,15 +16,25 @@ Canvas {
             requestPaint()
     }
 
-    onBarsChanged: updatePlot()
+    onBarsChanged: {
+        waveformGain = 1
+        updatePlot()
+    }
     onWidthChanged: updatePlot()
     onHeightChanged: updatePlot()
-    onPlotActiveChanged: updatePlot()
+    onPlotActiveChanged: {
+        waveformGain = 1
+        updatePlot()
+    }
 
     Connections {
         target: canvas.player
         enabled: canvas.plotActive
-        function onAudioChanged() { canvas.updatePlot() }
+        function onAudioChanged() {
+            if (!canvas.bars)
+                canvas.followWaveformLevel(canvas.player.waveform)
+            canvas.updatePlot()
+        }
     }
 
     Connections {
@@ -56,12 +67,39 @@ Canvas {
         ctx.fill()
     }
 
+    function followWaveformLevel(samples) {
+        let peak = 0
+        for (let i = 0; i < samples.length; ++i)
+            peak = Math.max(peak, Math.abs(samples[i]))
+
+        // Leave near-silence at unity and reset the gain when the track changes.
+        if (peak < 0.002) {
+            waveformGain = 1
+            return
+        }
+
+        const desiredGain = Math.max(1, Math.min(4, 0.65 / peak))
+        // Back off quickly on loud passages without pumping when the music gets quieter.
+        const blend = desiredGain < waveformGain ? 0.38 : 0.14
+        waveformGain += (desiredGain - waveformGain) * blend
+    }
+
+    function waveformHeight(sample) {
+        const level = Math.abs(sample) * waveformGain
+        // Ease into the remaining headroom instead of flattening large peaks.
+        const knee = 0.7
+        const excess = Math.max(0, level - knee)
+        const headroom = 1 - knee
+        const height = Math.min(level, knee) + headroom * excess / (headroom + excess)
+        return sample < 0 ? -height : height
+    }
+
     function drawWaveform(ctx, samples, left, plotWidth, center, amplitude) {
         if (samples.length < 2)
             return
 
         const step = plotWidth / (samples.length - 1)
-        const yFor = sample => center - Math.max(-1, Math.min(1, sample * 1.65)) * amplitude
+        const yFor = sample => center - waveformHeight(sample) * amplitude
         let x = left
         let y = yFor(samples[0])
         ctx.beginPath()
