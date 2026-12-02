@@ -29,6 +29,8 @@ Choose a package from [GitHub Releases](https://github.com/YoungLionOrganization
 
 The Linux workflow checks the executable architecture before uploading each ZIP. For signed APT and RPM repositories and the package mirror, see the [distribution guide](docs/releases.md#distribution-after-publication).
 
+Additional Linux channels are built by [Distribute Linux Channels](.github/workflows/distribute-linux.yml). Arch, Alpine, private Flatpak, COPR, Launchpad, Snap Store and OBS are managed independently of GitHub release creation. See the [configuration and installation guide](docs/releases.md#extended-linux-distribution). These channels are not advertised as available until their actual published packages have been verified; existing release tags can be distributed without a new application version.
+
 ## Play music and try extensions
 
 - Open **Add music** to select files, scan a folder, or enter a stream URL. Select an item in the queue to play it.
