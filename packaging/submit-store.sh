@@ -3,7 +3,12 @@ set -euo pipefail
 umask 077
 case "$1" in
   copr)
-    : "${COPR_CONFIG:?Missing COPR_CONFIG}" "${COPR_PROJECT:?Missing COPR_PROJECT owner/project}"
+    : "${COPR_CONFIG:?Missing COPR_CONFIG}"
+    if [[ "${COPR_PROJECT:-}" != */* ]]; then
+      : "${COPR_OWNER:?Missing COPR_OWNER or fully qualified COPR_PROJECT}"
+      COPR_PROJECT="$COPR_OWNER/${COPR_PROJECT:-younglion-music-player}"
+    fi
+    export COPR_PROJECT
     [[ "$COPR_PROJECT" =~ ^@?[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+$ ]]
     docker run --rm -e COPR_CONFIG -e COPR_PROJECT -v "$PWD/out:/out:ro" fedora:43 bash -euc '
       dnf -y install copr-cli
