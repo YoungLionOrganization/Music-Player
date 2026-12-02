@@ -294,6 +294,7 @@ jobs:
           flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
           flatpak install --user -y flathub org.kde.Platform//6.11 org.kde.Sdk//6.11
           cp automation/packaging/flatpak/private.json manifest.json
+          mkdir -p out
           flatpak-builder --user --force-clean --repo=out/repo flatpak-build manifest.json
           flatpak build-bundle out/repo out/younglion-music-player.flatpak xyz.younglion.musicplayer
       - uses: actions/upload-artifact@v4
