@@ -1,0 +1,34 @@
+{
+  "app-id": "xyz.younglion.musicplayer",
+  "runtime": "org.kde.Platform",
+  "runtime-version": "6.11",
+  "sdk": "org.kde.Sdk",
+  "command": "MusicPlayerApp",
+  "finish-args": [
+    "--share=ipc",
+    "--share=network",
+    "--socket=wayland",
+    "--socket=fallback-x11",
+    "--socket=pulseaudio",
+    "--device=dri",
+    "--filesystem=xdg-music:ro",
+    "--talk-name=org.freedesktop.Notifications",
+    "--own-name=org.mpris.MediaPlayer2.*"
+  ],
+  "modules": [
+    {
+      "name": "younglion-music-player",
+      "buildsystem": "cmake-ninja",
+      "builddir": true,
+      "config-opts": [
+        "-DBUILD_TESTING=OFF"
+      ],
+      "sources": [
+        {
+          "type": "dir",
+          "path": "source"
+        }
+      ]
+    }
+  ]
+}
