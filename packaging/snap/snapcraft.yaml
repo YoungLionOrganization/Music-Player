@@ -1,0 +1,24 @@
+name: younglion-music-player
+version: VERSION_PLACEHOLDER
+summary: YoungLion Music Player
+description: Play local music and HTTP(S) streams with audio visualizers.
+base: core24
+grade: stable
+confinement: strict
+platforms:
+  amd64:
+apps:
+  younglion-music-player:
+    command: usr/bin/MusicPlayerApp
+    extensions: [kde-neon-6]
+    plugs: [audio-playback, home, removable-media, network]
+parts:
+  player:
+    plugin: cmake
+    source: .
+    cmake-parameters:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DCMAKE_INSTALL_PREFIX=/usr
+      - -DBUILD_TESTING=OFF
+    build-packages: [g++, libssl-dev, libarchive-dev]
+    stage-packages: [libssl3t64, libarchive13t64]
