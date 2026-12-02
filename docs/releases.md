@@ -19,3 +19,74 @@ The job downloads the published assets and compares their GitHub SHA-256 digests
 Find the download and repository URLs in `PACKAGE_REPOSITORY_URL/younglion-music-player/releases/<tag>/distribution.json`. The workflow writes this index after all uploads complete. The APT URL uses suite `stable` and component `main`. The RPM URL has an architecture subdirectory such as `x86_64` or `aarch64`. Each repository exposes its public key as `signing-key.asc`. Verify its fingerprint through your trusted YoungLion distribution channel before adding it.
 
 The job uses the organization variables `R2_ENDPOINT`, `R2_BUCKET_NAME`, `PACKAGE_REPOSITORY_URL`, and `RPM_GPG_FINGERPRINT`. It uses the organization secrets `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `APT_GPG_PRIVATE_KEY`, `APT_GPG_PASSPHRASE`, `RPM_GPG_PRIVATE_KEY`, and `RPM_GPG_PASSPHRASE`. The R2 credential needs read and write access to the configured bucket.
+
+## Extended Linux distribution
+
+The separate **Distribute Linux Channels** workflow is called by **Publish Release**
+after successful GitHub publication. It also supports manual dispatch from main:
+select a published stable tag (for example `v0.2.0`), a channel, and whether to
+publish. A version bump is not required to distribute an existing release.
+Leave **publish** unchecked to build without sending credentials or uploading to
+external stores. Pull requests validate packaging without publishing.
+
+Each job checks the published tag and builds its exact commit. The packaging
+recipes come from the workflow revision. Native builds use matching distributions:
+Arch x86_64 and Alpine 3.23 x86_64/aarch64. Packages are installed inside the
+build containers and checked for unresolved ELF dependencies. Do not assume that
+Alpine 3.23 packages will work on every NuraOS branch: confirm its base release,
+architecture, and Qt version (minimum 6.8).
+
+| Channel | Required organization configuration | Publication evidence |
+| --- | --- | --- |
+| Arch | Secrets `PACMAN_GPG_PRIVATE_KEY`, `PACMAN_GPG_PASSPHRASE`; variables `PACMAN_GPG_FINGERPRINT`, `PACMAN_REPO_NAME` | GPG verification and byte-for-byte public R2 download |
+| Alpine | Secret `APK_SIGNING_PRIVATE_KEY`; variables `APK_SIGNING_PUBLIC_KEY`, `APK_SIGNING_KEY_NAME` | Derived key matches configured public key; signed package installed; R2 download verified |
+| COPR | Secret `COPR_CONFIG`; variable `COPR_PROJECT` (owner/project, or project with `COPR_OWNER`) | Source RPM submitted and remote build command monitored; check published binaries |
+| Launchpad | Secrets `LAUNCHPAD_GPG_PRIVATE_KEY`, `LAUNCHPAD_GPG_PASSPHRASE`; variables `LAUNCHPAD_GPG_FINGERPRINT`, `LAUNCHPAD_PPA` (or `LAUNCHPAD_TEAM` + `LAUNCHPAD_PPA_STABLE`), optional `LAUNCHPAD_SERIES` (default resolute) | Signed source upload; Launchpad must accept/build/publish it separately |
+| Snap Store | Secret `SNAPCRAFT_STORE_CREDENTIALS`; optional `SNAP_NAME` (defaults to younglion-music-player; never the shared younglion name) | Public stable amd64 version checked after upload |
+| OBS | Secret `OBS_TRIGGER_TOKEN`; variables `OBS_PROJECT`, optional `OBS_PACKAGE` (defaults to younglion-music-player) | Existing package source service triggered; verify correct tag and published builds in OBS |
+| Private Flatpak | Secrets `FLATPAK_GPG_PRIVATE_KEY`, `FLATPAK_GPG_PASSPHRASE`; variable `FLATPAK_GPG_FINGERPRINT` | Signed remote queried through Flatpak client |
+
+Arch, Alpine and Flatpak also use the existing R2 secrets and variables listed
+above. Missing required configuration fails the selected publishing job rather
+than pretending that it published. Do not expose credentials in issue reports.
+The native snapshots use per-release, per-run URLs to avoid overwriting shared
+organization indexes; the verified URL is written in the job summary. This is
+not yet the organization-wide rolling Arch, Alpine, or Flatpak repository.
+
+### Install and verify a published native snapshot
+
+After the publishing job succeeds, copy the exact repository URL from its
+summary. Verify the public signing-key fingerprint against the organization's
+trusted record before importing it.
+
+For Arch, download `pacman.asc`, import with `sudo pacman-key --add pacman.asc`,
+locally sign the verified fingerprint, and add a repository section named after
+`PACMAN_REPO_NAME` to `/etc/pacman.conf` with
+`SigLevel = Required DatabaseRequired` and `Server = <verified snapshot URL>`.
+Run `sudo pacman -Syu younglion-music-player`.
+
+For Alpine, download the configured RSA public key from the architecture-specific
+snapshot URL, verify it and install it under `/etc/apk/keys/`. Add the repository
+URL **without its final architecture segment** to `/etc/apk/repositories`; apk
+appends the device architecture. Run `sudo apk update` and
+`sudo apk add younglion-music-player`. Use doas instead of sudo if appropriate.
+
+For private Flatpak, download `younglion.gpg` from the verified URL and use
+`flatpak remote-add --user --gpg-import=younglion.gpg younglion <verified URL>`,
+then `flatpak install --user younglion xyz.younglion.musicplayer`.
+
+### External store acceptance
+
+A successful workflow submission is not always a public release. PPA and OBS
+builds may take longer or be rejected. Check the actual public package version
+and install it before announcing availability. A COPR project and OBS package
+must exist in the intended account; the OBS source service must follow the
+correct upstream release rather than an arbitrary main commit. Snap registration
+requires a free app-specific name and permission to register and release it.
+
+Flathub is a distinct service from the private Flatpak repository: its initial
+submission must be made and reviewed according to Flathub's human-submission
+policy. The private manifest is for the YoungLion repository, not a Flathub
+submission. AUR, AppImage and rolling organization-wide indexes are not yet
+implemented by this workflow. Do not list a channel as available until it is
+publicly verified.
