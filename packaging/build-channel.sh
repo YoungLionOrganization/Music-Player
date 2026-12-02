@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 022
+channel="$1"
+version="$2"
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+name=younglion-music-player
+mkdir -p work out
+git -C source archive --format=tar.gz --prefix="$name-$version/" HEAD > "work/$name-$version.tar.gz"
+case "$channel" in
+  arch)
+    cp automation/packaging/arch/PKGBUILD work/
+    checksum=$(sha256sum "work/$name-$version.tar.gz" | cut -d' ' -f1)
+    sed -i "s/VERSION_PLACEHOLDER/$version/;s/CHECKSUM_PLACEHOLDER/$checksum/" work/PKGBUILD
+    docker run --rm -v "$PWD/work:/work" -v "$PWD/out:/out" archlinux:base-devel bash -euc '
+      pacman -Syu --noconfirm --needed cmake ninja qt6-base qt6-declarative qt6-multimedia qt6-multimedia-ffmpeg qt6-svg qt6-wayland openssl libarchive
+      useradd -m builder
+      chown -R builder:builder /work
+      cd /work
+      runuser -u builder -- makepkg --noconfirm --cleanbuild
+      cp ./*.pkg.tar.zst /out/
+      pacman -U --noconfirm /out/*.pkg.tar.zst
+      test -x /usr/bin/MusicPlayerApp
+      ldd /usr/bin/MusicPlayerApp | tee /tmp/ldd
+      ! grep -q "not found" /tmp/ldd
+      chmod -R a+rX /out
+    '
+    ;;
+  alpine)
+    cp automation/packaging/alpine/APKBUILD work/
+    sed -i "s/VERSION_PLACEHOLDER/$version/" work/APKBUILD
+    docker run --rm -e APK_SIGNING_PRIVATE_KEY -e APK_SIGNING_PUBLIC_KEY -e APK_SIGNING_KEY_NAME -v "$PWD/work:/work" -v "$PWD/out:/out" alpine:3.23 sh -euc '
+      apk add alpine-sdk sudo cmake ninja qt6-qtbase-dev qt6-qtdeclarative-dev qt6-qtmultimedia-dev qt6-qtsvg-dev openssl-dev libarchive-dev qt6-qtmultimedia-ffmpeg qt6-qtbase-sqlite qt6-qtwayland
+      adduser -D builder
+      addgroup builder abuild
+      printf "builder ALL=(ALL) NOPASSWD: ALL\n" > /etc/sudoers.d/builder
+      chown -R builder:builder /work /out
+      cd /work
+      if [ -n "${APK_SIGNING_PRIVATE_KEY:-}" ]; then
+        keyname="${APK_SIGNING_KEY_NAME:-younglion.rsa.pub}"
+        case "$keyname" in *[!a-zA-Z0-9._-]*|*.pub.pub) exit 2;; esac
+        case "$keyname" in *.rsa.pub) ;; *) exit 2;; esac
+        mkdir -p /home/builder/.abuild
+        key="/home/builder/.abuild/${keyname%.pub}"
+        umask 077
+        case "$APK_SIGNING_PRIVATE_KEY" in
+          *"BEGIN "*) printf "%s\n" "$APK_SIGNING_PRIVATE_KEY" > "$key";;
+          *) printf "%s" "$APK_SIGNING_PRIVATE_KEY" | base64 -d > "$key";;
+        esac
+        openssl pkey -in "$key" -pubout -out "$key.pub"
+        test -n "${APK_SIGNING_PUBLIC_KEY:-}"
+        case "$APK_SIGNING_PUBLIC_KEY" in
+          *"BEGIN "*) printf "%s\n" "$APK_SIGNING_PUBLIC_KEY" > /tmp/expected.pub;;
+          *) printf "%s" "$APK_SIGNING_PUBLIC_KEY" | base64 -d > /tmp/expected.pub;;
+        esac
+        openssl pkey -pubin -in /tmp/expected.pub -outform DER > /tmp/expected.der
+        openssl pkey -pubin -in "$key.pub" -outform DER > /tmp/actual.der
+        cmp /tmp/expected.der /tmp/actual.der
+        printf "PACKAGER_PRIVKEY=%s\n" "$key" > /home/builder/.abuild/abuild.conf
+        chown -R builder:builder /home/builder/.abuild
+        chmod 644 "$key.pub"
+        umask 022
+        unset APK_SIGNING_PRIVATE_KEY
+      else
+        su builder -c "abuild-keygen -a -n"
+      fi
+      cp /home/builder/.abuild/*.pub /etc/apk/keys/
+      su builder -c "abuild checksum && abuild -r"
+      find /home/builder/packages \( -name "*.apk" -o -name "APKINDEX.tar.gz" \) -exec cp {} /out/ \;
+      cp /home/builder/.abuild/*.pub /out/
+      apk add /out/*.apk
+      test -x /usr/bin/MusicPlayerApp
+      ldd /usr/bin/MusicPlayerApp | tee /tmp/ldd
+      ! grep -q "not found" /tmp/ldd
+      chmod -R a+rX /out
+    '
+    ;;
+  copr)
+    cp automation/packaging/rpm/younglion-music-player.spec work/
+    sed -i "s/VERSION_PLACEHOLDER/$version/" work/*.spec
+    docker run --rm -v "$PWD/work:/work" -v "$PWD/out:/out" fedora:43 bash -euc '
+      dnf -y install rpm-build
+      rpmbuild -bs --define "_sourcedir /work" --define "_srcrpmdir /out" /work/*.spec
+      chmod -R a+rX /out
+    '
+    ;;
+  ppa)
+    : "${PPA_SERIES:=resolute}"
+    [[ "$PPA_SERIES" =~ ^[a-z]+$ ]]
+    sudo apt-get update
+    sudo apt-get install -y debhelper devscripts dpkg-dev dput
+    tar -xzf "work/$name-$version.tar.gz" -C work
+    cp "work/$name-$version.tar.gz" "work/${name}_${version}.orig.tar.gz"
+    cd "work/$name-$version"
+    cp -r ../../automation/packaging/debian .
+    chmod +x debian/rules
+    printf '%s (%s-1~%s1) %s; urgency=medium\n\n  * Upstream release %s.\n\n -- YoungLion <contact@younglion.xyz>  %s\n' "$name" "$version" "$PPA_SERIES" "$PPA_SERIES" "$version" "$(date -Ru)" > debian/changelog
+    dpkg-buildpackage -S -sa -us -uc -d
+    cp ../*.dsc ../*.changes ../*.tar.* ../*.buildinfo ../../out/
+    ;;
+  *) exit 2 ;;
+esac

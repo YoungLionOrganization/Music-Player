@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+case "$1" in
+  copr)
+    : "${COPR_CONFIG:?Missing COPR_CONFIG}"
+    if [[ "${COPR_PROJECT:-}" != */* ]]; then
+      : "${COPR_OWNER:?Missing COPR_OWNER or fully qualified COPR_PROJECT}"
+      COPR_PROJECT="$COPR_OWNER/${COPR_PROJECT:-younglion-music-player}"
+    fi
+    export COPR_PROJECT
+    [[ "$COPR_PROJECT" =~ ^@?[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+$ ]]
+    docker run --rm -e COPR_CONFIG -e COPR_PROJECT -v "$PWD/out:/out:ro" fedora:43 bash -euc '
+      dnf -y install copr-cli
+      mkdir -p ~/.config
+      printf "%s\n" "$COPR_CONFIG" > ~/.config/copr
+      chmod 600 ~/.config/copr
+      copr-cli build "$COPR_PROJECT" /out/*.src.rpm
+    '
+    echo "COPR build command completed; verify the public project package list." >> "$GITHUB_STEP_SUMMARY"
+    ;;
+  ppa)
+    : "${LAUNCHPAD_PPA:?Missing LAUNCHPAD_PPA owner/archive}" "${LAUNCHPAD_GPG_PRIVATE_KEY:?}" "${LAUNCHPAD_GPG_FINGERPRINT:?}"
+    target=${LAUNCHPAD_PPA#ppa:}
+    [[ "$target" =~ ^[a-zA-Z0-9+._-]+/[a-zA-Z0-9+._-]+$ ]]
+    [[ "$LAUNCHPAD_GPG_FINGERPRINT" =~ ^[a-fA-F0-9]{40}$ ]]
+    export GNUPGHOME=$(mktemp -d)
+    trap 'rm -rf "$GNUPGHOME"' EXIT
+    case "$LAUNCHPAD_GPG_PRIVATE_KEY" in
+      *"BEGIN PGP"*) printf "%s\n" "$LAUNCHPAD_GPG_PRIVATE_KEY";;
+      *) printf "%s" "$LAUNCHPAD_GPG_PRIVATE_KEY" | base64 -d;;
+    esac | gpg --batch --import
+    gpg --batch --list-secret-keys "$LAUNCHPAD_GPG_FINGERPRINT" >/dev/null
+    printf '%s\n' "${LAUNCHPAD_GPG_PASSPHRASE:-}" > "$GNUPGHOME/passphrase"
+    cat > "$GNUPGHOME/gpg-wrapper" <<'EOF'
+#!/bin/sh
+exec gpg --batch --pinentry-mode loopback --passphrase-file "$GNUPGHOME/passphrase" "$@"
+EOF
+    chmod 700 "$GNUPGHOME/gpg-wrapper"
+    changes=(out/*_source.changes)
+    test "${#changes[@]}" -eq 1
+    debsign -k"$LAUNCHPAD_GPG_FINGERPRINT" -p"$GNUPGHOME/gpg-wrapper" "${changes[0]}"
+    dput "ppa:$target" "${changes[0]}"
+    echo "Launchpad upload submitted; source acceptance and binary publication are asynchronous: https://launchpad.net/~${target%/*}/+archive/ubuntu/${target#*/}" >> "$GITHUB_STEP_SUMMARY"
+    ;;
+  obs)
+    : "${OBS_TRIGGER_TOKEN:?Missing OBS_TRIGGER_TOKEN}" "${OBS_PROJECT:?Missing OBS_PROJECT}" "${OBS_PACKAGE:?Missing OBS_PACKAGE}"
+    [[ "$OBS_PROJECT" =~ ^[a-zA-Z0-9:._-]+$ && "$OBS_PACKAGE" =~ ^[a-zA-Z0-9._-]+$ ]]
+    # Token must be scoped to the configured package and operation runservice.
+    curl --fail-with-body --silent --show-error --request POST \
+      --header "Authorization: Token $OBS_TRIGGER_TOKEN" \
+      "https://api.opensuse.org/trigger/runservice?project=$OBS_PROJECT&package=$OBS_PACKAGE"
+    echo "OBS source service requested; package build/publication not yet verified: https://build.opensuse.org/package/show/$OBS_PROJECT/$OBS_PACKAGE" >> "$GITHUB_STEP_SUMMARY"
+    ;;
+  *) exit 2 ;;
+esac
