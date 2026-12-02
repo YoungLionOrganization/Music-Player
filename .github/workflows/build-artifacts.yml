@@ -42,7 +42,11 @@ jobs:
     uses: ./.github/workflows/android-build.yml
     with:
       prefix: ${{ needs.candidate.outputs.prefix }}
-    secrets: inherit
+    secrets:
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
   aggregate:
     needs: [candidate, platform, native-linux, android]
     runs-on: ubuntu-24.04
@@ -55,6 +59,19 @@ jobs:
           pattern: package-*
           path: incoming
       - run: python3 releases/release.py collect incoming candidate
+      - name: Verify native repository signing with a disposable key
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y apt-utils dpkg-dev gnupg rpm createrepo-c
+          export GNUPGHOME
+          GNUPGHOME=$(mktemp -d)
+          gpg --batch --pinentry-mode loopback --passphrase '' \
+            --quick-generate-key 'YoungLion CI <musicplayer-ci@example.invalid>' rsa2048 sign 1d
+          RPM_GPG_FINGERPRINT=$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1 == "fpr" { print $10; exit }')
+          APT_GPG_PRIVATE_KEY=$(gpg --batch --armor --export-secret-keys "$RPM_GPG_FINGERPRINT")
+          export APT_GPG_PRIVATE_KEY RPM_GPG_FINGERPRINT
+          export RPM_GPG_PRIVATE_KEY="$APT_GPG_PRIVATE_KEY"
+          bash releases/sign-native.sh candidate "$RUNNER_TEMP/musicplayer-test-repositories"
       - uses: actions/upload-artifact@v4
         with:
           name: release-assets
