@@ -61,7 +61,16 @@ jobs:
             -DCMAKE_TOOLCHAIN_FILE="$QT_ROOT_DIR/lib/cmake/Qt6/qt.toolchain.cmake" \
             -DANDROID_ABI="$ABI" -DANDROID_NDK="$ANDROID_NDK_ROOT" \
             -DQT_ANDROID_TARGET_SDK_VERSION=35 -DBUILD_TESTING=OFF
-          cmake --build build --target apk --parallel 3
+          log="$RUNNER_TEMP/android-build.log"
+          for attempt in 1 2 3; do
+            if cmake --build build --target apk --parallel 3 2>&1 | tee "$log"; then
+              exit 0
+            fi
+            if ! grep -Eq 'Could not (resolve|find|get|download)' "$log" || [ "$attempt" = 3 ]; then
+              exit 1
+            fi
+            sleep "$((attempt * 10))"
+          done
       - name: Sign and verify APK
         shell: bash
         env:
