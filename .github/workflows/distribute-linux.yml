@@ -199,7 +199,7 @@ jobs:
         run: bash automation/packaging/submit-store.sh "$CHANNEL"
   snap:
     needs: release
-    if: inputs.channel == 'snap' || inputs.channel == 'all'
+    if: inputs.channel == 'snap' || inputs.channel == 'all' || github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -234,14 +234,25 @@ jobs:
         env:
           SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
           SNAP_FILE: ${{ steps.snapcraft.outputs.snap }}
-          SNAP_NAME: ${{ vars.SNAP_NAME || 'younglion-music-player' }}
+          SNAP_NAME: ${{ vars.SNAP_NAME }}
+          VERSION: ${{ needs.release.outputs.version }}
         run: |
           set -euo pipefail
           test -n "$SNAPCRAFT_STORE_CREDENTIALS"
+          test -n "$SNAP_NAME"
+          [[ "$SNAP_NAME" != younglion ]]
           sudo snap install snapcraft --classic || snapcraft --version
           snapcraft upload "$SNAP_FILE" --release=stable
           snapcraft status "$SNAP_NAME"
-          echo "Snap upload requested; check stable channel and review status." >> "$GITHUB_STEP_SUMMARY"
+          for attempt in $(seq 1 12); do
+            if curl -fsS -H "Snap-Device-Series: 16" "https://api.snapcraft.io/v2/snaps/info/$SNAP_NAME" | jq -e --arg version "$VERSION" 'any(."channel-map"[]?; .version == $version and .channel.risk == "stable" and .channel.architecture == "amd64")'; then
+              echo "Snap stable amd64 version $VERSION verified." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "Snap submitted but stable publication not verified." >> "$GITHUB_STEP_SUMMARY"
+          exit 1
   obs:
     needs: release
     if: inputs.publish && (inputs.channel == 'obs' || inputs.channel == 'all')
@@ -259,7 +270,7 @@ jobs:
         run: bash automation/packaging/submit-store.sh obs
   flatpak:
     needs: release
-    if: inputs.channel == 'flatpak' || inputs.channel == 'all'
+    if: inputs.channel == 'flatpak' || inputs.channel == 'all' || github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
