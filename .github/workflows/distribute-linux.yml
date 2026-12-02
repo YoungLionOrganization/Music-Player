@@ -1,0 +1,229 @@
+name: Distribute Linux Channels
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+      channel:
+        type: string
+        default: all
+      publish:
+        type: boolean
+        default: true
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing published release tag (no new release required)
+        type: string
+        required: true
+        default: v0.2.0
+      channel:
+        description: Distribution channel
+        type: choice
+        options: [all, arch, alpine, copr, ppa, snap, obs]
+        default: all
+      publish:
+        description: Publish using configured credentials (unchecked = build only)
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - 'packaging/**'
+      - '.github/workflows/distribute-linux.yml'
+permissions:
+  contents: read
+concurrency:
+  group: linux-distribution-${{ inputs.tag || 'validation' }}-${{ inputs.channel || 'all' }}-${{ github.event_name == 'pull_request' && github.ref || 'release' }}
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    outputs:
+      sha: ${{ steps.check.outputs.sha }}
+      version: ${{ steps.check.outputs.version }}
+      tag: ${{ steps.check.outputs.tag }}
+    steps:
+      - name: Verify published stable release
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || 'v0.2.0' }}
+          CHANNEL: ${{ inputs.channel || 'all' }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          case "$CHANNEL" in all|arch|alpine|copr|ppa|snap|obs) ;; *) exit 2;; esac
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" | jq -e --arg tag "$TAG" '.tag_name == $tag and (.draft | not) and (.prerelease | not) and (.published_at != null)'
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          printf 'sha=%s\nversion=%s\ntag=%s\n' "$sha" "${TAG#v}" "$TAG" >> "$GITHUB_OUTPUT"
+  native:
+    needs: release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - channel: arch
+            runner: ubuntu-24.04
+          - channel: alpine
+            runner: ubuntu-24.04
+          - channel: alpine
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        if: inputs.channel == matrix.channel || inputs.channel == 'all' || github.event_name == 'pull_request'
+        with:
+          path: automation
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        if: inputs.channel == matrix.channel || inputs.channel == 'all' || github.event_name == 'pull_request'
+        with:
+          ref: ${{ needs.release.outputs.sha }}
+          path: source
+          persist-credentials: false
+      - name: Build and install native package in matching distribution
+        if: inputs.channel == matrix.channel || inputs.channel == 'all' || github.event_name == 'pull_request'
+        env:
+          VERSION: ${{ needs.release.outputs.version }}
+          CHANNEL: ${{ matrix.channel }}
+          APK_SIGNING_PRIVATE_KEY: ${{ inputs.publish && github.event_name != 'pull_request' && matrix.channel == 'alpine' && secrets.APK_SIGNING_PRIVATE_KEY || '' }}
+          APK_SIGNING_PUBLIC_KEY: ${{ vars.APK_SIGNING_PUBLIC_KEY }}
+          APK_SIGNING_KEY_NAME: ${{ vars.APK_SIGNING_KEY_NAME }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          if [[ "$PUBLISH" == true && "$CHANNEL" == alpine ]]; then
+            test -n "$APK_SIGNING_PRIVATE_KEY"
+          fi
+          bash automation/packaging/build-channel.sh "$CHANNEL" "$VERSION"
+      - name: Sign and publish native snapshot
+        if: inputs.publish && github.event_name != 'pull_request' && (inputs.channel == matrix.channel || inputs.channel == 'all')
+        env:
+          CHANNEL: ${{ matrix.channel }}
+          TAG: ${{ needs.release.outputs.tag }}
+          PACMAN_GPG_PRIVATE_KEY: ${{ secrets.PACMAN_GPG_PRIVATE_KEY }}
+          PACMAN_GPG_PASSPHRASE: ${{ secrets.PACMAN_GPG_PASSPHRASE }}
+          PACMAN_GPG_FINGERPRINT: ${{ vars.PACMAN_GPG_FINGERPRINT }}
+          PACMAN_REPO_NAME: ${{ vars.PACMAN_REPO_NAME }}
+          APK_SIGNING_KEY_NAME: ${{ vars.APK_SIGNING_KEY_NAME }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+          R2_ENDPOINT: ${{ vars.R2_ENDPOINT }}
+          R2_BUCKET_NAME: ${{ vars.R2_BUCKET_NAME }}
+          PACKAGE_REPOSITORY_URL: ${{ vars.PACKAGE_REPOSITORY_URL }}
+        run: bash automation/packaging/publish-native.sh "$CHANNEL" "$TAG"
+      - uses: actions/upload-artifact@v4
+        if: inputs.channel == matrix.channel || inputs.channel == 'all' || github.event_name == 'pull_request'
+        with:
+          name: ${{ matrix.channel }}-${{ runner.arch }}
+          path: out/
+          if-no-files-found: error
+  source-stores:
+    needs: release
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: [copr, ppa]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        if: inputs.channel == matrix.channel || inputs.channel == 'all' || github.event_name == 'pull_request'
+        with:
+          path: automation
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        if: inputs.channel == matrix.channel || inputs.channel == 'all' || github.event_name == 'pull_request'
+        with:
+          ref: ${{ needs.release.outputs.sha }}
+          path: source
+          persist-credentials: false
+      - name: Build source package
+        if: inputs.channel == matrix.channel || inputs.channel == 'all' || github.event_name == 'pull_request'
+        env:
+          CHANNEL: ${{ matrix.channel }}
+          VERSION: ${{ needs.release.outputs.version }}
+          PPA_SERIES: ${{ vars.LAUNCHPAD_SERIES }}
+        run: bash automation/packaging/build-channel.sh "$CHANNEL" "$VERSION"
+      - uses: actions/upload-artifact@v4
+        if: inputs.channel == matrix.channel || inputs.channel == 'all' || github.event_name == 'pull_request'
+        with:
+          name: ${{ matrix.channel }}-source
+          path: out/
+          if-no-files-found: error
+      - name: Submit to configured store
+        if: inputs.publish && github.event_name != 'pull_request' && (inputs.channel == matrix.channel || inputs.channel == 'all')
+        env:
+          CHANNEL: ${{ matrix.channel }}
+          COPR_CONFIG: ${{ secrets.COPR_CONFIG }}
+          COPR_PROJECT: ${{ vars.COPR_PROJECT }}
+          LAUNCHPAD_PPA: ${{ vars.LAUNCHPAD_PPA }}
+          LAUNCHPAD_GPG_PRIVATE_KEY: ${{ secrets.LAUNCHPAD_GPG_PRIVATE_KEY }}
+          LAUNCHPAD_GPG_PASSPHRASE: ${{ secrets.LAUNCHPAD_GPG_PASSPHRASE }}
+          LAUNCHPAD_GPG_FINGERPRINT: ${{ vars.LAUNCHPAD_GPG_FINGERPRINT }}
+        run: bash automation/packaging/submit-store.sh "$CHANNEL"
+  snap:
+    needs: release
+    if: inputs.channel == 'snap' || inputs.channel == 'all'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: automation
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.release.outputs.sha }}
+          path: source
+          persist-credentials: false
+      - name: Prepare Snapcraft source
+        env:
+          VERSION: ${{ needs.release.outputs.version }}
+          SNAP_NAME: ${{ vars.SNAP_NAME || 'younglion-music-player' }}
+        run: |
+          [[ "$SNAP_NAME" =~ ^[a-z0-9][a-z0-9-]+$ ]]
+          mkdir -p source/snap
+          sed -e "s/VERSION_PLACEHOLDER/$VERSION/" -e "s/^name: .*/name: $SNAP_NAME/" automation/packaging/snap/snapcraft.yaml > source/snap/snapcraft.yaml
+      - uses: snapcore/action-build@v1
+        id: snapcraft
+        with:
+          path: source
+      - uses: actions/upload-artifact@v4
+        with:
+          name: snap
+          path: ${{ steps.snapcraft.outputs.snap }}
+          if-no-files-found: error
+      - name: Upload Snap and request stable release
+        if: inputs.publish
+        env:
+          SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
+          SNAP_FILE: ${{ steps.snapcraft.outputs.snap }}
+          SNAP_NAME: ${{ vars.SNAP_NAME || 'younglion-music-player' }}
+        run: |
+          set -euo pipefail
+          test -n "$SNAPCRAFT_STORE_CREDENTIALS"
+          sudo snap install snapcraft --classic || snapcraft --version
+          snapcraft upload "$SNAP_FILE" --release=stable
+          snapcraft status "$SNAP_NAME"
+          echo "Snap upload requested; check stable channel and review status." >> "$GITHUB_STEP_SUMMARY"
+  obs:
+    needs: release
+    if: inputs.publish && (inputs.channel == 'obs' || inputs.channel == 'all')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: automation
+          persist-credentials: false
+      - name: Trigger configured OBS source service
+        env:
+          OBS_TRIGGER_TOKEN: ${{ secrets.OBS_TRIGGER_TOKEN }}
+          OBS_PROJECT: ${{ vars.OBS_PROJECT }}
+          OBS_PACKAGE: ${{ vars.OBS_PACKAGE }}
+        run: bash automation/packaging/submit-store.sh obs
