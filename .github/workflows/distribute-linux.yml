@@ -192,7 +192,8 @@ jobs:
           CHANNEL: ${{ matrix.channel }}
           COPR_CONFIG: ${{ secrets.COPR_CONFIG }}
           COPR_PROJECT: ${{ vars.COPR_PROJECT }}
-          LAUNCHPAD_PPA: ${{ vars.LAUNCHPAD_PPA }}
+          COPR_OWNER: ${{ vars.COPR_OWNER }}
+          LAUNCHPAD_PPA: ${{ vars.LAUNCHPAD_PPA || (vars.LAUNCHPAD_TEAM && vars.LAUNCHPAD_PPA_STABLE && format('{0}/{1}', vars.LAUNCHPAD_TEAM, vars.LAUNCHPAD_PPA_STABLE)) }}
           LAUNCHPAD_GPG_PRIVATE_KEY: ${{ secrets.LAUNCHPAD_GPG_PRIVATE_KEY }}
           LAUNCHPAD_GPG_PASSPHRASE: ${{ secrets.LAUNCHPAD_GPG_PASSPHRASE }}
           LAUNCHPAD_GPG_FINGERPRINT: ${{ vars.LAUNCHPAD_GPG_FINGERPRINT }}
@@ -234,7 +235,7 @@ jobs:
         env:
           SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
           SNAP_FILE: ${{ steps.snapcraft.outputs.snap }}
-          SNAP_NAME: ${{ vars.SNAP_NAME }}
+          SNAP_NAME: ${{ vars.SNAP_NAME || 'younglion-music-player' }}
           VERSION: ${{ needs.release.outputs.version }}
         run: |
           set -euo pipefail
@@ -242,6 +243,9 @@ jobs:
           test -n "$SNAP_NAME"
           [[ "$SNAP_NAME" != younglion ]]
           sudo snap install snapcraft --classic || snapcraft --version
+          if ! snapcraft status "$SNAP_NAME"; then
+            snapcraft register "$SNAP_NAME"
+          fi
           snapcraft upload "$SNAP_FILE" --release=stable
           snapcraft status "$SNAP_NAME"
           for attempt in $(seq 1 12); do
@@ -266,7 +270,7 @@ jobs:
         env:
           OBS_TRIGGER_TOKEN: ${{ secrets.OBS_TRIGGER_TOKEN }}
           OBS_PROJECT: ${{ vars.OBS_PROJECT }}
-          OBS_PACKAGE: ${{ vars.OBS_PACKAGE }}
+          OBS_PACKAGE: ${{ vars.OBS_PACKAGE || 'younglion-music-player' }}
         run: bash automation/packaging/submit-store.sh obs
   flatpak:
     needs: release
