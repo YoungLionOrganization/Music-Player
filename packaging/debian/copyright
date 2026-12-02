@@ -1,0 +1,8 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: YoungLion Music Player
+Source: https://github.com/YoungLionOrganization/Music-Player
+
+Files: *
+Copyright: YoungLion and contributors
+License: GPL-3.0-only
+ See /usr/share/common-licenses/GPL-3 for the license text.
