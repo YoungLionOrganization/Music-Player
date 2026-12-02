@@ -67,6 +67,10 @@ if(NOT ANDROID)
         install(FILES MusicPlayerContent/images/musicplayer.svg
             DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps"
             RENAME xyz.younglion.musicplayer.svg)
+        option(MUSICPLAYER_NATIVE_PACKAGES "Configure Debian and RPM packages" OFF)
+        if(MUSICPLAYER_NATIVE_PACKAGES)
+            include(cmake/NativeLinuxPackages.cmake)
+        endif()
     else()
         qt_generate_deploy_qml_app_script(TARGET MusicPlayerApp OUTPUT_SCRIPT deploy_script NO_UNSUPPORTED_PLATFORM_ERROR)
         install(SCRIPT ${deploy_script})

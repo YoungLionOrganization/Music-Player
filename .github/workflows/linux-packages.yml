@@ -1,0 +1,69 @@
+name: Native Linux packages
+on:
+  workflow_call:
+    inputs:
+      prefix:
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  packages:
+    name: ${{ matrix.label }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {label: deb-x64, runner: ubuntu-24.04, target: linux-x64, image: 'debian:13', generator: DEB, extension: deb}
+          - {label: deb-arm64, runner: ubuntu-24.04-arm, target: linux-arm64, image: 'debian:13', generator: DEB, extension: deb}
+          - {label: rpm-x64, runner: ubuntu-24.04, target: linux-x64, image: 'fedora:43', generator: RPM, extension: rpm}
+          - {label: rpm-arm64, runner: ubuntu-24.04-arm, target: linux-arm64, image: 'fedora:43', generator: RPM, extension: rpm}
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.image }}
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install Debian build dependencies
+        if: matrix.generator == 'DEB'
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git cmake ninja-build g++ dpkg-dev file \
+            qt6-base-dev qt6-declarative-dev qt6-multimedia-dev qt6-svg-dev libarchive-dev libssl-dev libgl-dev
+      - name: Install Fedora build dependencies
+        if: matrix.generator == 'RPM'
+        run: |
+          dnf -y --setopt=install_weak_deps=False install ca-certificates git cmake ninja-build gcc-c++ rpm-build file \
+            qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtmultimedia-devel qt6-qtsvg-devel libarchive-devel openssl-devel
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Configure and build
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DMUSICPLAYER_NATIVE_PACKAGES=ON -DCMAKE_INSTALL_DOCDIR=share/doc/younglion-music-player
+          cmake --build build --parallel 3
+      - name: Create native package
+        env:
+          FILE_BASENAME: ${{ inputs.prefix }}-${{ matrix.target }}
+          GENERATOR: ${{ matrix.generator }}
+        run: cpack --config build/CPackConfig.cmake -G "$GENERATOR" -B dist -D "CPACK_PACKAGE_FILE_NAME=$FILE_BASENAME"
+      - name: Install Debian package
+        if: matrix.generator == 'DEB'
+        run: apt-get install -y --no-install-recommends ./dist/*.deb
+      - name: Install Fedora package
+        if: matrix.generator == 'RPM'
+        run: dnf -y --setopt=install_weak_deps=False install ./dist/*.rpm
+      - name: Verify installed application and plugins
+        env:
+          QT_QPA_PLATFORM: offscreen
+          QT_QUICK_BACKEND: software
+        run: |
+          examples=/usr/share/doc/younglion-music-player/examples
+          /usr/bin/MusicPlayerApp --verify-plugins "$examples/compact/manifest.json" "$examples/spectrum/libSpectrumExample.so"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ matrix.label }}
+          path: dist/*.${{ matrix.extension }}
+          if-no-files-found: error
