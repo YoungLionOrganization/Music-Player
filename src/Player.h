@@ -30,6 +30,7 @@ class Player final : public QObject
     Q_PROPERTY(QVariantMap scopeFrame READ scopeFrame NOTIFY audioChanged)
     Q_PROPERTY(QVariantMap spectrogramFrame READ spectrogramFrame NOTIFY audioChanged)
     Q_PROPERTY(QVariantMap stereoFrame READ stereoFrame NOTIFY audioChanged)
+    Q_PROPERTY(int liveAnalysisMode READ liveAnalysisMode WRITE setLiveAnalysisMode NOTIFY liveAnalysisModeChanged)
     Q_PROPERTY(QVariantList spectrum READ spectrum NOTIFY audioChanged)
     Q_PROPERTY(bool shuffle READ shuffle WRITE setShuffle NOTIFY stateChanged)
     Q_PROPERTY(int repeat READ repeat WRITE setRepeat NOTIFY stateChanged)
@@ -58,6 +59,8 @@ public:
     QVariantMap scopeFrame() const { return m_scopeFrame; }
     QVariantMap spectrogramFrame() const { return m_spectrogramFrame; }
     QVariantMap stereoFrame() const { return m_stereoFrame; }
+    int liveAnalysisMode() const { return m_liveAnalysisMode; }
+    void setLiveAnalysisMode(int mode);
     QVariantList spectrum() const { return m_spectrum; }
     bool shuffle() const { return m_shuffle; }
     int repeat() const { return m_repeat; }
@@ -106,6 +109,7 @@ signals:
     void stateChanged();
     void positionChanged();
     void audioChanged();
+    void liveAnalysisModeChanged();
 
 private:
     void select(int index);
@@ -128,6 +132,7 @@ private:
     younglion::WaveformScope m_scope;
     younglion::Spectrogram m_spectrogram;
     QVariantMap m_spectrogramFrame, m_stereoFrame;
+    int m_liveAnalysisMode = 0;
     int m_analysisRate = 0;
     int m_analysisChannels = 0;
     qint64 m_spectrogramSequence = 0;

@@ -835,6 +835,21 @@ void Player::save()
     m_settings.setValue("repeat", repeat());
 }
 
+void Player::setLiveAnalysisMode(int mode)
+{
+    mode = qBound(0, mode, 2);
+    if (m_liveAnalysisMode == mode)
+        return;
+    m_liveAnalysisMode = mode;
+    m_spectrogram.reset();
+    m_spectrogramFrame.clear();
+    m_stereoFrame.clear();
+    m_analysisRate = m_analysisChannels = 0;
+    m_spectrogramSequence = 0;
+    ++m_analysisGeneration;
+    emit liveAnalysisModeChanged();
+}
+
 void Player::clearAnalysis()
 {
     m_waveform.clear();
@@ -891,65 +906,74 @@ void Player::analyze(const QAudioBuffer &buffer)
         }
         m_scope.append(recent.constData(), scopeCount, format.sampleRate());
     }
-    // Use actual decoded samples for both new visualizers. Bound work
-    // per callback even for unusually large decoder buffers.
-    const int rate = format.sampleRate();
-    if (rate != m_analysisRate || channels != m_analysisChannels) {
-        m_spectrogram.reset();
-        m_spectrogramSequence = 0;
-        ++m_analysisGeneration;
-        m_analysisRate = rate;
-        m_analysisChannels = channels;
+    if (m_liveAnalysisMode != 0) {
+        // Use actual decoded samples for both new visualizers. Bound work
+        // per callback even for unusually large decoder buffers.
+        const int rate = format.sampleRate();
+        if (rate != m_analysisRate || channels != m_analysisChannels) {
+            m_spectrogram.reset();
+            m_spectrogramSequence = 0;
+            ++m_analysisGeneration;
+            m_analysisRate = rate;
+            m_analysisChannels = channels;
+        }
+        const int analysisCount = qMin(buffer.frameCount(), qMax(4096, qMin(32768, rate / 4)));
+        if (analysisCount < buffer.frameCount()) {
+            m_spectrogram.reset();
+            m_spectrogramSequence = 0;
+            ++m_analysisGeneration;
+        }
+        QVector<float> analysisMono(m_liveAnalysisMode == 1 ? analysisCount : 0);
+        QVector<float> left(m_liveAnalysisMode == 2 ? analysisCount : 0), right(left.size());
+        int leftIndex = format.channelOffset(QAudioFormat::FrontLeft);
+        int rightIndex = format.channelOffset(QAudioFormat::FrontRight);
+        if (leftIndex < 0 || rightIndex < 0 || leftIndex >= channels || rightIndex >= channels) {
+            leftIndex = 0;
+            rightIndex = channels > 1 ? 1 : 0;
+        }
+        const int offset = buffer.frameCount() - analysisCount;
+        for (int i = 0; i < analysisCount; ++i) {
+            const auto *frame = samples + qsizetype(offset + i) * channels * bytes;
+            if (m_liveAnalysisMode == 1) {
+                float sum = 0;
+                for (int channel = 0; channel < channels; ++channel)
+                    sum += format.normalizedSampleValue(frame + qsizetype(channel) * bytes);
+                analysisMono[i] = sum / channels;
+            } else {
+                left[i] = format.normalizedSampleValue(frame + qsizetype(leftIndex) * bytes);
+                right[i] = format.normalizedSampleValue(frame + qsizetype(rightIndex) * bytes);
+            }
+        }
+        if (m_liveAnalysisMode == 1) {
+            QVariantList rows;
+            m_spectrogram.append(analysisMono.constData(), analysisCount, rate, [&](const younglion::Spectrogram::Row &row) {
+                QVariantList values;
+                values.reserve(younglion::Spectrogram::bandCount);
+                for (float db : row)
+                    values.append(db);
+                rows.append(QVariant(values));
+                ++m_spectrogramSequence;
+            });
+            m_spectrogramFrame = {{"rows", rows}, {"sequence", m_spectrogramSequence}, {"generation", m_analysisGeneration},
+                                 {"maximumHz", m_spectrogram.maxFrequency()}, {"interval", m_spectrogram.interval()}};
+        } else {
+            const int stereoCount = qMin(analysisCount, qMax(2, rate / 25));
+            const auto stereo = younglion::StereoScope::from(left.constData() + analysisCount - stereoCount,
+                right.constData() + analysisCount - stereoCount, stereoCount);
+            QVariantList sides, mids;
+            sides.reserve(qsizetype(stereo.points.size()));
+            mids.reserve(qsizetype(stereo.points.size()));
+            for (const auto &point : stereo.points) {
+                sides.append(point.side);
+                mids.append(point.mid);
+            }
+            m_stereoFrame = {{"side", sides}, {"mid", mids}, {"correlation", stereo.correlation},
+                            {"leftPeak", stereo.leftPeak}, {"rightPeak", stereo.rightPeak},
+                            {"balance", stereo.balance}, {"hasSignal", stereo.hasSignal},
+                            {"correlationValid", stereo.correlationValid},
+                            {"mono", channels == 1}};
+        }
     }
-    const int analysisCount = qMin(buffer.frameCount(), qMax(4096, qMin(32768, rate / 4)));
-    if (analysisCount < buffer.frameCount()) {
-        m_spectrogram.reset();
-        m_spectrogramSequence = 0;
-        ++m_analysisGeneration;
-    }
-    QVector<float> analysisMono(analysisCount), left(analysisCount), right(analysisCount);
-    int leftIndex = format.channelOffset(QAudioFormat::FrontLeft);
-    int rightIndex = format.channelOffset(QAudioFormat::FrontRight);
-    if (leftIndex < 0 || rightIndex < 0 || leftIndex >= channels || rightIndex >= channels) {
-        leftIndex = 0;
-        rightIndex = channels > 1 ? 1 : 0;
-    }
-    const int offset = buffer.frameCount() - analysisCount;
-    for (int i = 0; i < analysisCount; ++i) {
-        const auto *frame = samples + qsizetype(offset + i) * channels * bytes;
-        float sum = 0;
-        for (int channel = 0; channel < channels; ++channel)
-            sum += format.normalizedSampleValue(frame + channel * bytes);
-        analysisMono[i] = sum / channels;
-        left[i] = format.normalizedSampleValue(frame + leftIndex * bytes);
-        right[i] = format.normalizedSampleValue(frame + rightIndex * bytes);
-    }
-    QVariantList rows;
-    m_spectrogram.append(analysisMono.constData(), analysisCount, rate, [&](const younglion::Spectrogram::Row &row) {
-        QVariantList values;
-        values.reserve(younglion::Spectrogram::bandCount);
-        for (float db : row)
-            values.append(db);
-        rows.append(QVariant(values));
-        ++m_spectrogramSequence;
-    });
-    m_spectrogramFrame = {{"rows", rows}, {"sequence", m_spectrogramSequence}, {"generation", m_analysisGeneration},
-                         {"maximumHz", m_spectrogram.maxFrequency()}, {"interval", m_spectrogram.interval()}};
-    const int stereoCount = qMin(analysisCount, qMax(2, rate / 25));
-    const auto stereo = younglion::StereoScope::from(left.constData() + analysisCount - stereoCount,
-        right.constData() + analysisCount - stereoCount, stereoCount);
-    QVariantList sides, mids;
-    sides.reserve(qsizetype(stereo.points.size()));
-    mids.reserve(qsizetype(stereo.points.size()));
-    for (const auto &point : stereo.points) {
-        sides.append(point.side);
-        mids.append(point.mid);
-    }
-    m_stereoFrame = {{"side", sides}, {"mid", mids}, {"correlation", stereo.correlation},
-                    {"leftPeak", stereo.leftPeak}, {"rightPeak", stereo.rightPeak},
-                    {"balance", stereo.balance}, {"hasSignal", stereo.hasSignal},
-                    {"correlationValid", stereo.correlationValid},
-                    {"mono", channels == 1}};
 
     const auto scope = m_scope.frame();
     QVariantList lower, upper, trace;

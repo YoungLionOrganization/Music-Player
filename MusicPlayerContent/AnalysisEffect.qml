@@ -93,6 +93,13 @@ Item {
         dirty = true
     }
 
+    Binding {
+        target: view.player
+        property: "liveAnalysisMode"
+        value: view.activePlot ? (view.waterfall ? 1 : 2) : 0
+        restoreMode: Binding.RestoreBindingOrValue
+    }
+
     onModeChanged: { reset(); collect() }
     onActivePlotChanged: {
         if (activePlot) {
