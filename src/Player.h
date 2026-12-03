@@ -42,9 +42,12 @@ class Player final : public QObject
     Q_PROPERTY(int transitionMode READ transitionMode WRITE setTransitionMode NOTIFY transitionSettingsChanged)
     Q_PROPERTY(int transitionDuration READ transitionDuration WRITE setTransitionDuration NOTIFY transitionSettingsChanged)
     Q_PROPERTY(bool transitioning READ transitioning NOTIFY transitionSettingsChanged)
+    Q_PROPERTY(bool autoTransitions READ autoTransitions WRITE setAutoTransitions NOTIFY transitionSettingsChanged)
+    Q_PROPERTY(bool manualTransitions READ manualTransitions WRITE setManualTransitions NOTIFY transitionSettingsChanged)
 
 public:
     explicit Player(QObject *parent = nullptr);
+    ~Player() override;
     QVariantList queue() const;
     QStringList playlists() const;
     QVariantList playlistSummaries() const;
@@ -79,6 +82,10 @@ public:
     bool transitioning() const { return m_pendingIndex >= 0 || m_fading; }
     void setTransitionMode(int mode);
     void setTransitionDuration(int milliseconds);
+    bool autoTransitions() const { return m_autoTransitions; }
+    bool manualTransitions() const { return m_manualTransitions; }
+    void setAutoTransitions(bool enabled);
+    void setManualTransitions(bool enabled);
 
     Q_INVOKABLE void enqueue(QUrl url);
     Q_INVOKABLE void enqueueStream(const QString &address);
@@ -162,6 +169,8 @@ private:
     int m_pendingIndex = -1, m_fadeLength = 0;
     bool m_fading = false, m_incomingStarted = false, m_transitionGuard = false;
     bool m_fadeOut = false, m_autoAttempted = false;
+    bool m_autoTransitions = true, m_manualTransitions = true;
+    quint64 m_transitionSerial = 0;
     QSettings m_settings;
     QSqlDatabase m_libraryDb;
     QList<QUrl> m_queue;

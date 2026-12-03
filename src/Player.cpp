@@ -102,6 +102,8 @@ Player::Player(QObject *parent) : QObject(parent)
     m_repeat = qBound(0,m_settings.value("repeat",0).toInt(),2);
     m_transitionMode = qBound(0,m_settings.value("transition/mode",0).toInt(),3);
     m_transitionDuration = qBound(500,m_settings.value("transition/duration",5000).toInt(),12000);
+    m_autoTransitions = m_settings.value("transition/automatic",true).toBool();
+    m_manualTransitions = m_settings.value("transition/manual",true).toBool();
     m_transitionTimer.setInterval(20);
     connect(&m_transitionTimer,&QTimer::timeout,this,&Player::tickTransition);
     connectDeck(&m_deckA,&m_tapA);
@@ -137,10 +139,29 @@ Player::Player(QObject *parent) : QObject(parent)
     }
 }
 
+Player::~Player()
+{
+    m_transitionTimer.stop();
+    m_deckA.disconnect(this);
+    m_deckB.disconnect(this);
+    m_tapA.disconnect(this);
+    m_tapB.disconnect(this);
+    m_deckA.stop();
+    m_deckB.stop();
+}
+
 void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
 {
     connect(media,&QMediaPlayer::positionChanged,this,[this,media] {
-        if (media!=m_media || m_transitionGuard) return;
+        if (m_transitionGuard) return;
+        if (media!=m_media) {
+            // Some multimedia backends do not expose decoded PCM taps.
+            // A progressing, playing incoming deck is an alternate readiness signal.
+            if (m_pendingIndex>=0 && m_incomingStarted && media->position()>0
+                && media->playbackState()==QMediaPlayer::PlayingState)
+                activateIncoming();
+            return;
+        }
         emit positionChanged();
         maybeTransition();
     });
@@ -162,8 +183,8 @@ void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
     connect(media,&QMediaPlayer::errorOccurred,this,[this,media](auto,const QString &error) {
         if (m_transitionGuard) return;
         if (media!=m_media) {
-            if (m_pendingIndex>=0) QTimer::singleShot(0,this,[this,media] {
-                if (media!=m_media && m_pendingIndex>=0) fallbackTransition();
+            if (m_pendingIndex>=0) QTimer::singleShot(0,this,[this,media,serial=m_transitionSerial] {
+                if (serial==m_transitionSerial && media!=m_media && m_pendingIndex>=0) fallbackTransition();
             });
             return;
         }
@@ -174,8 +195,8 @@ void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
         if (m_transitionGuard) return;
         if (media!=m_media) {
             if (m_pendingIndex>=0 && status==QMediaPlayer::InvalidMedia)
-                QTimer::singleShot(0,this,[this,media] {
-                    if (media!=m_media && m_pendingIndex>=0) fallbackTransition();
+                QTimer::singleShot(0,this,[this,media,serial=m_transitionSerial] {
+                    if (serial==m_transitionSerial && media!=m_media && m_pendingIndex>=0) fallbackTransition();
                 });
             return;
         }
@@ -187,7 +208,8 @@ void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
     });
     connect(tap,&QAudioBufferOutput::audioBufferReceived,this,[this,media](const QAudioBuffer &buffer) {
         if (m_transitionGuard) return;
-        if (media!=m_media && m_pendingIndex>=0 && m_incomingStarted && buffer.isValid())
+        if (media!=m_media && m_pendingIndex>=0 && m_incomingStarted && buffer.isValid()
+            && media->playbackState()==QMediaPlayer::PlayingState)
             activateIncoming();
         if (media==m_media) analyze(buffer);
     });
@@ -206,7 +228,8 @@ int Player::nextIndex() const
 
 bool Player::beginTransition(int index,bool automatic)
 {
-    if (!m_transitionMode || !playing() || index<0 || index>=m_queue.size()
+    if (!m_transitionMode || (automatic ? !m_autoTransitions : !m_manualTransitions)
+        || !playing() || m_media->mediaStatus()==QMediaPlayer::EndOfMedia || index<0 || index>=m_queue.size()
         || index==m_index || !source().isLocalFile() || !m_queue.at(index).isLocalFile()
         || !seekable() || duration()<=0) return false;
     cancelTransition();
@@ -243,6 +266,7 @@ void Player::activateIncoming()
     if (m_pendingIndex<0 || !m_incomingStarted) return;
     auto *incoming=otherMedia();
     auto *output=otherAudio();
+    if (!m_fadeOut) m_fadeLength=int(qBound(qint64(250),duration()-position(),qint64(m_fadeLength)));
     m_index=m_pendingIndex;
     m_pendingIndex=-1;
     m_resume=-1;
@@ -261,12 +285,12 @@ void Player::activateIncoming()
 void Player::applyTransitionGains()
 {
     if (!transitioning()) { m_audio->setVolume(m_masterVolume); return; }
-    const auto gains=younglion::transitionGains(younglion::TransitionMode(m_transitionMode),m_progress);
+    const auto gains=younglion::masterGains(younglion::transitionGains(younglion::TransitionMode(m_transitionMode),m_progress),m_masterVolume);
     if (m_fading) {
-        m_audio->setVolume(m_masterVolume*gains.incoming);
-        otherAudio()->setVolume(m_masterVolume*gains.outgoing);
+        m_audio->setVolume(gains.incoming);
+        otherAudio()->setVolume(gains.outgoing);
     } else {
-        m_audio->setVolume(m_masterVolume*gains.outgoing);
+        m_audio->setVolume(gains.outgoing);
         otherAudio()->setVolume(0);
     }
 }
@@ -293,6 +317,7 @@ void Player::tickTransition()
 void Player::cancelTransition()
 {
     const bool was=transitioning();
+    ++m_transitionSerial;
     m_transitionTimer.stop();
     m_pendingIndex=-1; m_fading=false; m_fadeOut=false; m_incomingStarted=false;
     m_progress=0;
@@ -314,7 +339,7 @@ void Player::fallbackTransition()
 
 void Player::maybeTransition()
 {
-    if (!m_transitionMode || transitioning() || m_autoAttempted || !playing()
+    if (!m_transitionMode || !m_autoTransitions || transitioning() || m_autoAttempted || !playing()
         || m_repeat==2 || !seekable() || duration()<=m_transitionDuration*2
         || duration()-position()>m_transitionDuration) return;
     const int index=nextIndex();
@@ -335,6 +360,20 @@ void Player::setTransitionDuration(int milliseconds)
     if (milliseconds==m_transitionDuration) return;
     cancelTransition(); m_transitionDuration=milliseconds; m_autoAttempted=false;
     m_settings.setValue("transition/duration",milliseconds); emit transitionSettingsChanged();
+}
+
+void Player::setAutoTransitions(bool enabled)
+{
+    if (enabled==m_autoTransitions) return;
+    cancelTransition(); m_autoAttempted=false; m_autoTransitions=enabled;
+    m_settings.setValue("transition/automatic",enabled); emit transitionSettingsChanged();
+}
+
+void Player::setManualTransitions(bool enabled)
+{
+    if (enabled==m_manualTransitions) return;
+    cancelTransition(); m_manualTransitions=enabled;
+    m_settings.setValue("transition/manual",enabled); emit transitionSettingsChanged();
 }
 
 void Player::stop()
@@ -900,9 +939,10 @@ void Player::playAt(int index)
     if (index != m_index) {
         if (beginTransition(index,false)) return;
         select(index);
-    } else if (transitioning()) cancelTransition();
-    else if (m_media->mediaStatus() == QMediaPlayer::EndOfMedia)
-        seek(0);
+    } else {
+        if (transitioning()) cancelTransition();
+        if (m_media->mediaStatus() == QMediaPlayer::EndOfMedia) seek(0);
+    }
     play();
 }
 

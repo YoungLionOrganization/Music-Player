@@ -19,4 +19,12 @@ inline TransitionGains transitionGains(TransitionMode mode, double progress)
     default: return {0,1};
     }
 }
+// Equal-power overlap can exceed unity for correlated material. Apply
+// a common headroom factor at high master volumes; not a DSP limiter.
+inline TransitionGains masterGains(TransitionGains gains,double volume)
+{
+    volume=std::clamp(volume,0.0,1.0);
+    const double scale=std::min(volume,1.0/std::max(1.0,gains.outgoing+gains.incoming));
+    return {gains.outgoing*scale,gains.incoming*scale};
+}
 }
