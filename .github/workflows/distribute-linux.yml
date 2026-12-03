@@ -32,6 +32,8 @@ on:
         required: false
       OBS_TRIGGER_TOKEN:
         required: false
+      OBS_SOURCE_CONFIG:
+        required: false
       FLATPAK_GPG_PRIVATE_KEY:
         required: false
       FLATPAK_GPG_PASSPHRASE:
@@ -264,19 +266,50 @@ jobs:
           exit 1
   obs:
     needs: release
-    if: inputs.publish && (inputs.channel == 'obs' || inputs.channel == 'all')
+    if: inputs.channel == 'obs' || inputs.channel == 'all' || github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
         with:
           path: automation
           persist-credentials: false
-      - name: Trigger configured OBS source service
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.release.outputs.sha }}
+          path: source
+          persist-credentials: false
+      - name: Prepare version-pinned OBS sources
+        env:
+          VERSION: ${{ needs.release.outputs.version }}
+        run: bash automation/packaging/build-channel.sh obs "$VERSION"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: obs-source
+          path: out/
+          if-no-files-found: error
+      - name: Submit OBS source or trigger existing source service
+        if: inputs.publish && github.event_name != 'pull_request'
         env:
           OBS_TRIGGER_TOKEN: ${{ secrets.OBS_TRIGGER_TOKEN }}
+          OBS_SOURCE_CONFIG: ${{ secrets.OBS_SOURCE_CONFIG }}
           OBS_PROJECT: ${{ vars.OBS_PROJECT || 'home:younglion' }}
           OBS_PACKAGE: ${{ vars.OBS_PACKAGE || 'younglion-music-player' }}
-        run: bash automation/packaging/submit-store.sh obs
+          VERSION: ${{ needs.release.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$OBS_SOURCE_CONFIG" ]]; then
+            sudo apt-get -o Acquire::Retries=3 update
+            sudo apt-get -o Acquire::Retries=3 install -y osc
+            umask 077
+            config=$(mktemp)
+            trap 'rm -f "$config"' EXIT
+            printf '%s\n' "$OBS_SOURCE_CONFIG" > "$config"
+            unset OBS_SOURCE_CONFIG
+            OBS_SOURCE_CONFIG_FILE="$config" bash automation/packaging/obs/upload-source.sh "$OBS_PROJECT" "$OBS_PACKAGE" "$VERSION" out
+            echo "OBS source submitted; verify remote build and publication." >> "$GITHUB_STEP_SUMMARY"
+          else
+            bash automation/packaging/submit-store.sh obs
+          fi
   flatpak:
     needs: release
     if: inputs.channel == 'flatpak' || inputs.channel == 'all' || github.event_name == 'pull_request'
