@@ -209,8 +209,13 @@ QVariantList Player::playlistSummaries() const
 {
     QVariantList rows;
     const auto lists = m_settings.value("playlists").toMap();
-    for (auto it = lists.cbegin(); it != lists.cend(); ++it)
-        rows.append(QVariantMap{{"name", it.key()}, {"count", readPlaylist(it.key()).size()}});
+    for (auto it = lists.cbegin(); it != lists.cend(); ++it) {
+        int count = 0;
+        for (const auto &stored : it.value().toStringList())
+            if (supported(QUrl(stored)))
+                ++count;
+        rows.append(QVariantMap{{"name", it.key()}, {"count", count}});
+    }
     return rows;
 }
 
@@ -605,6 +610,47 @@ bool Player::exportPlaylist(const QString &name, const QUrl &file)
     if (output.write(bytes) != bytes.size() || !output.commit())
         return playlistError(tr("The playlist file could not be saved."));
     m_error.clear();
+    emit stateChanged();
+    return true;
+}
+
+bool Player::addLibraryTracks(const QVariantList &urls)
+{
+    if (!m_libraryDb.isOpen())
+        return playlistError(tr("The music library is unavailable."));
+    QList<QUrl> tracks;
+    for (const auto &value : urls) {
+        const auto url = value.toUrl();
+        if (!url.isLocalFile())
+            continue;
+        const QFileInfo info(url.toLocalFile());
+        const auto path = info.canonicalFilePath();
+        if (info.isFile() && info.isReadable() && !path.isEmpty())
+            tracks.append(QUrl::fromLocalFile(path));
+    }
+    if (tracks.isEmpty())
+        return playlistError(tr("Select accessible local music files."));
+    if (!m_libraryDb.transaction())
+        return playlistError(m_libraryDb.lastError().text());
+    QSqlQuery insert(m_libraryDb);
+    if (!insert.prepare("INSERT OR IGNORE INTO tracks (url, title) VALUES (?, ?)")) {
+        m_libraryDb.rollback();
+        return playlistError(insert.lastError().text());
+    }
+    for (const auto &url : tracks) {
+        insert.bindValue(0, url.toString(QUrl::FullyEncoded));
+        insert.bindValue(1, labelFor(url));
+        if (!insert.exec()) {
+            m_libraryDb.rollback();
+            return playlistError(insert.lastError().text());
+        }
+    }
+    if (!m_libraryDb.commit()) {
+        m_libraryDb.rollback();
+        return playlistError(m_libraryDb.lastError().text());
+    }
+    m_error.clear();
+    refreshLibrary();
     emit stateChanged();
     return true;
 }

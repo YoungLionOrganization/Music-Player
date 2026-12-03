@@ -478,6 +478,16 @@ Item {
                 shell.player.enqueue(file)
         }
     }
+    FileDialog {
+        id: addLibraryFiles
+        title: qsTr("Add music to library")
+        fileMode: FileDialog.OpenFiles
+        nameFilters: openTracks.nameFilters
+        onAccepted: {
+            shell.playlistResult(shell.player.addLibraryTracks(selectedFiles), qsTr("Music added to library"))
+            shell.switchSection(2)
+        }
+    }
     FolderDialog {
         id: openFolder
         onAccepted: shell.player.scanFolder(selectedFolder)
@@ -777,7 +787,8 @@ Item {
                 ThemeMenu {
                     id: addMenu
                     y: addMusic.height
-                    ThemeMenuItem { text: qsTr("Open files…"); icon.source: shell.artwork("file-audio"); onTriggered: openTracks.open() }
+                    ThemeMenuItem { text: qsTr("Add files to queue…"); icon.source: shell.artwork("file-audio"); onTriggered: openTracks.open() }
+                    ThemeMenuItem { text: qsTr("Add files to library…"); icon.source: shell.artwork("music"); onTriggered: addLibraryFiles.open() }
                     ThemeMenuItem { text: qsTr("Scan a folder…"); icon.source: shell.artwork("folder-open"); onTriggered: openFolder.open() }
                     ThemeMenuItem { text: qsTr("Add a stream…"); onTriggered: streamDialog.open() }
                     MenuSeparator {}
@@ -1088,7 +1099,12 @@ Item {
                             Accessible.name: qsTr("Search library")
                         }
                         ArtworkButton {
-                            display: shell.compact ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
+                            icon.source: shell.artwork("plus")
+                            Accessible.name: qsTr("Add files to library")
+                            onClicked: addLibraryFiles.open()
+                        }
+                        ArtworkButton {
+                            display: AbstractButton.IconOnly
                             text: qsTr("Scan folder")
                             icon.source: shell.artwork("folder-open")
                             Accessible.name: text

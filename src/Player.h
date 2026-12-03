@@ -73,6 +73,7 @@ public:
     Q_INVOKABLE QString importPlaylist(const QString &name, const QUrl &file);
     Q_INVOKABLE bool exportPlaylist(const QString &name, const QUrl &file);
     Q_INVOKABLE void scanFolder(const QUrl &folder);
+    Q_INVOKABLE bool addLibraryTracks(const QVariantList &urls);
     Q_INVOKABLE void playAt(int index);
     Q_INVOKABLE void move(int from, int to);
     Q_INVOKABLE void remove(int index);
