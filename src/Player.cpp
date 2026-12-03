@@ -205,6 +205,15 @@ QStringList Player::playlists() const
     return m_settings.value("playlists").toMap().keys();
 }
 
+QVariantList Player::playlistSummaries() const
+{
+    QVariantList rows;
+    const auto lists = m_settings.value("playlists").toMap();
+    for (auto it = lists.cbegin(); it != lists.cend(); ++it)
+        rows.append(QVariantMap{{"name", it.key()}, {"count", readPlaylist(it.key()).size()}});
+    return rows;
+}
+
 bool Player::playlistError(const QString &message)
 {
     m_error = message;
@@ -232,12 +241,12 @@ QVariantList Player::playlistTracks(const QString &name) const
     return rows;
 }
 
-bool Player::storePlaylist(const QString &name, const QList<QUrl> &tracks, bool overwrite)
+bool Player::storePlaylist(const QString &name, const QList<QUrl> &tracks, bool overwrite, bool allowEmpty)
 {
     const QString title = name.trimmed();
     if (title.isEmpty())
         return playlistError(tr("Enter a playlist name."));
-    if (tracks.isEmpty())
+    if (tracks.isEmpty() && !allowEmpty)
         return playlistError(tr("The playlist has no supported tracks."));
     auto lists = m_settings.value("playlists").toMap();
     if (lists.contains(title) && !overwrite)
@@ -251,7 +260,8 @@ bool Player::storePlaylist(const QString &name, const QList<QUrl> &tracks, bool 
     if (m_settings.status() != QSettings::NoError)
         return playlistError(tr("The playlist could not be saved."));
     m_error.clear();
-    emit libraryChanged();
+    emit playlistsChanged();
+    emit libraryChanged(); // Retain compatibility with existing extensions.
     emit stateChanged();
     return true;
 }
@@ -259,6 +269,78 @@ bool Player::storePlaylist(const QString &name, const QList<QUrl> &tracks, bool 
 bool Player::savePlaylist(const QString &name)
 {
     return storePlaylist(name, m_queue, false);
+}
+
+bool Player::createPlaylist(const QString &name)
+{
+    return storePlaylist(name, {}, false, true);
+}
+
+bool Player::addToPlaylist(const QString &name, const QVariantList &urls)
+{
+    if (!playlists().contains(name))
+        return playlistError(tr("Select an existing playlist."));
+    auto tracks = readPlaylist(name);
+    const auto originalSize = tracks.size();
+    for (const auto &value : urls) {
+        const auto url = value.toUrl();
+        if (supported(url))
+            tracks.append(url);
+    }
+    if (tracks.size() == originalSize)
+        return playlistError(tr("No supported tracks were selected."));
+    return storePlaylist(name, tracks, true, true);
+}
+
+bool Player::removePlaylistTrack(const QString &name, int index)
+{
+    auto tracks = readPlaylist(name);
+    if (index < 0 || index >= tracks.size())
+        return playlistError(tr("Select an existing track."));
+    tracks.removeAt(index);
+    return storePlaylist(name, tracks, true, true);
+}
+
+bool Player::movePlaylistTrack(const QString &name, int from, int to)
+{
+    auto tracks = readPlaylist(name);
+    if (from < 0 || to < 0 || from >= tracks.size() || to >= tracks.size())
+        return playlistError(tr("Select a valid track position."));
+    tracks.move(from, to);
+    return storePlaylist(name, tracks, true, true);
+}
+
+void Player::replaceQueue(const QList<QUrl> &tracks, int index, bool startPlaying)
+{
+    m_media.stop();
+    m_queue = tracks;
+    select(index);
+    emit queueChanged();
+    if (startPlaying)
+        play();
+    save();
+}
+
+bool Player::playPlaylistAt(const QString &name, int index)
+{
+    const auto tracks = readPlaylist(name);
+    if (index < 0 || index >= tracks.size())
+        return playlistError(tr("Select an existing track."));
+    replaceQueue(tracks, index, true);
+    return true;
+}
+
+void Player::playLibraryTrack(const QUrl &url)
+{
+    QList<QUrl> tracks;
+    for (const auto &row : m_library) {
+        const auto track = row.toMap().value("url").toUrl();
+        if (supported(track))
+            tracks.append(track);
+    }
+    const int index = tracks.indexOf(url);
+    if (index >= 0)
+        replaceQueue(tracks, index, true);
 }
 
 bool Player::updatePlaylist(const QString &name)
@@ -288,13 +370,7 @@ bool Player::loadPlaylist(const QString &name, bool startPlaying)
     const auto tracks = readPlaylist(name);
     if (tracks.isEmpty())
         return playlistError(tr("The selected playlist has no supported tracks."));
-    m_media.stop();
-    m_queue = tracks;
-    select(0);
-    emit queueChanged();
-    if (startPlaying)
-        play();
-    save();
+    replaceQueue(tracks, 0, startPlaying);
     return true;
 }
 
@@ -314,7 +390,8 @@ bool Player::renamePlaylist(const QString &name, const QString &newName)
     if (m_settings.status() != QSettings::NoError)
         return playlistError(tr("The playlist could not be renamed."));
     m_error.clear();
-    emit libraryChanged();
+    emit playlistsChanged();
+    emit libraryChanged(); // Retain compatibility with existing extensions.
     emit stateChanged();
     return true;
 }
@@ -329,7 +406,8 @@ bool Player::removePlaylist(const QString &name)
     if (m_settings.status() != QSettings::NoError)
         return playlistError(tr("The playlist could not be removed."));
     m_error.clear();
-    emit libraryChanged();
+    emit playlistsChanged();
+    emit libraryChanged(); // Retain compatibility with existing extensions.
     emit stateChanged();
     return true;
 }

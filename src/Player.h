@@ -11,7 +11,8 @@ class Player final : public QObject
 {
     Q_OBJECT
     Q_PROPERTY(QVariantList queue READ queue NOTIFY queueChanged)
-    Q_PROPERTY(QStringList playlists READ playlists NOTIFY libraryChanged)
+    Q_PROPERTY(QStringList playlists READ playlists NOTIFY playlistsChanged)
+    Q_PROPERTY(QVariantList playlistSummaries READ playlistSummaries NOTIFY playlistsChanged)
     Q_PROPERTY(bool playlistBusy READ playlistBusy NOTIFY playlistBusyChanged)
     Q_PROPERTY(QVariantList library READ library NOTIFY libraryChanged)
     Q_PROPERTY(QString title READ title NOTIFY stateChanged)
@@ -31,6 +32,7 @@ public:
     explicit Player(QObject *parent = nullptr);
     QVariantList queue() const;
     QStringList playlists() const;
+    QVariantList playlistSummaries() const;
     bool playlistBusy() const { return m_playlistBusy; }
     QVariantList library() const { return m_library; }
     QString title() const;
@@ -54,6 +56,12 @@ public:
     Q_INVOKABLE void enqueue(QUrl url);
     Q_INVOKABLE void enqueueStream(const QString &address);
     Q_INVOKABLE bool savePlaylist(const QString &name);
+    Q_INVOKABLE bool createPlaylist(const QString &name);
+    Q_INVOKABLE bool addToPlaylist(const QString &name, const QVariantList &urls);
+    Q_INVOKABLE bool removePlaylistTrack(const QString &name, int index);
+    Q_INVOKABLE bool movePlaylistTrack(const QString &name, int from, int to);
+    Q_INVOKABLE bool playPlaylistAt(const QString &name, int index);
+    Q_INVOKABLE void playLibraryTrack(const QUrl &url);
     Q_INVOKABLE bool updatePlaylist(const QString &name);
     Q_INVOKABLE bool appendPlaylist(const QString &name);
     Q_INVOKABLE bool loadPlaylist(const QString &name, bool startPlaying);
@@ -82,6 +90,7 @@ public:
 signals:
     void queueChanged();
     void libraryChanged();
+    void playlistsChanged();
     void playlistBusyChanged();
     void folderPlaylistCreated(const QString &name);
     void stateChanged();
@@ -92,8 +101,9 @@ private:
     void select(int index);
     void refreshLibrary();
     bool playlistError(const QString &message);
-    bool storePlaylist(const QString &name, const QList<QUrl> &tracks, bool overwrite);
+    bool storePlaylist(const QString &name, const QList<QUrl> &tracks, bool overwrite, bool allowEmpty = false);
     QList<QUrl> readPlaylist(const QString &name) const;
+    void replaceQueue(const QList<QUrl> &tracks, int index, bool startPlaying);
     void analyze(const QAudioBuffer &buffer);
     void clearAnalysis();
     QAudioOutput m_audio;
