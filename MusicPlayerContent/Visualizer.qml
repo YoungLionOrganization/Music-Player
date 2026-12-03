@@ -14,6 +14,11 @@ Canvas {
     property var scopeTarget: ({})
     property int targetRevision: 0
     property int displayRevision: -1
+    property int previousRevision: -1
+    property double lastScopeSequence: -1
+    property var currentCache: createScopeCache()
+    property var previousCache: createScopeCache()
+    readonly property int scopeFrameInterval: Constants.reduceMotion ? 50 : 33
     property real scopeOpacity: 0
     property real targetOpacity: 0
     property bool moving: false
@@ -36,8 +41,9 @@ Canvas {
     function collect(force) {
         if (!plotActive)
             return
+        const frame = bars ? null : player.scopeFrame
         const valid = player.playing && (bars ? player.spectrum.length > 0
-            : player.scopeFrame.trace && player.scopeFrame.trace.length >= 2)
+            : frame.trace && frame.trace.length >= 2)
         if (!valid && !force && Constants.smoothVisuals) {
             if (!gapHold.running) gapHold.start()
             return
@@ -48,16 +54,20 @@ Canvas {
             spectrumTarget = Array.from({length: 32}, (_, i) =>
                 Math.sqrt(Math.max(0, Math.min(1, Number(bands[i]) || 0))))
         } else {
-            const frame = player.scopeFrame
-            targetOpacity = valid ? 1 : 0
-            if (valid) {
+            const opacity = valid ? 1 : 0
+            const changed = opacity !== targetOpacity
+            targetOpacity = opacity
+            if (valid && Number(frame.sequence) !== lastScopeSequence) {
+                lastScopeSequence = Number(frame.sequence)
                 scopeTarget = frame
                 ++targetRevision
                 followWaveformLevel(frame)
+            } else if (!changed && !force) {
+                return
             }
         }
         moving = true
-        if (!Constants.smoothVisuals)
+        if (bars && !Constants.smoothVisuals)
             advance()
     }
 
@@ -80,19 +90,27 @@ Canvas {
             scopeOpacity = Constants.visualStep(scopeOpacity, targetOpacity, dt)
             if (scopeTarget.trace && targetRevision !== displayRevision
                     && (!Constants.smoothVisuals || scopeMix >= 1 || !scopeDisplay.trace)) {
-                displayRevision = targetRevision;
+                const displayRevisionBefore = displayRevision
+                displayRevision = targetRevision
                 if (!Constants.smoothVisuals || !scopeDisplay.trace || scopeOpacity <= 0.001) {
                     scopeDisplay = scopeTarget
                     scopeMix = 1
                 } else {
                     previousScope = scopeDisplay
+                    previousRevision = displayRevisionBefore
+                    // Swap the reusable cache objects rather than copying arrays.
+                    const spare = previousCache
+                    previousCache = currentCache
+                    currentCache = spare
                     scopeDisplay = scopeTarget
                     scopeMix = 0
                 }
             }
             scopeMix = Constants.smoothVisuals ? Math.min(1, scopeMix + dt / Math.max(0.016, Constants.visualAttackMs / 1000)) : 1
-            if (scopeMix === 1)
+            if (scopeMix === 1 && previousScope.trace) {
                 previousScope = ({})
+                previousRevision = -1
+            }
             pending = scopeOpacity !== targetOpacity || scopeMix !== 1 || targetRevision !== displayRevision && !!scopeTarget.trace
         }
         moving = pending
@@ -120,7 +138,7 @@ Canvas {
         function onStateChanged() { canvas.collect() }
     }
     Timer {
-        interval: Constants.visualFrameInterval
+        interval: canvas.bars ? Constants.visualFrameInterval : canvas.scopeFrameInterval
         repeat: true
         running: canvas.plotActive && canvas.moving
         onRunningChanged: if (!running) canvas.lastTick = 0
@@ -177,16 +195,61 @@ Canvas {
         waveformGain = Math.min(waveformGain, Math.max(1, 0.90 / peak))
     }
 
-    function waveformHeight(sample) {
-        const value = Math.max(-1, Math.min(1, Number(sample) || 0))
-        return Math.max(-1, Math.min(1, value * waveformGain))
+    function createScopeCache() {
+        return {revision: -2, budget: -1, count: 0,
+                low: new Float32Array(384), high: new Float32Array(384),
+                mean: new Float32Array(384),
+                lowY: new Float32Array(384), highY: new Float32Array(384),
+                meanY: new Float32Array(384), center: -1, amplitude: -1, gain: -1}
     }
 
-    function scopeGradient(ctx, left, width, alpha) {
+    // Preserve the outer extrema when the view has fewer pixels than PCM
+    // buckets. Only the visual mean is averaged; reported peak/RMS stay raw.
+    function prepareScope(frame, cache, revision, plotWidth, center, amplitude) {
+        const budget = Math.max(2, Math.min(384, Math.floor(plotWidth / (Constants.reduceMotion ? 2.2 : 1.5))))
+        if (cache.revision !== revision || cache.budget !== budget) {
+            const trace = frame.trace || []
+            const lower = frame.minimum || []
+            const upper = frame.maximum || []
+            const sourceCount = Math.min(trace.length, lower.length, upper.length)
+            const count = Math.min(sourceCount, budget)
+            cache.count = count
+            cache.revision = revision
+            cache.budget = budget
+            cache.gain = -1
+            for (let i = 0; i < count; ++i) {
+                const first = Math.floor(i * sourceCount / count)
+                const end = Math.floor((i + 1) * sourceCount / count)
+                let low = 1, high = -1, sum = 0
+                for (let j = first; j < end; ++j) {
+                    low = Math.min(low, Number(lower[j]))
+                    high = Math.max(high, Number(upper[j]))
+                    sum += Number(trace[j])
+                }
+                cache.low[i] = low
+                cache.high[i] = high
+                cache.mean[i] = sum / (end - first)
+            }
+        }
+        if (cache.gain !== waveformGain || cache.center !== center || cache.amplitude !== amplitude) {
+            const gain = waveformGain
+            for (let i = 0; i < cache.count; ++i) {
+                cache.lowY[i] = center - Math.max(-1, Math.min(1, cache.low[i] * gain)) * amplitude
+                cache.highY[i] = center - Math.max(-1, Math.min(1, cache.high[i] * gain)) * amplitude
+                cache.meanY[i] = center - Math.max(-1, Math.min(1, cache.mean[i] * gain)) * amplitude
+            }
+            cache.gain = gain
+            cache.center = center
+            cache.amplitude = amplitude
+        }
+        return cache
+    }
+
+    function scopeGradient(ctx, left, width) {
         const gradient = ctx.createLinearGradient(left, 0, left + width, 0)
-        gradient.addColorStop(0, Constants.withAlpha(Constants.spectrumBase, alpha))
-        gradient.addColorStop(0.55, Constants.withAlpha(Constants.spectrumMiddle, alpha))
-        gradient.addColorStop(1, Constants.withAlpha(Constants.spectrumTip, alpha))
+        gradient.addColorStop(0, Constants.spectrumBase)
+        gradient.addColorStop(0.55, Constants.spectrumMiddle)
+        gradient.addColorStop(1, Constants.spectrumTip)
         return gradient
     }
 
@@ -215,67 +278,59 @@ Canvas {
         ctx.stroke()
     }
 
-    function drawWaveform(ctx, frame, left, top, plotWidth, plotHeight, alpha, grid, readout) {
+    function drawWaveform(ctx, frame, cache, revision, left, top, plotWidth, plotHeight, alpha, gradient, readout) {
         const showReadout = plotWidth >= 280 && plotHeight >= 110
         const graphTop = top + (showReadout ? 20 : 0)
         const graphHeight = Math.max(1, plotHeight - (showReadout ? 36 : 0))
         const center = graphTop + graphHeight / 2
         const amplitude = graphHeight * 0.46
-        if (grid) drawScopeGrid(ctx, left, graphTop, plotWidth, graphHeight)
-        ctx.globalAlpha = alpha
-
-        const trace = frame.trace || []
-        const lower = frame.minimum || []
-        const upper = frame.maximum || []
-        const count = Math.min(trace.length, lower.length, upper.length)
-        if (count < 2) {
-            ctx.globalAlpha = 1
+        const data = prepareScope(frame, cache, revision, plotWidth, center, amplitude)
+        const count = data.count
+        if (count < 2 || alpha <= 0.001)
             return
-        }
         const step = plotWidth / (count - 1)
-        const xAt = i => left + i * step
-        const yAt = sample => center - waveformHeight(sample) * amplitude
+        const upper = data.highY, lower = data.lowY, trace = data.meanY
 
-        // The outer envelope includes actual minimum/maximum PCM samples
-        // in each time bucket, so a narrow transient is never averaged away.
+        // A single shared gradient and three batched paths. The faded
+        // outgoing trace uses just its envelope and centerline.
         ctx.beginPath()
-        ctx.moveTo(xAt(0), yAt(upper[0]))
+        ctx.moveTo(left, upper[0])
         for (let i = 1; i < count; ++i)
-            ctx.lineTo(xAt(i), yAt(upper[i]))
+            ctx.lineTo(left + i * step, upper[i])
         for (let i = count - 1; i >= 0; --i)
-            ctx.lineTo(xAt(i), yAt(lower[i]))
+            ctx.lineTo(left + i * step, lower[i])
         ctx.closePath()
-        ctx.fillStyle = scopeGradient(ctx, left, plotWidth, 0.24)
+        ctx.globalAlpha = alpha * 0.24
+        ctx.fillStyle = gradient
         ctx.fill()
 
-        // A single batched min/max path makes narrow peaks visible even
-        // when a pixel covers multiple PCM samples.
-        ctx.beginPath()
-        for (let i = 0; i < count; ++i) {
-            ctx.moveTo(xAt(i), yAt(lower[i]))
-            ctx.lineTo(xAt(i), yAt(upper[i]))
+        ctx.strokeStyle = gradient
+        if (readout && !Constants.reduceMotion) {
+            ctx.beginPath()
+            for (let i = 0; i < count; ++i) {
+                const x = left + i * step
+                ctx.moveTo(x, lower[i])
+                ctx.lineTo(x, upper[i])
+            }
+            ctx.lineWidth = Math.max(1, Math.min(2, step))
+            ctx.globalAlpha = alpha * 0.52
+            ctx.stroke()
         }
-        ctx.lineWidth = Math.max(1, Math.min(2, step))
-        ctx.strokeStyle = scopeGradient(ctx, left, plotWidth, 0.52)
-        ctx.stroke()
 
-        // Linear interpolation between actual bucket means avoids creating
-        // fictitious peaks or overshoot with decorative spline curves.
         ctx.beginPath()
-        ctx.moveTo(left, yAt(trace[0]))
+        ctx.moveTo(left, trace[0])
         for (let i = 1; i < count; ++i)
-            ctx.lineTo(xAt(i), yAt(trace[i]))
+            ctx.lineTo(left + i * step, trace[i])
         ctx.lineJoin = "round"
         ctx.lineCap = "round"
-        if (!Constants.reduceMotion) {
+        if (readout && !Constants.reduceMotion) {
             ctx.lineWidth = 5
-            ctx.strokeStyle = scopeGradient(ctx, left, plotWidth, 0.12)
+            ctx.globalAlpha = alpha * 0.12
             ctx.stroke()
         }
         ctx.lineWidth = 1.8
-        ctx.strokeStyle = scopeGradient(ctx, left, plotWidth, 1)
+        ctx.globalAlpha = alpha
         ctx.stroke()
-
         ctx.globalAlpha = 1
         if (showReadout && readout) {
             ctx.font = "11px sans-serif"
@@ -310,11 +365,17 @@ Canvas {
         if (bars)
             drawSpectrum(ctx, spectrumDisplay, horizontalInset, verticalInset, plotWidth, plotHeight)
         else {
+            const showReadout = plotWidth >= 280 && plotHeight >= 110
+            drawScopeGrid(ctx, horizontalInset, verticalInset + (showReadout ? 20 : 0),
+                          plotWidth, Math.max(1, plotHeight - (showReadout ? 36 : 0)))
+            const gradient = scopeGradient(ctx, horizontalInset, plotWidth)
             if (previousScope.trace && scopeMix < 1)
-                drawWaveform(ctx, previousScope, horizontalInset, verticalInset, plotWidth, plotHeight,
-                             scopeOpacity * (1 - scopeMix), false, false)
-            drawWaveform(ctx, scopeDisplay, horizontalInset, verticalInset, plotWidth, plotHeight,
-                         scopeOpacity * scopeMix, true, true)
+                drawWaveform(ctx, previousScope, previousCache, previousRevision,
+                             horizontalInset, verticalInset, plotWidth, plotHeight,
+                             scopeOpacity * (1 - scopeMix), gradient, false)
+            drawWaveform(ctx, scopeDisplay, currentCache, displayRevision,
+                         horizontalInset, verticalInset, plotWidth, plotHeight,
+                         scopeOpacity * scopeMix, gradient, true)
         }
     }
 }
