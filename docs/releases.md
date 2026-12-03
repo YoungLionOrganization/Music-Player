@@ -8,6 +8,17 @@ For end-user installation, see the [platform installation guides](installation/R
 2. Push the candidate to main. Wait for CI and dispatch **Build Release Artifacts** on main.
 3. Pass the successful build run ID to **Publish Release** in `validate` mode. Dispatch in `publish` mode after validation passes.
 
+### One-command release (maintainer)
+
+From an up-to-date checkout of `main`, with Python 3, Git and an authenticated GitHub CLI (`gh`) session as an authorized publisher:
+
+```sh
+git pull --ff-only origin main
+python3 releases/run-release.py --publish
+```
+
+The helper waits for push CI on the exact checkout SHA, dispatches the artifact build, validates the candidate, and explicitly dispatches publication. It does not change signing, release environment, publisher or asset verification requirements. Omit `--publish` to stop after validation; use `--build-run-id ID` to reuse an already successful candidate build. Do not run multiple release helpers concurrently. If a step fails, inspect the linked Actions run and existing release/draft before retrying. External distribution jobs can fail after GitHub publication; verify the release and each store separately.
+
 The publication workflow uses the `release` environment and the publishers declared in release metadata. Keep the private Android keystore offline. GitHub Actions signs with the repository's `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` secrets. Keep the same key for future APK updates and increment the Android version code for each distributed release.
 
 Linux archives use system Qt libraries and plugins. Android APKs are intended for direct installation. macOS archives use the normal Qt deployment tool and ad-hoc signing.
