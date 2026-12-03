@@ -56,7 +56,8 @@ void MprisPlayer::Seek(qlonglong offset) { m_player->seek(m_player->position() +
 
 void MprisPlayer::SetPosition(const QDBusObjectPath &track, qlonglong position)
 {
-    if (track == trackId() && position >= 0)
+    if (hasTrack() && canSeek() && track == trackId() && position >= 0
+        && position / 1000 <= m_player->duration())
         m_player->seek(position / 1000);
 }
 
