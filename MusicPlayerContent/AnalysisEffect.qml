@@ -8,7 +8,11 @@ Item {
     property bool inputActive: true
     readonly property bool waterfall: mode === "waterfall"
     readonly property int bandCount: 96
-    readonly property int historyLimit: 128
+    readonly property int visibleColumns: 128
+    readonly property int scrollPadding: 4
+    readonly property int historyLimit: visibleColumns + scrollPadding
+    property real scrollOffset: 0
+    property int pendingColumns: 0
     readonly property int paletteLevels: 64
     readonly property bool activePlot: inputActive && visible && Window.window !== null
         && Window.window.visible && Window.window.visibility !== Window.Minimized
@@ -30,16 +34,15 @@ Item {
     property real correlationDisplay: 0
     property double lastTick: 0
     property bool pendingBreak: false
-    property var lastHeatRow: []
     function appendHeat(row) {
         history[historyHead] = row
         historyHead = (historyHead + 1) % historyLimit
         historyCount = Math.min(historyCount + 1, historyLimit)
+        ++pendingColumns
     }
     function insertBreak() {
         if (historyCount > 0)
             appendHeat(new Uint8Array(bandCount))
-        lastHeatRow = []
     }
     readonly property bool showLabels: width >= 280 && height >= 140
     readonly property real leftInset: showLabels ? 48 : 4
@@ -58,6 +61,10 @@ Item {
         history = []
         historyHead = historyCount = 0
         lastSequence = generation = -1
+        scrollAnimation.stop()
+        scrollOffset = 0
+        pendingColumns = 0
+        pendingBreak = false
         stereoFrames = []
         stereo = ({})
         dirty = true
@@ -164,6 +171,7 @@ Item {
             overlay.requestPaint()
         }
         function onSmoothVisualsChanged() {
+            if (!Constants.smoothVisuals) { scrollAnimation.stop(); view.scrollOffset = 0 }
             if (!Constants.smoothVisuals && view.stereoFrames.length > 1)
                 view.stereoFrames = [view.stereoFrames[view.stereoFrames.length - 1]]
             view.collect()
@@ -182,6 +190,12 @@ Item {
             view.lastTick = now
             view.dirty = false
             if (view.waterfall) {
+                if (view.pendingColumns > 0) {
+                    scrollAnimation.stop()
+                    view.scrollOffset = Constants.smoothVisuals ? Math.min(view.scrollPadding, view.scrollOffset + view.pendingColumns) : 0
+                    view.pendingColumns = 0
+                    if (view.scrollOffset > 0) scrollAnimation.start()
+                }
                 heat.requestPaint()
             } else {
                 view.stereoOpacity = Constants.visualStep(view.stereoOpacity, view.stereoTarget, dt)
@@ -198,40 +212,56 @@ Item {
 
     // Render the heatmap at its data resolution, not the screen resolution.
     // Scaling the resulting texture avoids thousands of large fill operations.
-    Canvas {
-        id: heat
-        visible: view.waterfall
+    NumberAnimation {
+        id: scrollAnimation
+        target: view
+        property: "scrollOffset"
+        to: 0
+        duration: Constants.smoothVisuals ? Math.max(40, Math.min(180, Constants.visualAttackMs)) : 0
+        easing.type: Easing.Linear
+    }
+    Item {
         x: view.leftInset
         y: view.topInset
-        width: view.historyLimit
-        height: view.bandCount
-        smooth: Constants.smoothVisuals
-        transform: Scale {
-            origin.x: 0
-            origin.y: 0
-            xScale: view.plotWidth / heat.width
-            yScale: view.plotHeight / heat.height
-        }
-        onPaint: {
-            const ctx = getContext("2d")
-            ctx.reset()
-            ctx.fillStyle = Constants.surfaceSunken
-            ctx.fillRect(0, 0, width, height)
-            const oldest = (view.historyHead + view.historyLimit - view.historyCount) % view.historyLimit
-            for (let column = 0; column < view.historyCount; ++column) {
-                const row = view.history[(oldest + column) % view.historyLimit]
-                const x = view.historyLimit - view.historyCount + column
-                let first = 0
-                while (first < view.bandCount) {
-                    const level = row[first]
-                    let end = first + 1
-                    while (end < view.bandCount && row[end] === level)
-                        ++end
-                    if (level > 0) {
-                        ctx.fillStyle = view.heatPalette[level]
-                        ctx.fillRect(x, view.bandCount - end, 1, end - first)
+        width: view.plotWidth
+        height: view.plotHeight
+        visible: view.waterfall
+        clip: true
+        Canvas {
+            id: heat
+            visible: view.waterfall
+            x: (view.scrollOffset - view.scrollPadding) * view.plotWidth / view.visibleColumns
+            y: 0
+            width: view.historyLimit
+            height: view.bandCount
+            smooth: Constants.smoothVisuals
+            transform: Scale {
+                origin.x: 0
+                origin.y: 0
+                xScale: view.plotWidth / view.visibleColumns
+                yScale: view.plotHeight / heat.height
+            }
+            onPaint: {
+                const ctx = getContext("2d")
+                ctx.reset()
+                ctx.fillStyle = Constants.surfaceSunken
+                ctx.fillRect(0, 0, width, height)
+                const oldest = (view.historyHead + view.historyLimit - view.historyCount) % view.historyLimit
+                for (let column = 0; column < view.historyCount; ++column) {
+                    const row = view.history[(oldest + column) % view.historyLimit]
+                    const x = view.historyLimit - view.historyCount + column
+                    let first = 0
+                    while (first < view.bandCount) {
+                        const level = row[first]
+                        let end = first + 1
+                        while (end < view.bandCount && row[end] === level)
+                            ++end
+                        if (level > 0) {
+                            ctx.fillStyle = view.heatPalette[level]
+                            ctx.fillRect(x, view.bandCount - end, 1, end - first)
+                        }
+                        first = end
                     }
-                    first = end
                 }
             }
         }
@@ -280,9 +310,9 @@ Item {
         }
         ctx.textBaseline = "top"
         ctx.textAlign = "left"
-        ctx.fillText("−" + (historyLimit * intervalSeconds).toFixed(1) + " s", x, y + h + 4)
+        ctx.fillText("−" + (visibleColumns * intervalSeconds).toFixed(1) + " s", x, y + h + 4)
         ctx.textAlign = "center"
-        ctx.fillText("−" + (historyLimit * intervalSeconds / 2).toFixed(1), x + w / 2, y + h + 4)
+        ctx.fillText("−" + (visibleColumns * intervalSeconds / 2).toFixed(1), x + w / 2, y + h + 4)
         ctx.textAlign = "right"
         ctx.fillText(qsTr("Now"), x + w, y + h + 4)
         const legendX = x + w + 7
