@@ -20,6 +20,20 @@ ApplicationWindow {
     Material.accent: Constants.accent
     Material.background: Constants.background
     Material.foreground: Constants.textPrimary
+    palette.window: Constants.background
+    palette.windowText: Constants.textPrimary
+    palette.base: Constants.surface
+    palette.alternateBase: Constants.surfaceAlt
+    palette.button: Constants.controlSurface
+    palette.buttonText: Constants.textPrimary
+    palette.text: Constants.textPrimary
+    palette.highlight: Constants.accent
+    palette.highlightedText: Constants.textOnPrimary
+    palette.placeholderText: Constants.textPlaceholder
+    palette.link: Constants.textLink
+    palette.mid: Constants.border
+    palette.dark: Constants.surfaceSunken
+    palette.light: Constants.surfaceRaised
 
     Loader {
         id: shell

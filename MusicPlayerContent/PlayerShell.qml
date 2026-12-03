@@ -383,6 +383,29 @@ Item {
         }
     }
 
+    component ThemeButton: Button {
+        id: themedButton
+        Material.foreground: enabled ? Constants.textPrimary : Constants.textDisabled
+        Material.background: Constants.controlSurface
+        Material.accent: Constants.accent
+        topInset: 0
+        bottomInset: 0
+        leftPadding: 14
+        rightPadding: 14
+        background: Rectangle {
+            implicitWidth: 64
+            implicitHeight: 40
+            radius: 12
+            color: !themedButton.enabled ? Constants.surfaceDisabled
+                 : themedButton.down ? Constants.surfacePressed
+                 : themedButton.checked ? Constants.surfaceSelected
+                 : themedButton.hovered ? Constants.surfaceHover : Constants.controlSurface
+            border.width: themedButton.visualFocus || themedButton.checked ? 2 : 1
+            border.color: themedButton.visualFocus || themedButton.checked
+                          ? Constants.focusRing : Constants.borderSubtle
+        }
+    }
+
     component AccentButton: Button {
         id: action
         property real labelWidthLimit: Infinity
@@ -666,7 +689,7 @@ Item {
                 Layout.preferredHeight: 90
                 TextArea { id: catalogKey; placeholderText: qsTr("Catalog public key (PEM)"); placeholderTextColor: Constants.textPlaceholder; wrapMode: TextEdit.Wrap }
             }
-            Button {
+            ThemeButton {
                 text: qsTr("Refresh")
                 enabled: !!catalogDialog.catalog && !catalogDialog.catalog.busy
                 onClicked: catalogDialog.catalog.refresh(catalogUrl.text, catalogKey.text)
@@ -827,6 +850,7 @@ Item {
 
             Rectangle {
                 id: visualScene
+                objectName: "visualSceneSurface"
                 visible: !shell.compactBrowsing && !shell.showingPlaylists
                 Layout.fillWidth: true
                 Layout.fillHeight: true
@@ -1004,6 +1028,7 @@ Item {
 
             Pane {
                 id: browser
+                objectName: "libraryBrowser"
                 visible: !shell.expanded && (!shell.compact || shell.compactBrowsing)
                 Layout.fillHeight: true
                 Layout.fillWidth: shell.compact || shell.showingPlaylists
@@ -1257,7 +1282,7 @@ Item {
                                 font.weight: Font.DemiBold
                                 wrapMode: Text.WordWrap
                             }
-                            Button {
+                            ThemeButton {
                                 id: emptyBrowserAction
                                 KeyNavigation.up: search.visible ? search : (queueTab.visible ? queueTab : addMusic)
                                 KeyNavigation.down: shell.transportAction
@@ -1294,7 +1319,7 @@ Item {
                                     Layout.fillWidth: true
                                     elide: Text.ElideRight
                                 }
-                                Button {
+                                ThemeButton {
                                     id: newPlaylistButton
                                     text: qsTr("+ New")
                                     Accessible.name: qsTr("Create playlist")
@@ -1390,7 +1415,7 @@ Item {
                                     Layout.fillHeight: true
                                     RowLayout {
                                         Layout.fillWidth: true
-                                        Button {
+                                        ThemeButton {
                                             visible: !playlistPage.split
                                             text: qsTr("Back")
                                             onClicked: shell.selectedPlaylist = ""
@@ -1428,7 +1453,7 @@ Item {
                                             icon.source: shell.accentArtwork("play")
                                             onClicked: shell.playlistResult(shell.player.playPlaylistAt(shell.selectedPlaylist, 0), qsTr("Playing playlist"))
                                         }
-                                        Button {
+                                        ThemeButton {
                                             text: qsTr("Add tracks…")
                                             Layout.fillWidth: true
                                             onClicked: { addPlaylistFiles.targetName = shell.selectedPlaylist; addPlaylistFiles.open() }
@@ -1519,7 +1544,7 @@ Item {
                                 model: shell.plugins.items.filter(function(item) { return item.kind === "shell" })
                                 onActivated: shell.plugins.shell = model[currentIndex].entry
                             }
-                            Button {
+                            ThemeButton {
                                 text: qsTr("Remove selected appearance")
                                 visible: appearances.currentIndex >= 0 && appearances.model[appearances.currentIndex]?.removable === true
                                 onClicked: shell.plugins.remove(appearances.model[appearances.currentIndex].id)
@@ -1534,7 +1559,7 @@ Item {
                             Label {
                                 Layout.fillWidth: true
                                 wrapMode: Text.WordWrap
-                                text: qsTr("Changes buttons, selections, progress bars and visualizers across the player.")
+                                text: qsTr("Changes the entire palette: backgrounds, panels, buttons, selections and visualizers.")
                                 color: Constants.textSecondary
                             }
                             Flow {
@@ -1580,12 +1605,12 @@ Item {
                             }
                             RowLayout {
                                 Layout.fillWidth: true
-                                Button {
+                                ThemeButton {
                                     Layout.fillWidth: true
                                     text: qsTr("Custom color…")
                                     onClicked: { themeColorDialog.selectedColor = Constants.chosenAccent; themeColorDialog.open() }
                                 }
-                                Button {
+                                ThemeButton {
                                     text: qsTr("Reset")
                                     enabled: Constants.hasCustomAccent
                                     onClicked: Constants.customAccent = ""
@@ -1601,14 +1626,14 @@ Item {
                                     color: shell.logoColor
                                     border.color: Constants.borderStrong
                                 }
-                                Button {
+                                ThemeButton {
                                     text: qsTr("Logo color…")
                                     onClicked: {
                                         logoColorDialog.selectedColor = shell.logoColor
                                         logoColorDialog.open()
                                     }
                                 }
-                                Button {
+                                ThemeButton {
                                     text: qsTr("Use theme color")
                                     enabled: preferences.customLogoColor.length > 0
                                     onClicked: preferences.customLogoColor = ""
@@ -1617,7 +1642,7 @@ Item {
 
 
                             Label { text: qsTr("Extensions"); font.pixelSize: 18; font.weight: Font.DemiBold; Layout.topMargin: 8 }
-                            Button {
+                            ThemeButton {
                                 readonly property var selectedPlugin: shell.plugins.items.find(item =>
                                     item.removable && item.kind === "visualizer"
                                     && "plugin:" + item.id === shell.visualEffect.key)
@@ -1636,9 +1661,9 @@ Item {
                                 })
                                 onActivated: extensionDialog.showExtension(model[currentIndex])
                             }
-                            Button { text: qsTr("Browse catalog"); visible: !!shell.plugins.catalog; onClicked: catalogDialog.open() }
-                            Button { text: qsTr("Load QML manifest"); onClicked: openManifest.open() }
-                            Button {
+                            ThemeButton { text: qsTr("Browse catalog"); visible: !!shell.plugins.catalog; onClicked: catalogDialog.open() }
+                            ThemeButton { text: qsTr("Load QML manifest"); onClicked: openManifest.open() }
+                            ThemeButton {
                                 text: qsTr("Load native plugin")
                                 visible: Qt.platform.os !== "android" && Qt.platform.os !== "ios"
                                 onClicked: openNative.open()
@@ -1944,6 +1969,13 @@ Item {
         Material.foreground: Constants.textPrimary
         Material.background: Constants.background
         color: Constants.background
+        palette.window: Constants.background
+        palette.base: Constants.surface
+        palette.button: Constants.controlSurface
+        palette.buttonText: Constants.textPrimary
+        palette.text: Constants.textPrimary
+        palette.highlight: Constants.accent
+        palette.highlightedText: Constants.textOnPrimary
         ColumnLayout {
             anchors.fill: parent
             anchors.margins: 10

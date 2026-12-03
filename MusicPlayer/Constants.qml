@@ -399,6 +399,9 @@ QtObject {
     readonly property color surfacePressed: paletteTone(ivory200, charcoal700, "#E6E6E6", "#3B3B3B", 0.12, 0.15)
     readonly property color surfaceSelected: themedSurface(tone(gold100, lionSelection), 0.20)
     readonly property color surfaceActive: themedSurface(tone(gold50, lionSelection), 0.13)
+    readonly property color controlSurface: hasCustomAccent
+        ? paletteTone(ivory100, charcoal700, "#EAEAEA", "#343434", 0.10, 0.15)
+        : tone(ivory100, charcoal700)
     readonly property color surfaceDisabled: paletteTone(charcoal100, lionObsidian, "#E5E5E5", "#191919", 0.035, 0.035)
     readonly property color surfaceInverted: paletteTone(lionObsidian, lionCream, "#191919", "#F4F4F4", 0.07, 0.06)
     readonly property color textPrimary: paletteTone(charcoal950, ivory50, "#151515", "#FAFAFA", 0.025, 0.015)
