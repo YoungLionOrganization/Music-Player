@@ -42,6 +42,10 @@ if(BUILD_TESTING AND NOT ANDROID AND NOT IOS)
     target_include_directories(PlayerQueueTest PRIVATE src)
     target_link_libraries(PlayerQueueTest PRIVATE Qt6::Gui Qt6::Multimedia Qt6::Sql)
     add_test(NAME player-queue COMMAND PlayerQueueTest)
+    add_test(NAME playlist-ui COMMAND $<TARGET_FILE:MusicPlayerApp> --verify-playlist-ui)
+    set_tests_properties(playlist-ui PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software"
+        TIMEOUT 20)
     set_tests_properties(player-queue PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
         TIMEOUT 20)

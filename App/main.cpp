@@ -13,6 +13,10 @@
 #include <QQmlComponent>
 #include <QQuickStyle>
 #include <QTimer>
+#include <QTemporaryDir>
+#include <QSettings>
+#include <QStandardPaths>
+#include <QQmlProperty>
 #include <QWindow>
 
 #include <algorithm>
@@ -90,7 +94,17 @@ public:
 int main(int argc, char **argv)
 {
     PlayerApplication app(argc, argv);
-    app.setOrganizationName("YoungLion");
+    const bool verifyPlaylistUi = app.arguments().contains("--verify-playlist-ui");
+    std::unique_ptr<QTemporaryDir> testSettings;
+    if (verifyPlaylistUi) {
+        testSettings = std::make_unique<QTemporaryDir>();
+        if (!testSettings->isValid())
+            return 1;
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, testSettings->path());
+        QStandardPaths::setTestModeEnabled(true);
+    }
+    app.setOrganizationName(verifyPlaylistUi ? "YoungLionUiTest" : "YoungLion");
     app.setApplicationName("YoungLion Music Player");
     app.setApplicationVersion(QStringLiteral(MUSICPLAYER_RELEASE));
     app.setDesktopFileName("xyz.younglion.musicplayer");
@@ -136,7 +150,7 @@ int main(int argc, char **argv)
     }
 #endif
     const bool verifyPlayback = args.size() == 4 && args.at(1) == "--verify-playback";
-    if (!verify && !verifyPlayback && !args.contains("--safe-mode"))
+    if (!verify && !verifyPlayback && !verifyPlaylistUi && !args.contains("--safe-mode"))
         plugins.restore();
     if (args.contains("--verify-restored-plugin"))
         return plugins.items().size() == 2 ? 0 : 1;
@@ -165,6 +179,32 @@ int main(int argc, char **argv)
     engine.loadFromModule("MusicPlayer", "App");
     if (engine.rootObjects().isEmpty())
         return 1;
+    if (verifyPlaylistUi) {
+        auto *window = engine.rootObjects().constFirst();
+        auto *shell = window->findChild<QObject *>("defaultPlayerShell");
+        auto *lists = window->findChild<QObject *>("savedPlaylistsList");
+        auto *tracks = window->findChild<QObject *>("playlistTracksList");
+        if (!shell || !lists || !tracks)
+            return 1;
+        const int originalCount = lists->property("count").toInt();
+        const QUrl track = QUrl::fromLocalFile(testSettings->filePath("song.mp3"));
+        if (!player.createPlaylist("Visible playlist") ||
+            !player.addToPlaylist("Visible playlist", {track}))
+            return 1;
+        shell->setProperty("section", 3);
+        shell->setProperty("selectedPlaylist", "Visible playlist");
+        QTimer::singleShot(150, &app, [&] {
+            const bool ok = lists->property("count").toInt() == originalCount + 1
+                && tracks->property("count").toInt() == 1
+                && tracks->property("visible").toBool()
+                && player.queueSize() == 0;
+            if (!ok)
+                qCritical() << "Saved playlist is not visible independently of the active queue";
+            app.exit(ok ? 0 : 1);
+        });
+        QTimer::singleShot(5000, &app, [&] { app.exit(1); });
+        return app.exec();
+    }
 #ifdef Q_OS_ANDROID
     enableAndroidAudioOpen(player);
 #endif

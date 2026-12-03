@@ -8,6 +8,7 @@ import MusicPlayer
 
 Item {
     id: shell
+    objectName: "defaultPlayerShell"
     required property var player
     required property var plugins
     property int section: 0
@@ -17,6 +18,7 @@ Item {
     readonly property bool showingQueue: section === 1 && !settingsOpen
     readonly property bool showingPlaylists: section === 3 && !settingsOpen
     property string selectedPlaylist: ""
+    readonly property color currentThemeAccent: Constants.accent
     readonly property var selectedPlaylistTracks: {
         const lists = player.playlistSummaries
         return lists.some(item => item.name === selectedPlaylist) ? player.playlistTracks(selectedPlaylist) : []
@@ -457,7 +459,10 @@ Item {
     ColorDialog {
         id: themeColorDialog
         title: qsTr("General theme color")
-        onAccepted: Constants.customAccent = Qt.rgba(selectedColor.r, selectedColor.g, selectedColor.b, 1).toString()
+        onAccepted: {
+            function hex(channel) { return Math.round(channel * 255).toString(16).padStart(2, "0") }
+            Constants.customAccent = "#" + hex(selectedColor.r) + hex(selectedColor.g) + hex(selectedColor.b)
+        }
     }
     ColorDialog {
         id: logoColorDialog
