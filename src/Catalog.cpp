@@ -143,8 +143,12 @@ void Catalog::refresh(const QString &address, const QString &publicKey)
         const QString platform = "windows";
 #elif defined(Q_OS_ANDROID)
         const QString platform = "android";
-#else
+#elif defined(Q_OS_MACOS)
+        const QString platform = "macos";
+#elif defined(Q_OS_LINUX)
         const QString platform = "linux";
+#else
+        const QString platform = "unknown";
 #endif
         QString architecture = QSysInfo::buildCpuArchitecture();
         if (architecture == "aarch64")
@@ -159,10 +163,17 @@ void Catalog::refresh(const QString &address, const QString &publicKey)
                 continue;
             const QString id = row.value("id").toString();
             const auto version = QVersionNumber::fromString(row.value("release").toString());
+            if (id.isEmpty() || version.isNull() || row.value("state") != "published")
+                continue;
             const auto selected = latest.value(id);
-            if (selected.isEmpty() || version > QVersionNumber::fromString(selected.value("release").toString())
-                || (version == QVersionNumber::fromString(selected.value("release").toString())
-                    && target == platform && selected.value("platform") == "any"))
+            const auto selectedVersion = QVersionNumber::fromString(selected.value("release").toString());
+            // Prefer the most specific compatible target for equal versions.
+            // Platform-specific entries take precedence over platform-agnostic ones.
+            const int specificity = (target == platform ? 2 : 0) + (cpu == architecture ? 1 : 0);
+            const int selectedSpecificity = (selected.value("platform") == platform ? 2 : 0)
+                + (selected.value("architecture") == architecture ? 1 : 0);
+            if (selected.isEmpty() || version > selectedVersion
+                || (version == selectedVersion && specificity > selectedSpecificity))
                 latest.insert(id, row);
         }
         for (const auto &row : std::as_const(latest))
