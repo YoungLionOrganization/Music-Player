@@ -244,7 +244,12 @@ jobs:
           [[ "$SNAP_NAME" != younglion ]]
           sudo snap install snapcraft --classic || snapcraft --version
           if ! snapcraft status "$SNAP_NAME"; then
-            snapcraft register "$SNAP_NAME"
+            # Registration needs explicit non-interactive confirmation in CI.
+            snapcraft register --yes "$SNAP_NAME"
+            if ! snapcraft status "$SNAP_NAME"; then
+              echo "::error::Snap name $SNAP_NAME is not registered to the authenticated publisher. Register it in the Snap Store or update the exported credentials with package_register permission."
+              exit 1
+            fi
           fi
           snapcraft upload "$SNAP_FILE" --release=stable
           snapcraft status "$SNAP_NAME"
