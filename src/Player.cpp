@@ -855,6 +855,7 @@ void Player::clearAnalysis()
     m_waveform.clear();
     m_scope.reset();
     m_scopeFrame.clear();
+    ++m_scopeSequence;
     m_scopePublishClock.invalidate();
     m_scopeChannels = m_scopeRate = 0;
     m_spectrogram.reset();
@@ -897,6 +898,7 @@ void Player::analyze(const QAudioBuffer &buffer)
     if (m_scopeRate != format.sampleRate() || m_scopeChannels != channels) {
         m_scope.reset();
         m_scopeFrame.clear();
+        ++m_scopeSequence;
         m_scopePublishClock.invalidate();
         m_scopeRate = format.sampleRate();
         m_scopeChannels = channels;

@@ -131,7 +131,6 @@ Canvas {
             return
         }
         gapHold.stop()
-        const scope = player.scopeFrame || ({})
         let peak = 0, sum = 0
         const next = targets
         for (let i = 0; i < 32; ++i) {
@@ -140,7 +139,7 @@ Canvas {
             peak = Math.max(peak, next[i])
             sum += next[i]
         }
-        const rms = player.playing ? Math.max(0, Math.min(1, Number(scope.rms) || 0)) : 0
+        const rms = player.playing ? Math.max(0, Math.min(1, Number(player.scopeRms) || 0)) : 0
         signalActive = player.playing && (peak > 0.018 || rms > 0.001)
         if (!signalActive)
             next.fill(0)
@@ -173,7 +172,8 @@ Canvas {
         settling = moving || audioEnergy !== targetEnergy
         if (signalActive && !Constants.reduceMotion) {
             angle = (angle + dt * (0.22 + bass * 0.48)) % (2 * Math.PI)
-            phase = (phase + dt * (0.9 + treble * 1.7)) % (20 * Math.PI)
+            // Continuous phase also keeps non-integer dust orbit speeds seamless.
+            phase += dt * (0.9 + treble * 1.7)
         }
         requestPaint()
     }

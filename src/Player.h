@@ -29,6 +29,8 @@ class Player final : public QObject
     Q_PROPERTY(qreal volume READ volume WRITE setVolume NOTIFY stateChanged)
     Q_PROPERTY(QVariantList waveform READ waveform NOTIFY audioChanged)
     Q_PROPERTY(QVariantMap scopeFrame READ scopeFrame NOTIFY audioChanged)
+    Q_PROPERTY(qint64 scopeSequence READ scopeSequence NOTIFY audioChanged)
+    Q_PROPERTY(qreal scopeRms READ scopeRms NOTIFY audioChanged)
     Q_PROPERTY(QVariantMap spectrogramFrame READ spectrogramFrame NOTIFY audioChanged)
     Q_PROPERTY(QVariantMap stereoFrame READ stereoFrame NOTIFY audioChanged)
     Q_PROPERTY(int liveAnalysisMode READ liveAnalysisMode WRITE setLiveAnalysisMode NOTIFY liveAnalysisModeChanged)
@@ -58,6 +60,8 @@ public:
     qreal volume() const { return m_audio.volume(); }
     QVariantList waveform() const { return m_waveform; }
     QVariantMap scopeFrame() const { return m_scopeFrame; }
+    qint64 scopeSequence() const { return m_scopeSequence; }
+    qreal scopeRms() const { return m_scopeFrame.value("rms").toDouble(); }
     QVariantMap spectrogramFrame() const { return m_spectrogramFrame; }
     QVariantMap stereoFrame() const { return m_stereoFrame; }
     int liveAnalysisMode() const { return m_liveAnalysisMode; }

@@ -16,6 +16,8 @@ Canvas {
     property int displayRevision: -1
     property int previousRevision: -1
     property double lastScopeSequence: -1
+    property double observedScopeSequence: -1
+    property var observedScope: ({})
     property var currentCache: createScopeCache()
     property var previousCache: createScopeCache()
     readonly property int scopeFrameInterval: Constants.reduceMotion ? 50 : 33
@@ -41,7 +43,16 @@ Canvas {
     function collect(force) {
         if (!plotActive)
             return
-        const frame = bars ? null : player.scopeFrame
+        // Avoid converting a large QVariantMap for unrelated audio/state
+        // notifications. Only fetch a new frame when its revision changes.
+        if (!bars && player.playing) {
+            const sequence = Number(player.scopeSequence)
+            if (sequence !== observedScopeSequence) {
+                observedScopeSequence = sequence
+                observedScope = player.scopeFrame
+            }
+        }
+        const frame = observedScope
         const valid = player.playing && (bars ? player.spectrum.length > 0
             : frame.trace && frame.trace.length >= 2)
         if (!valid && !force && Constants.smoothVisuals) {
@@ -147,6 +158,7 @@ Canvas {
     Connections {
         target: Constants
         function onPaletteRevisionChanged() { canvas.updatePlot() }
+        function onReduceMotionChanged() { canvas.updatePlot() }
         function onSmoothVisualsChanged() { canvas.collect(!Constants.smoothVisuals) }
     }
 
