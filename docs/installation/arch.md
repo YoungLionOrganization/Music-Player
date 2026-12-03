@@ -36,7 +36,7 @@ Check `uname -m` (must be x86_64). Install tools with `sudo pacman -Syu --needed
 ```ini
 [younglion]
 SigLevel = Required DatabaseRequired
-Server = https://packages.younglion.xyz/younglion-music-player/releases/v0.2.0/extended/47043892917-1/arch/$arch
+Server = https://packages.younglion.xyz/pacman/stable/$arch
 ```
 ```bash
 sudo pacman -Syu younglion-music-player
@@ -46,7 +46,7 @@ The package was built on Arch Linux; Arch derivatives must provide compatible Qt
 
 ## Update and remove
 
-Run `sudo pacman -Syu` to keep the system consistent. The private repository is a v0.2.0 snapshot; switch to the next release's repository or download the new signed package for upgrades. To remove the app, use `sudo pacman -R younglion-music-player`. If you added the repository, remove only the matching section from pacman.conf when no longer needed. Do not delete the global Pacman keyring.
+Run `sudo pacman -Syu` to keep the system consistent. The shared YoungLion URL currently routes to the v0.2.0 signed snapshot. Multi-application index updates are not yet automated. To remove the app, use `sudo pacman -R younglion-music-player`. If you added the repository, remove only the matching section from pacman.conf when no longer needed. Do not delete the global Pacman keyring.
 
 
 See [verification](verification.md) and [troubleshooting](troubleshooting.md) for signing, integrity and common installation errors.
