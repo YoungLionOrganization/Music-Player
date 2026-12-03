@@ -24,6 +24,12 @@ Canvas {
     readonly property int faceCount: mesh.faceCount
     readonly property var dust: createDust(particleCount)
     readonly property int renderInterval: Constants.reduceMotion ? 50 : 33
+    readonly property int lightBuckets: 8
+    // Keep the whole shell luminous in dark themes; use saturated ink
+    // rather than white highlights on a light background.
+    readonly property color plasmaTint: Constants.mix(Constants.spectrumMiddle, Constants.spectrumTip, 0.35)
+    readonly property color plasmaHighlight: Constants.mix(Constants.spectrumTip,
+        Constants.isDark ? Constants.white : Constants.spectrumBase, Constants.isDark ? 0.28 : 0.12)
     readonly property bool plotActive: inputActive && visible && Window.window !== null
         && Window.window.visible && Window.window.visibility !== Window.Minimized
         && Qt.application.state !== Qt.ApplicationSuspended
@@ -90,15 +96,17 @@ Canvas {
             const a=5.8*p.x+3.1*p.y-4.6*p.z
             const b=-8.2*p.x+6.4*p.y+5.1*p.z
             const c=3.7*p.x-5.9*p.y+4.8*p.z
+            const d=12.3*p.x+8.7*p.y+10.4*p.z
             p.aSin=Math.sin(a); p.aCos=Math.cos(a)
             p.bSin=Math.sin(b); p.bCos=Math.cos(b)
             p.cSin=Math.sin(c); p.cCos=Math.cos(c)
+            p.dSin=Math.sin(d); p.dCos=Math.cos(d)
         }
         const n=vertices.length
         return {vertices:vertices, edges:edges, faceCount:faces.length,
                 x:new Float32Array(n), y:new Float32Array(n),
                 z:new Float32Array(n), light:new Float32Array(n), level:new Float32Array(n),
-                edgeHead:new Int32Array(8), edgeNext:new Int32Array(edges.length),
+                edgeHead:new Int32Array(16), edgeNext:new Int32Array(edges.length),
                 dotHead:new Int32Array(3), dotNext:new Int32Array(n)}
     }
 
@@ -251,8 +259,9 @@ Canvas {
         const sa = Math.sin(time), ca = Math.cos(time)
         const sb = Math.sin(time * 1.6), cb = Math.cos(time * 1.6)
         const sc = Math.sin(time * 0.7), cc = Math.cos(time * 0.7)
+        const sd = Math.sin(time * 1.13), cd = Math.cos(time * 1.13)
         const expansion = 1 + motion * bass * 0.09
-        const activity = Math.min(1, audioEnergy * 1.65 + midEnergy * 0.65 + bass * 0.45)
+        const activity = Math.min(1, audioEnergy * 1.25 + midEnergy * 0.45 + bass * 0.30)
         m.edgeHead.fill(-1)
         m.dotHead.fill(-1)
         for (let i = 0; i < vertices.length; ++i) {
@@ -263,15 +272,24 @@ Canvas {
             const broad = p.cSin * cc + p.cCos * sc
             // Broad folds shape the silhouette even for quiet music;
             // interacting fields produce the reference's rippled shell.
-            const ridge = Math.abs(0.65*swell + 0.35*broad)
-            const deform = expansion + motion * (activity * (0.17*swell + 0.12*broad + 0.12*ridge)
-                              + level * (0.035 + 0.075*fine) + treble*0.035*fine)
+            const ripple = p.dSin * cd - p.dCos * sd
+            // Broad undulation plus smaller traveling folds. Compress
+            // extremes so a loud transient cannot turn the orb into a star.
+            const fold = 0.085*swell + 0.065*broad + 0.042*fine
+            const detail = (0.014 + treble*0.024)*ripple
+            const displacement = activity * (fold + detail)
+                + level * (0.018 + 0.032*fine)
+            const deform = expansion + motion * 0.23 * Math.tanh(displacement / 0.23)
             const x = p.x * deform, y = p.y * deform, z = p.z * deform
             const rx = x * c + z * s, rz = z * c - x * s
             const ry = y * ct - rz * st, depth = y * st + rz * ct
             const perspective = 5.2 / (5.2 - depth)
-            const rim = Math.pow(Math.max(0, 1 - Math.min(1, Math.abs(depth / deform))), 2)
-            const light = Math.max(0, Math.min(1, 0.24 + rim * 0.62 + ridge * activity * 0.20 + level * 0.16))
+            // Limit the contrast between the rim and the center. A
+            // smooth traveling energy field replaces abrupt white patches.
+            const rim = 1 - Math.min(1, Math.abs(depth / deform))
+            const current = 0.5 + 0.5 * (0.6*swell + 0.4*fine)
+            const light = Math.max(0, Math.min(1, 0.42 + rim*0.22
+                         + current*0.20 + level*0.10 + activity*0.06))
             m.x[i] = cx + rx * radius * perspective
             m.y[i] = cy - ry * radius * perspective
             m.z[i] = depth
@@ -287,8 +305,8 @@ Canvas {
         // per-frame arrays, sorting and individual stroke calls.
         for (let i = 0; i < m.edges.length; ++i) {
             const a = m.edges[i][0], b = m.edges[i][1]
-            const bucket = (m.z[a] + m.z[b] >= 0 ? 4 : 0)
-                         + Math.min(3, Math.floor((m.light[a] + m.light[b]) * 2))
+            const bucket = (m.z[a] + m.z[b] >= 0 ? lightBuckets : 0)
+                         + Math.min(lightBuckets-1, Math.floor((m.light[a] + m.light[b]) * lightBuckets/2))
             m.edgeNext[i] = m.edgeHead[bucket]
             m.edgeHead[bucket] = i
         }
@@ -296,32 +314,32 @@ Canvas {
     }
 
     function drawMesh(ctx, m, front) {
-        const offset = front ? 4 : 0
-        for (let bucket = 0; bucket < 4; ++bucket) {
-            const tint = Constants.visualizerGradient(front ? 0.30 + bucket * 0.23 : bucket * 0.16)
-            const bright = Constants.mix(tint, Constants.isDark ? Constants.white : Constants.spectrumTip,
-                                         front ? 0.30 + bucket*0.10 : 0.06)
-            const opacity = front ? 0.34 + bucket * 0.14 + audioEnergy * 0.10 : 0.08 + bucket * 0.055
-            ctx.strokeStyle = Constants.withAlpha(bright, Math.min(1, opacity))
-            const stroke = detailLevel === 4 ? 0.44 + bucket*0.11 : 0.60 + bucket*0.14
-            ctx.lineWidth = front ? stroke : 0.48
+        const offset = front ? lightBuckets : 0
+        const dense = detailLevel === 4
+        // A thin, low-contrast emissive underlay for the entire front
+        // surface, not a heavy multi-pass outline on a few bright bands.
+        // Reuse each edge path for both strokes.
+        for (let bucket = 0; bucket < lightBuckets; ++bucket) {
+            const head = m.edgeHead[offset + bucket]
+            if (head < 0) continue
+            const light = (bucket+0.5)/lightBuckets
+            const tint = Constants.mix(plasmaTint, plasmaHighlight, 0.22+light*0.54)
+            const opacity = front ? 0.40+light*0.20+audioEnergy*0.07
+                                  : 0.12+light*0.08
+            const stroke = front ? (dense ? 0.42 : 0.65)+light*0.15 : (dense ? 0.36 : 0.50)
             ctx.beginPath()
-            for (let i = m.edgeHead[offset + bucket]; i >= 0; i = m.edgeNext[i]) {
-                const a = m.edges[i][0], b = m.edges[i][1]
-                ctx.moveTo(m.x[a], m.y[a])
-                ctx.lineTo(m.x[b], m.y[b])
+            for (let i=head; i>=0; i=m.edgeNext[i]) {
+                const a=m.edges[i][0], b=m.edges[i][1]
+                ctx.moveTo(m.x[a],m.y[a])
+                ctx.lineTo(m.x[b],m.y[b])
             }
-            if (front && highDetail && bucket >= 2) {
-                // Bounded emissive passes instead of an expensive blur filter.
-                ctx.globalAlpha = 0.09 + bass * 0.08
-                ctx.lineWidth = 5.5
+            if (front && highDetail) {
+                ctx.strokeStyle=Constants.withAlpha(plasmaTint,0.10+audioEnergy*0.05)
+                ctx.lineWidth=dense ? 1.75 : 2.15
                 ctx.stroke()
-                ctx.globalAlpha = 0.22 + audioEnergy * 0.12
-                ctx.lineWidth = 2.2
-                ctx.stroke()
-                ctx.globalAlpha = 1
-                ctx.lineWidth = stroke
             }
+            ctx.strokeStyle=Constants.withAlpha(front ? tint : plasmaTint,opacity)
+            ctx.lineWidth=stroke
             ctx.stroke()
         }
     }
@@ -445,16 +463,16 @@ Canvas {
         if (extent < 30)
             return
         const cx = width / 2, cy = height / 2
-        const radius = extent * 0.30
+        const radius = extent * 0.32
         const points = project(radius, cx, cy)
 
         // Theme-aware atmospheric halo and a translucent shaded core. No
         // postprocessing or external graphics engine is required.
-        const haloRadius = radius * 1.62
+        const haloRadius = radius * 1.52
         const halo = ctx.createRadialGradient(cx, cy, radius * 0.45, cx, cy, haloRadius)
-        halo.addColorStop(0, Constants.withAlpha(Constants.spectrumMiddle, 0))
-        halo.addColorStop(0.43, Constants.withAlpha(Constants.spectrumBase, 0.12 + audioEnergy * 0.16))
-        halo.addColorStop(0.72, Constants.withAlpha(Constants.spectrumMiddle, 0.07 + bass * 0.16))
+        halo.addColorStop(0, Constants.withAlpha(Constants.spectrumMiddle, 0.055))
+        halo.addColorStop(0.43, Constants.withAlpha(Constants.spectrumBase, 0.10 + audioEnergy * 0.11))
+        halo.addColorStop(0.72, Constants.withAlpha(Constants.spectrumMiddle, 0.08 + bass * 0.08))
         halo.addColorStop(1, Constants.withAlpha(Constants.spectrumTip, 0))
         ctx.fillStyle = halo
         ctx.beginPath()
@@ -470,9 +488,9 @@ Canvas {
                                       Constants.isDark ? Constants.white : Constants.spectrumMiddle, 0.62)
         const core = ctx.createRadialGradient(cx - radius * 0.13, cy - radius * 0.18, 0,
                                                cx, cy, coreRadius)
-        core.addColorStop(0, Constants.withAlpha(whiteHot, 0.27 + audioEnergy * 0.15))
-        core.addColorStop(0.20, Constants.withAlpha(Constants.spectrumTip, 0.24 + bass * 0.16))
-        core.addColorStop(0.50, Constants.withAlpha(Constants.spectrumMiddle, 0.18 + audioEnergy * 0.16))
+        core.addColorStop(0, Constants.withAlpha(whiteHot, 0.13 + audioEnergy * 0.09))
+        core.addColorStop(0.20, Constants.withAlpha(Constants.spectrumTip, 0.16 + bass * 0.10))
+        core.addColorStop(0.50, Constants.withAlpha(Constants.spectrumMiddle, 0.14 + audioEnergy * 0.09))
         core.addColorStop(0.80, Constants.withAlpha(Constants.spectrumBase, 0.12))
         core.addColorStop(1, Constants.withAlpha(Constants.spectrumBase, 0))
         ctx.fillStyle = core
