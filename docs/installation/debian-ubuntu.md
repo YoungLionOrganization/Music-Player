@@ -27,12 +27,11 @@ The native DEB targets Debian 13. Ubuntu/Mint users should prefer Snap or Flatpa
 
 **Terminal (automatically download and install, no YoungLion repository):**
 ```bash
-(
-  set -e
-  case "$(dpkg --print-architecture)" in amd64) arch=x64;; arm64) arch=arm64;; *) echo 'Unsupported architecture'; exit 1;; esac
-  base='https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0'
+bash -euo pipefail -c '
+  case "$(dpkg --print-architecture)" in amd64) arch=x64;; arm64) arch=arm64;; *) echo "Unsupported architecture"; exit 1;; esac
+  base="https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0"
   pkg="younglion-music-player-v0.2.0-linux-$arch.deb"
-  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  tmp=$(mktemp -d); trap "rm -rf \"\$tmp\"" EXIT
   cd "$tmp"
   curl -fsSLO "$base/$pkg"
   curl -fsSLO "$base/younglion-music-player-v0.2.0-SHA256SUMS.txt"
@@ -41,30 +40,29 @@ The native DEB targets Debian 13. Ubuntu/Mint users should prefer Snap or Flatpa
   chmod 644 "$pkg"
   sudo apt update
   sudo apt install "./$pkg"
-)
+'
 ```
 
 **Signed YoungLion APT repository (optional):**
 ```bash
-(
-  set -e
-  repo='https://packages.younglion.xyz/apt/stable'
-  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+bash -euo pipefail -c '
+  repo="https://packages.younglion.xyz/apt/stable"
+  tmp=$(mktemp -d); trap "rm -rf \"\$tmp\"" EXIT
   curl -fsSL "$repo/signing-key.asc" -o "$tmp/key.asc"
-  fpr=$(gpg --batch --show-keys --with-colons "$tmp/key.asc" | awk -F: '$1=="fpr" {print $10; exit}')
+  fpr=$(gpg --batch --show-keys --with-colons "$tmp/key.asc" | awk -F: "\$1==\"fpr\" {print \$10; exit}")
   test "$fpr" = B7069B53B4EE2F34A4CBBD656BAF75861AD05483
   sudo install -d -m 755 /etc/apt/keyrings
   gpg --batch --dearmor < "$tmp/key.asc" | sudo tee /etc/apt/keyrings/younglion.gpg >/dev/null
   sudo chmod 644 /etc/apt/keyrings/younglion.gpg
-  printf 'deb [signed-by=/etc/apt/keyrings/younglion.gpg] %s stable main\n' "$repo" | sudo tee /etc/apt/sources.list.d/younglion.list
+  printf "deb [signed-by=/etc/apt/keyrings/younglion.gpg] %s stable main\n" "$repo" | sudo tee /etc/apt/sources.list.d/younglion.list
   sudo apt update
   sudo apt install younglion-music-player
-)
+'
 ```
 
 ## Requirements, updates and removal
 
-For the automatic-download command install `curl` and `coreutils` first if missing. For the signed repository command also install `gnupg` and `jq`. Check `dpkg --print-architecture` and `cat /etc/os-release`. Do not force-install packages with unresolved dependencies.
+For the automatic-download command install `curl` and `coreutils` first if missing. For the signed repository command also install `gnupg`. Check `dpkg --print-architecture` and `cat /etc/os-release`. Do not force-install packages with unresolved dependencies.
 
 ```bash
 apt-cache policy younglion-music-player
