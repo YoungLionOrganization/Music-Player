@@ -12,17 +12,16 @@ Install curl and unzip for the terminal method. Check `uname -m`; x86_64 uses x6
 
 **Terminal:** with `curl`, `unzip` and compatible system Qt libraries installed:
 ```bash
-(
-  set -e
-  case "$(uname -m)" in x86_64) arch=x64;; aarch64) arch=arm64;; *) echo 'Unsupported architecture'; exit 1;; esac
+bash -euo pipefail -c '
+  case "$(uname -m)" in x86_64) arch=x64;; aarch64) arch=arm64;; *) echo "Unsupported architecture"; exit 1;; esac
   dest="$HOME/.local/opt/younglion-music-player/0.2.0"
-  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  tmp=$(mktemp -d); trap "rm -rf \"\$tmp\"" EXIT
   mkdir -p "$dest"
   curl -fL "https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-linux-$arch.zip" -o "$tmp/player.zip"
   unzip -o "$tmp/player.zip" -d "$dest"
   chmod +x "$dest/bin/MusicPlayerApp"
   "$dest/bin/MusicPlayerApp"
-)
+'
 ```
 
 The ZIP requires system Qt 6.8+ (Quick, Quick Controls, Multimedia, SQL, SVG and D-Bus), compatible system libraries, and a matching CPU architecture. It is not an AppImage.
