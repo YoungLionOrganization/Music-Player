@@ -23,3 +23,25 @@ jobs:
           done
   test:
     uses: ./.github/workflows/platform-build.yml
+  source-packaging:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: automation
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          path: source
+          persist-credentials: false
+      - name: Validate Launchpad source package and referenced files
+        run: |
+          version=$(jq -er .version source/releases/release.json)
+          bash automation/packaging/build-channel.sh ppa "$version"
+      - name: Validate Fedora COPR API compatibility
+        run: |
+          docker run --rm fedora:43 bash -euc '
+            dnf -y install copr-cli
+            python3 -c "from copr.v3 import Client; from copr.v3.exceptions import CoprNoResultException; assert callable(Client.create_from_config_file)"
+          '
