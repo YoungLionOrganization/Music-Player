@@ -845,6 +845,7 @@ void Player::clearAnalysis()
     m_stereoFrame.clear();
     m_analysisRate = m_analysisChannels = 0;
     m_spectrogramSequence = 0;
+    ++m_analysisGeneration;
     m_spectrum.clear();
     emit audioChanged();
 }
@@ -896,6 +897,7 @@ void Player::analyze(const QAudioBuffer &buffer)
     if (rate != m_analysisRate || channels != m_analysisChannels) {
         m_spectrogram.reset();
         m_spectrogramSequence = 0;
+        ++m_analysisGeneration;
         m_analysisRate = rate;
         m_analysisChannels = channels;
     }
@@ -903,6 +905,7 @@ void Player::analyze(const QAudioBuffer &buffer)
     if (analysisCount < buffer.frameCount()) {
         m_spectrogram.reset();
         m_spectrogramSequence = 0;
+        ++m_analysisGeneration;
     }
     QVector<float> analysisMono(analysisCount), left(analysisCount), right(analysisCount);
     int leftIndex = format.channelOffset(QAudioFormat::FrontLeft);
@@ -930,7 +933,7 @@ void Player::analyze(const QAudioBuffer &buffer)
         rows.append(QVariant(values));
         ++m_spectrogramSequence;
     });
-    m_spectrogramFrame = {{"rows", rows}, {"sequence", m_spectrogramSequence},
+    m_spectrogramFrame = {{"rows", rows}, {"sequence", m_spectrogramSequence}, {"generation", m_analysisGeneration},
                          {"maximumHz", m_spectrogram.maxFrequency()}, {"interval", m_spectrogram.interval()}};
     const int stereoCount = qMin(analysisCount, qMax(2, rate / 25));
     const auto stereo = younglion::StereoScope::from(left.constData() + analysisCount - stereoCount,
@@ -945,6 +948,7 @@ void Player::analyze(const QAudioBuffer &buffer)
     m_stereoFrame = {{"side", sides}, {"mid", mids}, {"correlation", stereo.correlation},
                     {"leftPeak", stereo.leftPeak}, {"rightPeak", stereo.rightPeak},
                     {"balance", stereo.balance}, {"hasSignal", stereo.hasSignal},
+                    {"correlationValid", stereo.correlationValid},
                     {"mono", channels == 1}};
 
     const auto scope = m_scope.frame();

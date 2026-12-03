@@ -117,7 +117,7 @@ struct StereoScope
     struct Point { float side, mid; };
     std::vector<Point> points;
     double correlation = 0, leftPeak = 0, rightPeak = 0, balance = 0;
-    bool hasSignal = false;
+    bool hasSignal = false, correlationValid = false;
 
     static StereoScope from(const float *left, const float *right, int count)
     {
@@ -133,7 +133,8 @@ struct StereoScope
             frame.rightPeak = std::max(frame.rightPeak, std::abs(r));
         }
         frame.hasSignal = (ll + rr) / count > 1e-10;
-        if (ll > 1e-10 && rr > 1e-10)
+        frame.correlationValid = ll > 1e-10 && rr > 1e-10;
+        if (frame.correlationValid)
             frame.correlation = std::clamp(lr / std::sqrt(ll * rr), -1.0, 1.0);
         if (ll + rr > 1e-10)
             frame.balance = (rr - ll) / (rr + ll);

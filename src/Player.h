@@ -131,6 +131,7 @@ private:
     int m_analysisRate = 0;
     int m_analysisChannels = 0;
     qint64 m_spectrogramSequence = 0;
+    qint64 m_analysisGeneration = 0;
     QVariantList m_spectrum;
     QString m_error;
     qint64 m_resume = -1;
