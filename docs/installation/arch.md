@@ -27,7 +27,7 @@ Check `uname -m` (must be x86_64). Install tools with `sudo pacman -Syu --needed
   sudo pacman-key --lsign-key "$fpr"
   curl -fsSLO "$repo/$pkg"
   curl -fsSLO "$repo/$pkg.sig"
-  sudo pacman-key --verify "$pkg.sig" "$pkg"
+  sudo pacman-key --verify "$pkg.sig"
   sudo pacman -U "$pkg"
 )
 ```
