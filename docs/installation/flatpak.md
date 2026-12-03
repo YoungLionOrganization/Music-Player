@@ -12,17 +12,16 @@ Install Flatpak with the package manager for your OS. On Debian/Ubuntu or Fedora
 
 Install Flatpak on your distribution first. The application is not yet confirmed on Flathub; its KDE runtime is provided by Flathub. Use the following commands to add the signed YoungLion remote and install without downloading a file manually:
 ```bash
-(
-  set -e
-  repo='https://packages.younglion.xyz/flatpak/stable'
-  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+bash -euo pipefail -c '
+  repo="https://packages.younglion.xyz/flatpak/stable"
+  tmp=$(mktemp -d); trap "rm -rf \"\$tmp\"" EXIT
   curl -fsSL "$repo/younglion.gpg" -o "$tmp/key.gpg"
-  fpr=$(gpg --batch --show-keys --with-colons "$tmp/key.gpg" | awk -F: '$1=="fpr" {print $10; exit}')
+  fpr=$(gpg --batch --show-keys --with-colons "$tmp/key.gpg" | awk -F: "\$1==\"fpr\" {print \$10; exit}")
   test "$fpr" = D1747A3E4949B763D7012C3C480B2C5A038020D8
   flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
   flatpak remote-add --user --if-not-exists --gpg-import="$tmp/key.gpg" younglion "$repo"
   flatpak install --user younglion xyz.younglion.musicplayer
-)
+'
 ```
 ```bash
 flatpak run xyz.younglion.musicplayer
