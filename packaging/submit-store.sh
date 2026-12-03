@@ -18,7 +18,7 @@ case "$1" in
       python3 - << "PY"
 import os
 from copr.v3 import Client
-from copr.exceptions import CoprNoResultException
+from copr.v3.exceptions import CoprNoResultException
 
 owner, project = os.environ["COPR_PROJECT"].split("/", 1)
 client = Client.create_from_config_file()
