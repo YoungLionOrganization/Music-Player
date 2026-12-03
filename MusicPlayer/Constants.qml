@@ -71,7 +71,7 @@ QtObject {
     }
     // Start from achromatic bases rather than mixing a new accent into Gold.
     // This keeps all surfaces, text and outlines in the selected hue family.
-    function paletteTone(lightFallback, darkFallback, lightBase, darkBase, lightTint, darkTint) {
+    function paletteTone(lightFallback: color, darkFallback: color, lightBase: color, darkBase: color, lightTint: real, darkTint: real): color {
         return hasCustomAccent
             ? mix(tone(lightBase, darkBase), chosenAccent, tone(lightTint, darkTint))
             : tone(lightFallback, darkFallback)
