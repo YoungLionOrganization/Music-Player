@@ -5,6 +5,8 @@
 #include <QDir>
 #include <QDirIterator>
 #include <QFileInfo>
+#include <QSet>
+#include <algorithm>
 #include <QMediaMetaData>
 #include <QRandomGenerator>
 #include <QSqlError>
@@ -44,6 +46,37 @@ bool supported(const QUrl &url)
         return !url.authority().isEmpty();
 #endif
     return (scheme == "http" || scheme == "https") && !url.host().isEmpty();
+}
+
+QList<QUrl> folderTracks(const QUrl &folder, bool recursive)
+{
+    QList<QUrl> tracks;
+    if (!folder.isLocalFile())
+        return tracks;
+    const QString root = QFileInfo(folder.toLocalFile()).canonicalFilePath();
+    if (root.isEmpty() || !QFileInfo(root).isDir())
+        return tracks;
+    const QSet<QString> extensions{"mp3", "flac", "ogg", "oga", "opus", "wav", "wave",
+                                   "m4a", "aac", "wma", "aiff", "aif", "alac", "mka", "ac3", "ape", "wv"};
+    QSet<QString> seen;
+    QDirIterator files(root, QDir::Files | QDir::Readable | QDir::NoSymLinks,
+                       recursive ? QDirIterator::Subdirectories : QDirIterator::NoIteratorFlags);
+    while (files.hasNext()) {
+        const QFileInfo info(files.next());
+        if (!extensions.contains(info.suffix().toLower()))
+            continue;
+        const QString path = info.canonicalFilePath();
+        if (path.isEmpty() || seen.contains(path))
+            continue;
+        seen.insert(path);
+        tracks.append(QUrl::fromLocalFile(path));
+    }
+    std::sort(tracks.begin(), tracks.end(), [](const QUrl &a, const QUrl &b) {
+        const QString left = a.toLocalFile(), right = b.toLocalFile();
+        const int order = QString::compare(left, right, Qt::CaseInsensitive);
+        return order == 0 ? left < right : order < 0;
+    });
+    return tracks;
 }
 }
 
@@ -163,58 +196,159 @@ QStringList Player::playlists() const
     return m_settings.value("playlists").toMap().keys();
 }
 
-void Player::savePlaylist(const QString &name)
+bool Player::playlistError(const QString &message)
 {
-    const QString title = name.trimmed();
-    if (title.isEmpty() || m_queue.isEmpty())
-        return;
-    QStringList tracks;
-    for (const auto &url : m_queue)
-        tracks.append(url.toString(QUrl::FullyEncoded));
-    auto lists = m_settings.value("playlists").toMap();
-    lists.insert(title, tracks);
-    m_settings.setValue("playlists", lists);
-    emit libraryChanged();
+    m_error = message;
+    emit stateChanged();
+    return false;
 }
 
-void Player::appendPlaylist(const QString &name)
+QList<QUrl> Player::readPlaylist(const QString &name) const
 {
+    QList<QUrl> result;
     const auto tracks = m_settings.value("playlists").toMap().value(name).toStringList();
     for (const auto &track : tracks) {
         const QUrl url(track);
         if (supported(url))
-            m_queue.append(url);
+            result.append(url);
     }
-    if (m_index < 0 && !m_queue.isEmpty())
-        select(0);
-    emit queueChanged();
-    save();
+    return result;
 }
 
-void Player::removePlaylist(const QString &name)
+QVariantList Player::playlistTracks(const QString &name) const
+{
+    QVariantList rows;
+    for (const auto &url : readPlaylist(name))
+        rows.append(QVariantMap{{"title", labelFor(url)}, {"url", url}});
+    return rows;
+}
+
+bool Player::storePlaylist(const QString &name, const QList<QUrl> &tracks, bool overwrite)
+{
+    const QString title = name.trimmed();
+    if (title.isEmpty())
+        return playlistError(tr("Enter a playlist name."));
+    if (tracks.isEmpty())
+        return playlistError(tr("The playlist has no supported tracks."));
+    auto lists = m_settings.value("playlists").toMap();
+    if (lists.contains(title) && !overwrite)
+        return playlistError(tr("A playlist with this name already exists. Choose another name or update it explicitly."));
+    QStringList urls;
+    for (const auto &url : tracks)
+        urls.append(url.toString(QUrl::FullyEncoded));
+    lists.insert(title, urls);
+    m_settings.setValue("playlists", lists);
+    m_settings.sync();
+    if (m_settings.status() != QSettings::NoError)
+        return playlistError(tr("The playlist could not be saved."));
+    m_error.clear();
+    emit libraryChanged();
+    emit stateChanged();
+    return true;
+}
+
+bool Player::savePlaylist(const QString &name)
+{
+    return storePlaylist(name, m_queue, false);
+}
+
+bool Player::updatePlaylist(const QString &name)
+{
+    if (!playlists().contains(name))
+        return playlistError(tr("Select an existing playlist."));
+    return storePlaylist(name, m_queue, true);
+}
+
+bool Player::appendPlaylist(const QString &name)
+{
+    const auto tracks = readPlaylist(name);
+    if (tracks.isEmpty())
+        return playlistError(tr("The selected playlist has no supported tracks."));
+    m_error.clear();
+    m_queue.append(tracks);
+    if (m_index < 0)
+        select(0);
+    emit queueChanged();
+    emit stateChanged();
+    save();
+    return true;
+}
+
+bool Player::loadPlaylist(const QString &name, bool startPlaying)
+{
+    const auto tracks = readPlaylist(name);
+    if (tracks.isEmpty())
+        return playlistError(tr("The selected playlist has no supported tracks."));
+    m_media.stop();
+    m_queue = tracks;
+    select(0);
+    emit queueChanged();
+    if (startPlaying)
+        play();
+    save();
+    return true;
+}
+
+bool Player::renamePlaylist(const QString &name, const QString &newName)
 {
     auto lists = m_settings.value("playlists").toMap();
-    if (lists.remove(name)) {
-        m_settings.setValue("playlists", lists);
-        emit libraryChanged();
+    const QString title = newName.trimmed();
+    if (!lists.contains(name) || title.isEmpty())
+        return playlistError(tr("Select a playlist and enter a new name."));
+    if (title == name)
+        return true;
+    if (lists.contains(title))
+        return playlistError(tr("A playlist with this name already exists."));
+    lists.insert(title, lists.take(name));
+    m_settings.setValue("playlists", lists);
+    m_settings.sync();
+    if (m_settings.status() != QSettings::NoError)
+        return playlistError(tr("The playlist could not be renamed."));
+    m_error.clear();
+    emit libraryChanged();
+    emit stateChanged();
+    return true;
+}
+
+bool Player::removePlaylist(const QString &name)
+{
+    auto lists = m_settings.value("playlists").toMap();
+    if (!lists.remove(name))
+        return playlistError(tr("Select an existing playlist."));
+    m_settings.setValue("playlists", lists);
+    m_settings.sync();
+    if (m_settings.status() != QSettings::NoError)
+        return playlistError(tr("The playlist could not be removed."));
+    m_error.clear();
+    emit libraryChanged();
+    emit stateChanged();
+    return true;
+}
+
+QString Player::createFolderPlaylist(const QString &name, const QUrl &folder, bool recursive)
+{
+    if (!folder.isLocalFile() || !QFileInfo(folder.toLocalFile()).isDir()) {
+        playlistError(tr("Select an accessible local music folder."));
+        return {};
     }
+    QString title = name.trimmed();
+    if (title.isEmpty())
+        title = QFileInfo(QDir::cleanPath(folder.toLocalFile())).fileName();
+    if (title.isEmpty())
+        title = tr("Music folder");
+    return storePlaylist(title, folderTracks(folder, recursive), false) ? title : QString();
 }
 
 void Player::scanFolder(const QUrl &folder)
 {
     if (!folder.isLocalFile() || !m_libraryDb.isOpen())
         return;
-    const QStringList filters{"*.mp3", "*.flac", "*.ogg", "*.opus", "*.wav", "*.m4a", "*.aac", "*.wma"};
+
     if (!m_libraryDb.transaction())
         return;
     QSqlQuery insert(m_libraryDb);
     insert.prepare("INSERT OR IGNORE INTO tracks (url, title) VALUES (?, ?)");
-    QDirIterator files(folder.toLocalFile(), filters, QDir::Files, QDirIterator::Subdirectories);
-    while (files.hasNext()) {
-        const auto path = QFileInfo(files.next()).canonicalFilePath();
-        if (path.isEmpty())
-            continue;
-        const auto url = QUrl::fromLocalFile(path);
+    for (const auto &url : folderTracks(folder, true)) {
         insert.bindValue(0, url.toString(QUrl::FullyEncoded));
         insert.bindValue(1, labelFor(url));
         if (!insert.exec()) {

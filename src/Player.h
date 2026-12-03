@@ -51,9 +51,14 @@ public:
 
     Q_INVOKABLE void enqueue(QUrl url);
     Q_INVOKABLE void enqueueStream(const QString &address);
-    Q_INVOKABLE void savePlaylist(const QString &name);
-    Q_INVOKABLE void appendPlaylist(const QString &name);
-    Q_INVOKABLE void removePlaylist(const QString &name);
+    Q_INVOKABLE bool savePlaylist(const QString &name);
+    Q_INVOKABLE bool updatePlaylist(const QString &name);
+    Q_INVOKABLE bool appendPlaylist(const QString &name);
+    Q_INVOKABLE bool loadPlaylist(const QString &name, bool startPlaying);
+    Q_INVOKABLE bool renamePlaylist(const QString &name, const QString &newName);
+    Q_INVOKABLE bool removePlaylist(const QString &name);
+    Q_INVOKABLE QVariantList playlistTracks(const QString &name) const;
+    Q_INVOKABLE QString createFolderPlaylist(const QString &name, const QUrl &folder, bool recursive);
     Q_INVOKABLE void scanFolder(const QUrl &folder);
     Q_INVOKABLE void playAt(int index);
     Q_INVOKABLE void move(int from, int to);
@@ -79,6 +84,9 @@ signals:
 private:
     void select(int index);
     void refreshLibrary();
+    bool playlistError(const QString &message);
+    bool storePlaylist(const QString &name, const QList<QUrl> &tracks, bool overwrite);
+    QList<QUrl> readPlaylist(const QString &name) const;
     void analyze(const QAudioBuffer &buffer);
     void clearAnalysis();
     QAudioOutput m_audio;
