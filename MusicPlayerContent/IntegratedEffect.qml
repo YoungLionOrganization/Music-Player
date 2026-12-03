@@ -27,19 +27,6 @@ Canvas {
         orbitSettling = false
         lastFrame = 0
     }
-    readonly property int bandCount: 32
-    readonly property int historyLimit: 48
-    readonly property int waterfallLevels: 12
-    readonly property real waterfallInset: Math.min(12, Math.min(width, height) * 0.06)
-    readonly property var waterfallPalette: Array.from({ length: waterfallLevels + 1 }, (_, level) => {
-        const strength = level / waterfallLevels
-        if (strength <= 0.25)
-            return Constants.mix(Constants.surfaceSunken, Constants.spectrumBase, strength / 0.25)
-        return Constants.visualizerGradient((strength - 0.25) / 0.75)
-    })
-    property var history: []
-    property int historyHead: 0
-    property int historyCount: 0
     property bool pendingAudio: false
     readonly property bool plotActive: visible && Window.window !== null
                                        && Window.window.visible && Window.window.visibility !== Window.Minimized
@@ -48,7 +35,6 @@ Canvas {
 
     onModeChanged: {
         resetOrbit()
-        clearHistory()
         pendingAudio = true
         requestPaint()
     }
@@ -80,16 +66,6 @@ Canvas {
         }
     }
 
-    Rectangle {
-        visible: effect.mode === "waterfall"
-        anchors.fill: parent
-        anchors.margins: effect.waterfallInset
-        gradient: Gradient {
-            GradientStop { position: 0; color: Constants.withAlpha(Constants.surfaceSunken, 0.66) }
-            GradientStop { position: 0.7; color: Constants.withAlpha(Constants.surfaceSunken, 0) }
-        }
-    }
-
     onPlotActiveChanged: {
         if (plotActive) {
             latestBands = player.playing ? player.spectrum : []
@@ -105,7 +81,6 @@ Canvas {
         function onAudioChanged() {
             const bands = effect.player.spectrum
             if (!bands.length) {
-                effect.clearHistory()
                 effect.resetOrbit()
             } else {
                 effect.latestBands = bands
@@ -133,15 +108,12 @@ Canvas {
     Timer {
         interval: Constants.reduceMotion ? 50 : 33
         repeat: true
-        running: effect.plotActive && (effect.pendingAudio || (effect.mode === "orbit" && effect.orbitSettling))
+        running: effect.plotActive && (effect.pendingAudio || effect.orbitSettling)
         onRunningChanged: if (!running) effect.lastFrame = 0
 
         onTriggered: {
             effect.pendingAudio = false
-            if (effect.mode === "orbit")
-                effect.updateOrbit(effect.latestBands)
-            else if (effect.latestBands.length > 0)
-                effect.recordWaterfall(effect.latestBands)
+            effect.updateOrbit(effect.latestBands)
             effect.requestPaint()
         }
     }
@@ -241,66 +213,12 @@ Canvas {
         ctx.stroke()
     }
 
-    function clearHistory() {
-        history = []
-        historyHead = 0
-        historyCount = 0
-    }
-
-    function recordWaterfall(bands) {
-        const row = new Uint8Array(bandCount)
-        for (let band = 0; band < bandCount; ++band) {
-            const energy = Math.min(1, Math.max(0, bands[band] || 0))
-            row[band] = Math.round(Math.log1p(18 * energy) / Math.log(19) * waterfallLevels)
-        }
-        history[historyHead] = row
-        historyHead = (historyHead + 1) % historyLimit
-        historyCount = Math.min(historyCount + 1, historyLimit)
-    }
-
-    function drawWaterfall(ctx) {
-        const left = waterfallInset
-        const top = waterfallInset
-        const plotWidth = width - 2 * left
-        const plotHeight = height - 2 * top
-        const step = plotWidth / bandCount
-        const rowHeight = plotHeight / historyLimit
-        const oldest = (historyHead + historyLimit - historyCount) % historyLimit
-        ctx.fillStyle = Constants.surfaceSunken
-        ctx.fillRect(left, top, plotWidth, plotHeight)
-
-        for (let row = 0; row < historyCount; ++row) {
-            const bands = history[(oldest + row) % historyLimit]
-            const y = Math.floor(top + (historyLimit - historyCount + row) * rowHeight)
-            const bottom = Math.floor(top + (historyLimit - historyCount + row + 1) * rowHeight)
-
-            let start = 0
-            while (start < bandCount) {
-                const level = bands[start]
-                let end = start + 1
-                while (end < bandCount && bands[end] === level)
-                    ++end
-
-                if (level > 0) {
-                    const x = Math.round(left + start * step)
-                    const right = Math.round(left + end * step)
-                    ctx.fillStyle = waterfallPalette[level]
-                    ctx.fillRect(x, y, right - x, bottom - y)
-                }
-                start = end
-            }
-        }
-    }
-
     onPaint: {
         const ctx = getContext("2d")
         ctx.reset()
         ctx.clearRect(0, 0, width, height)
         if (width < 16 || height < 16)
             return
-        if (mode === "orbit")
-            drawOrbit(ctx)
-        else
-            drawWaterfall(ctx)
+        drawOrbit(ctx)
     }
 }
