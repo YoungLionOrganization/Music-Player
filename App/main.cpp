@@ -9,6 +9,7 @@
 #include <QQuickImageProvider>
 #include <QSvgRenderer>
 #include <QEvent>
+#include <QEventLoop>
 #include <QFile>
 #include <QKeyEvent>
 #include <QQmlApplicationEngine>
@@ -212,6 +213,8 @@ int main(int argc, char **argv)
             apply(mode, QString());
             const QColor goldBackground = color("background");
             const QColor goldSpectrum = color("spectrumBase");
+            const QColor goldMiddle = color("spectrumMiddle");
+            const QColor goldTip = color("spectrumTip");
             for (const auto &accent : {QStringLiteral("#478BEE"), QStringLiteral("#D95784"), QStringLiteral("#13B5A6")}) {
                 apply(mode, accent);
                 for (const auto *name : surfaces) {
@@ -224,6 +227,13 @@ int main(int argc, char **argv)
                         ok = false;
                     }
                 }
+                const QColor base = color("spectrumBase"), middle = color("spectrumMiddle"), tip = color("spectrumTip");
+                if (!base.isValid() || !middle.isValid() || !tip.isValid()
+                    || base == middle || middle == tip || base == tip
+                    || middle == goldMiddle || tip == goldTip) {
+                    qCritical() << "Visualizer gradient did not follow the theme" << mode << accent;
+                    ok = false;
+                }
                 if (window->property("color").value<QColor>() != color("background")
                     || scene->property("color").value<QColor>() != color("surface")
                     || contrast(color("accent"), color("surface")) < 4.45
@@ -233,10 +243,49 @@ int main(int argc, char **argv)
                 }
             }
             apply(mode, QString());
-            if (color("background") != goldBackground || color("spectrumBase") != goldSpectrum) {
+            if (color("background") != goldBackground || color("spectrumBase") != goldSpectrum
+                || color("spectrumMiddle") != goldMiddle || color("spectrumTip") != goldTip) {
                 qCritical() << "Gold reset failed" << mode;
                 ok = false;
             }
+        }
+        auto *shell = window->findChild<QObject *>("defaultPlayerShell");
+        auto *workspace = window->findChild<QObject *>("animatedWorkspace");
+        auto *browser = window->findChild<QObject *>("libraryBrowser");
+        if (!shell || !workspace || !browser)
+            return 1;
+        window->setProperty("width", 1220);
+        window->setProperty("height", 800);
+        const auto settle = [](int milliseconds) {
+            QEventLoop loop;
+            QTimer::singleShot(milliseconds, &loop, &QEventLoop::quit);
+            loop.exec();
+        };
+        theme->setProperty("reduceMotion", true);
+        shell->setProperty("section", 2);
+        settle(40);
+        const double narrow = browser->property("width").toDouble();
+        shell->setProperty("section", 3);
+        settle(40);
+        const double wide = browser->property("width").toDouble();
+        if (workspace->property("sceneReveal").toDouble() > 0.001 || wide <= narrow + 100) {
+            qCritical() << "Reduced motion playlist layout failed" << narrow << wide;
+            ok = false;
+        }
+        theme->setProperty("reduceMotion", false);
+        shell->setProperty("section", 2);
+        settle(450);
+        if (workspace->property("sceneReveal").toDouble() < 0.999
+            || std::abs(browser->property("width").toDouble() - narrow) > 2) {
+            qCritical() << "Workspace did not restore after leaving playlists";
+            ok = false;
+        }
+        shell->setProperty("section", 3);
+        settle(450);
+        if (workspace->property("sceneReveal").toDouble() > 0.001
+            || std::abs(browser->property("width").toDouble() - wide) > 2) {
+            qCritical() << "Workspace did not expand after entering playlists";
+            ok = false;
         }
         return ok ? 0 : 1;
     }

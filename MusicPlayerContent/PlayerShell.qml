@@ -845,6 +845,7 @@ Item {
 
         RowLayout {
             id: workspace
+            objectName: "animatedWorkspace"
             Layout.fillWidth: true
             Layout.fillHeight: true
             readonly property bool splitWorkspace: !shell.compact && !shell.expanded
