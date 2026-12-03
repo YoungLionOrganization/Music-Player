@@ -10,13 +10,13 @@ Check `uname -m` (must be x86_64). Install tools with `sudo pacman -Syu --needed
 
 ## Native package and automatic download
 
-**File:** Download the [native package](https://packages.younglion.xyz/younglion-music-player/releases/v0.2.0/extended/47043892917-1/arch/x86_64/younglion-music-player-0.2.0-1-x86_64.pkg.tar.zst), its [signature](https://packages.younglion.xyz/younglion-music-player/releases/v0.2.0/extended/47043892917-1/arch/x86_64/younglion-music-player-0.2.0-1-x86_64.pkg.tar.zst.sig), and the [public key](https://packages.younglion.xyz/younglion-music-player/releases/v0.2.0/extended/47043892917-1/arch/x86_64/pacman.asc). Keep the package and signature together. Import the verified key as shown below, then run `sudo pacman -U ./younglion-music-player-0.2.0-1-x86_64.pkg.tar.zst`.
+**File:** Download the [native package](https://packages.younglion.xyz/pacman/stable/x86_64/younglion-music-player-0.2.0-1-x86_64.pkg.tar.zst), its [signature](https://packages.younglion.xyz/pacman/stable/x86_64/younglion-music-player-0.2.0-1-x86_64.pkg.tar.zst.sig), and the [public key](https://packages.younglion.xyz/pacman/stable/x86_64/pacman.asc). Keep the package and signature together. Import the verified key as shown below, then run `sudo pacman -U ./younglion-music-player-0.2.0-1-x86_64.pkg.tar.zst`.
 
 **Terminal (automatic download and install, no repository configuration):**
 ```bash
 (
   set -e
-  repo='https://packages.younglion.xyz/younglion-music-player/releases/v0.2.0/extended/47043892917-1/arch/x86_64'
+  repo='https://packages.younglion.xyz/pacman/stable/x86_64'
   pkg=younglion-music-player-0.2.0-1-x86_64.pkg.tar.zst
   tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
   cd "$tmp"
