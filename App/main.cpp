@@ -3,6 +3,8 @@
 
 #include <QGuiApplication>
 #include <QIcon>
+#include <QColor>
+#include <cmath>
 #include <QPainter>
 #include <QQuickImageProvider>
 #include <QSvgRenderer>
@@ -95,8 +97,9 @@ int main(int argc, char **argv)
 {
     PlayerApplication app(argc, argv);
     const bool verifyPlaylistUi = app.arguments().contains("--verify-playlist-ui");
+    const bool verifyTheme = app.arguments().contains("--verify-theme");
     std::unique_ptr<QTemporaryDir> testSettings;
-    if (verifyPlaylistUi) {
+    if (verifyPlaylistUi || verifyTheme) {
         testSettings = std::make_unique<QTemporaryDir>();
         if (!testSettings->isValid())
             return 1;
@@ -104,7 +107,7 @@ int main(int argc, char **argv)
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, testSettings->path());
         QStandardPaths::setTestModeEnabled(true);
     }
-    app.setOrganizationName(verifyPlaylistUi ? "YoungLionUiTest" : "YoungLion");
+    app.setOrganizationName(verifyTheme ? "YoungLionThemeTest" : verifyPlaylistUi ? "YoungLionUiTest" : "YoungLion");
     app.setApplicationName("YoungLion Music Player");
     app.setApplicationVersion(QStringLiteral(MUSICPLAYER_RELEASE));
     app.setDesktopFileName("xyz.younglion.musicplayer");
@@ -150,7 +153,7 @@ int main(int argc, char **argv)
     }
 #endif
     const bool verifyPlayback = args.size() == 4 && args.at(1) == "--verify-playback";
-    if (!verify && !verifyPlayback && !verifyPlaylistUi && !args.contains("--safe-mode"))
+    if (!verify && !verifyPlayback && !verifyPlaylistUi && !verifyTheme && !args.contains("--safe-mode"))
         plugins.restore();
     if (args.contains("--verify-restored-plugin"))
         return plugins.items().size() == 2 ? 0 : 1;
@@ -179,6 +182,64 @@ int main(int argc, char **argv)
     engine.loadFromModule("MusicPlayer", "App");
     if (engine.rootObjects().isEmpty())
         return 1;
+    if (verifyTheme) {
+        auto *window = engine.rootObjects().constFirst();
+        auto *scene = window->findChild<QObject *>("visualSceneSurface");
+        auto *theme = engine.singletonInstance<QObject *>(QStringLiteral("MusicPlayer"), QStringLiteral("Constants"));
+        if (!theme || !scene)
+            return 1;
+        const auto color = [theme](const char *name) { return theme->property(name).value<QColor>(); };
+        const auto luminance = [](const QColor &value) {
+            const auto linear = [](double v) {
+                return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4);
+            };
+            return 0.2126 * linear(value.redF()) + 0.7152 * linear(value.greenF()) + 0.0722 * linear(value.blueF());
+        };
+        const auto contrast = [&luminance](const QColor &a, const QColor &b) {
+            const double x = luminance(a), y = luminance(b);
+            return (std::max(x, y) + 0.05) / (std::min(x, y) + 0.05);
+        };
+        const auto apply = [theme](const QString &mode, const QString &accent) {
+            theme->setProperty("themeMode", mode);
+            theme->setProperty("customAccent", accent);
+            QCoreApplication::processEvents();
+        };
+        const char *const surfaces[] = {"background", "backgroundAlt", "surface", "surfaceRaised",
+            "surfaceSunken", "surfaceHover", "surfacePressed", "surfaceSelected", "controlSurface",
+            "border", "borderStrong", "borderSubtle", "divider", "spectrumBase", "orbitLow"};
+        bool ok = true;
+        for (const auto &mode : {QStringLiteral("dark"), QStringLiteral("light")}) {
+            apply(mode, QString());
+            const QColor goldBackground = color("background");
+            const QColor goldSpectrum = color("spectrumBase");
+            for (const auto &accent : {QStringLiteral("#478BEE"), QStringLiteral("#D95784"), QStringLiteral("#13B5A6")}) {
+                apply(mode, accent);
+                for (const auto *name : surfaces) {
+                    const auto value = color(name);
+                    const bool hueMatches = accent == "#478BEE" ? value.blue() > value.red()
+                        : accent == "#D95784" ? value.red() > value.green()
+                        : value.green() > value.red();
+                    if (!value.isValid() || !hueMatches) {
+                        qCritical() << "Theme color mismatch" << mode << accent << name << value;
+                        ok = false;
+                    }
+                }
+                if (window->property("color").value<QColor>() != color("background")
+                    || scene->property("color").value<QColor>() != color("surface")
+                    || contrast(color("accent"), color("surface")) < 4.45
+                    || contrast(color("textOnPrimary"), color("accent")) < 4.45) {
+                    qCritical() << "Theme bindings or contrast failed" << mode << accent;
+                    ok = false;
+                }
+            }
+            apply(mode, QString());
+            if (color("background") != goldBackground || color("spectrumBase") != goldSpectrum) {
+                qCritical() << "Gold reset failed" << mode;
+                ok = false;
+            }
+        }
+        return ok ? 0 : 1;
+    }
     if (verifyPlaylistUi) {
         auto *window = engine.rootObjects().constFirst();
         auto *shell = window->findChild<QObject *>("defaultPlayerShell");
