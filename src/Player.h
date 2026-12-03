@@ -59,6 +59,8 @@ public:
     Q_INVOKABLE bool removePlaylist(const QString &name);
     Q_INVOKABLE QVariantList playlistTracks(const QString &name) const;
     Q_INVOKABLE QString createFolderPlaylist(const QString &name, const QUrl &folder, bool recursive);
+    Q_INVOKABLE QString importPlaylist(const QString &name, const QUrl &file);
+    Q_INVOKABLE bool exportPlaylist(const QString &name, const QUrl &file);
     Q_INVOKABLE void scanFolder(const QUrl &folder);
     Q_INVOKABLE void playAt(int index);
     Q_INVOKABLE void move(int from, int to);

@@ -6,6 +6,11 @@
 #include <QDirIterator>
 #include <QFileInfo>
 #include <QSet>
+#include <QFile>
+#include <QSaveFile>
+#include <QStringDecoder>
+#include <QRegularExpression>
+#include <QMap>
 #include <algorithm>
 #include <QMediaMetaData>
 #include <QRandomGenerator>
@@ -337,6 +342,133 @@ QString Player::createFolderPlaylist(const QString &name, const QUrl &folder, bo
     if (title.isEmpty())
         title = tr("Music folder");
     return storePlaylist(title, folderTracks(folder, recursive), false) ? title : QString();
+}
+
+QString Player::importPlaylist(const QString &name, const QUrl &file)
+{
+    constexpr qint64 maxSize = 8 * 1024 * 1024;
+    if (!file.isLocalFile()) {
+        playlistError(tr("Select a local M3U, M3U8 or PLS playlist file."));
+        return {};
+    }
+    const QFileInfo info(file.toLocalFile());
+    const QString suffix = info.suffix().toLower();
+    if (suffix != "m3u" && suffix != "m3u8" && suffix != "pls") {
+        playlistError(tr("This playlist format is not supported."));
+        return {};
+    }
+    QFile input(info.absoluteFilePath());
+    if (!input.open(QIODevice::ReadOnly) || input.size() > maxSize) {
+        playlistError(tr("Cannot read playlist file (maximum 8 MiB)."));
+        return {};
+    }
+    const QByteArray bytes = input.read(maxSize + 1);
+    if (bytes.size() > maxSize || input.error() != QFileDevice::NoError) {
+        playlistError(tr("Cannot read playlist file (maximum 8 MiB)."));
+        return {};
+    }
+    QStringDecoder utf8(QStringDecoder::Utf8);
+    QString contents = utf8(bytes);
+    if (utf8.hasError()) {
+        if (suffix == "m3u8") {
+            playlistError(tr("The M3U8 file is not valid UTF-8."));
+            return {};
+        }
+        contents = QString::fromLocal8Bit(bytes);
+    }
+    if (contents.startsWith(QChar(0xfeff)))
+        contents.remove(0, 1);
+    QStringList entries;
+    QMap<int, QString> plsEntries;
+    const QRegularExpression plsFile(QStringLiteral("^File([1-9][0-9]*)\\s*=\\s*(.*)$"),
+                                     QRegularExpression::CaseInsensitiveOption);
+    for (QString line : contents.split('\n')) {
+        line = line.trimmed();
+        if (line.isEmpty())
+            continue;
+        if (line.startsWith("#EXT-X-", Qt::CaseInsensitive)) {
+            playlistError(tr("This is an HLS stream manifest. Enter its HTTP or HTTPS URL as a stream instead."));
+            return {};
+        }
+        if (suffix == "pls") {
+            const auto match = plsFile.match(line);
+            if (match.hasMatch()) {
+                bool ok = false;
+                const int index = match.captured(1).toInt(&ok);
+                if (ok)
+                    plsEntries.insert(index, match.captured(2));
+            }
+        } else if (!line.startsWith('#')) {
+            entries.append(line);
+        }
+    }
+    if (suffix == "pls")
+        entries = plsEntries.values();
+    if (entries.size() > 100000) {
+        playlistError(tr("This playlist exceeds the 100,000 entry limit."));
+        return {};
+    }
+    const QDir base(info.absolutePath());
+    const QRegularExpression scheme(QStringLiteral("^[A-Za-z][A-Za-z0-9+.-]*:"));
+    const QRegularExpression windowsDrive(QStringLiteral("^[A-Za-z]:[/\\\\]"));
+    QList<QUrl> tracks;
+    for (const QString &entry : entries) {
+        if (entry.isEmpty() || entry.contains(QChar(0)))
+            continue;
+        QUrl url;
+        if (windowsDrive.match(entry).hasMatch()) {
+#ifdef Q_OS_WIN
+            url = QUrl::fromLocalFile(QDir::fromNativeSeparators(entry));
+#else
+            continue; // A Windows drive letter is not a local path on Unix.
+#endif
+        } else if (scheme.match(entry).hasMatch()) {
+            url = QUrl(entry, QUrl::StrictMode);
+        } else {
+            const QString path = QDir::fromNativeSeparators(entry);
+            url = QUrl::fromLocalFile(QDir::cleanPath(base.absoluteFilePath(path)));
+        }
+        if (supported(url))
+            tracks.append(url);
+    }
+    const QString title = name.trimmed().isEmpty() ? info.completeBaseName() : name.trimmed();
+    return storePlaylist(title, tracks, false) ? title : QString();
+}
+
+bool Player::exportPlaylist(const QString &name, const QUrl &file)
+{
+    const auto tracks = readPlaylist(name);
+    if (tracks.isEmpty() || !file.isLocalFile())
+        return playlistError(tr("Select a nonempty playlist and a local destination."));
+    QString path = file.toLocalFile();
+    if (QFileInfo(path).suffix().isEmpty())
+        path += ".m3u8";
+    const QString suffix = QFileInfo(path).suffix().toLower();
+    if (suffix != "m3u8" && suffix != "m3u")
+        return playlistError(tr("Export requires a .m3u8 or .m3u filename."));
+    QSaveFile output(path);
+    if (!output.open(QIODevice::WriteOnly))
+        return playlistError(tr("The playlist file could not be opened for writing."));
+    const QDir base(QFileInfo(path).absolutePath());
+    QByteArray bytes("#EXTM3U\n");
+    for (const QUrl &url : tracks) {
+        QString line = url.toString(QUrl::FullyEncoded);
+        if (url.isLocalFile()) {
+            QString relative = base.relativeFilePath(url.toLocalFile());
+            if (relative.startsWith('#'))
+                relative.prepend("./");
+            // A URL escapes newlines and other characters that cannot occur in a line-based path.
+            if (!relative.contains('\n') && !relative.contains('\r') && relative == relative.trimmed()
+                && !relative.contains(QChar(0)))
+                line = relative;
+        }
+        bytes += line.toUtf8() + '\n';
+    }
+    if (output.write(bytes) != bytes.size() || !output.commit())
+        return playlistError(tr("The playlist file could not be saved."));
+    m_error.clear();
+    emit stateChanged();
+    return true;
 }
 
 void Player::scanFolder(const QUrl &folder)
