@@ -5,11 +5,12 @@ Item {
     id: view
     required property var player
     required property string mode
+    property bool inputActive: true
     readonly property bool waterfall: mode === "waterfall"
     readonly property int bandCount: 96
     readonly property int historyLimit: 128
     readonly property int paletteLevels: 64
-    readonly property bool activePlot: visible && Window.window !== null
+    readonly property bool activePlot: inputActive && visible && Window.window !== null
         && Window.window.visible && Window.window.visibility !== Window.Minimized
         && Qt.application.state !== Qt.ApplicationSuspended
         && Qt.application.state !== Qt.ApplicationHidden
@@ -23,6 +24,23 @@ Item {
     property var stereoFrames: []
     property var stereo: ({})
     property bool dirty: false
+    property bool stereoFading: false
+    property real stereoOpacity: 0
+    property real stereoTarget: 0
+    property real correlationDisplay: 0
+    property double lastTick: 0
+    property bool pendingBreak: false
+    property var lastHeatRow: []
+    function appendHeat(row) {
+        history[historyHead] = row
+        historyHead = (historyHead + 1) % historyLimit
+        historyCount = Math.min(historyCount + 1, historyLimit)
+    }
+    function insertBreak() {
+        if (historyCount > 0)
+            appendHeat(new Uint8Array(bandCount))
+        lastHeatRow = []
+    }
     readonly property bool showLabels: width >= 280 && height >= 140
     readonly property real leftInset: showLabels ? 48 : 4
     readonly property real topInset: showLabels ? 23 : 4
@@ -51,72 +69,93 @@ Item {
         if (waterfall) {
             const frame = player.spectrogramFrame
             if (frame.generation === undefined) {
-                reset()
+                if (Constants.smoothVisuals) pendingBreak = true
+                else reset()
+                dirty = true
                 return
             }
-            if (generation !== Number(frame.generation)) {
-                reset()
-                generation = Number(frame.generation)
-            }
-            maximumHz = Number(frame.maximumHz) || 16000
-            intervalSeconds = Number(frame.interval) || 0.04
             const rows = frame.rows || []
-            const sequence = Number(frame.sequence)
-            if (!rows.length || sequence === lastSequence)
+            if (!rows.length)
                 return
-            if (lastSequence >= 0 && sequence - lastSequence !== rows.length) {
-                // Do not join data across a skipped or hidden interval.
-                history = []
-                historyHead = historyCount = 0
+            const nextHz = Number(frame.maximumHz) || 16000
+            const nextInterval = Number(frame.interval) || 0.04
+            const nextGeneration = Number(frame.generation)
+            const sequence = Number(frame.sequence)
+            if (generation !== nextGeneration) {
+                // A new track is a new FFT stream. Keep prior measured history
+                // only if the axes still describe it correctly; mark the break.
+                if (!Constants.smoothVisuals || Math.abs(nextHz - maximumHz) > 0.01
+                        || Math.abs(nextInterval - intervalSeconds) > 0.00001)
+                    reset()
+                else
+                    pendingBreak = true
+                generation = nextGeneration
+                lastSequence = -1
+            }
+            maximumHz = nextHz
+            intervalSeconds = nextInterval
+            if (sequence === lastSequence)
+                return
+            if (lastSequence >= 0 && sequence - lastSequence !== rows.length)
+                pendingBreak = true
+            if (pendingBreak) {
+                insertBreak()
+                pendingBreak = false
             }
             for (const row of rows) {
                 if (row.length !== bandCount)
                     continue
                 const levels = new Uint8Array(bandCount)
-                for (let i = 0; i < bandCount; ++i)
-                    levels[i] = Math.round(Math.max(0, Math.min(1, (Number(row[i]) + 80) / 80)) * paletteLevels)
-                history[historyHead] = levels
-                historyHead = (historyHead + 1) % historyLimit
-                historyCount = Math.min(historyLimit, historyCount + 1)
+                for (let i = 0; i < bandCount; ++i) {
+                    const level = Math.max(0, Math.min(1, (Number(row[i]) + 80) / 80))
+                    // Smooth color display only; never fabricate extra time slices.
+                    levels[i] = Math.round(level * paletteLevels)
+                }
+                appendHeat(levels)
             }
             lastSequence = sequence
         } else {
             const frame = player.stereoFrame
-            if (frame.generation === undefined || Number(frame.generation) !== generation) {
+            const nextGeneration = frame.generation === undefined ? -1 : Number(frame.generation)
+            if (nextGeneration !== generation && !Constants.smoothVisuals)
                 stereoFrames = []
-                generation = frame.generation === undefined ? -1 : Number(frame.generation)
-            }
+            generation = nextGeneration
             stereo = frame
-            if (!stereo.hasSignal) {
-                stereoFrames = []
-            } else {
-                stereoFrames.push(stereo)
-                if (stereoFrames.length > 4)
+            stereoTarget = player.playing && frame.hasSignal ? 1 : 0
+            if (stereoTarget) {
+                stereoFrames.push(frame)
+                const limit = Constants.smoothVisuals ? Math.max(2, Math.min(8, Math.round(Constants.visualReleaseMs / 70))) : 1
+                while (stereoFrames.length > limit)
                     stereoFrames.shift()
             }
+            if (!Constants.smoothVisuals) {
+                stereoOpacity = stereoTarget
+                correlationDisplay = Number(frame.correlation) || 0
+                if (!stereoTarget) stereoFrames = []
+            }
+            stereoFading = true
         }
         dirty = true
     }
 
-    Binding {
-        target: view.player
-        property: "liveAnalysisMode"
-        value: view.activePlot ? (view.waterfall ? 1 : 2) : 0
-        restoreMode: Binding.RestoreBindingOrValue
-    }
-
     onModeChanged: { reset(); collect() }
     onActivePlotChanged: {
-        if (activePlot) {
-            reset()
-            collect()
-        }
+        lastTick = 0
+        if (activePlot) collect()
     }
     Component.onCompleted: collect()
 
     Connections {
         target: view.player
+        enabled: view.activePlot
         function onAudioChanged() { view.collect() }
+        function onStateChanged() {
+            if (!view.waterfall && !view.player.playing) {
+                view.stereoTarget = 0
+                view.stereoFading = true
+                view.dirty = true
+            }
+        }
     }
     Connections {
         target: Constants
@@ -124,20 +163,35 @@ Item {
             heat.requestPaint()
             overlay.requestPaint()
         }
-        function onReduceMotionChanged() {
-            if (Constants.reduceMotion && view.stereoFrames.length > 1)
+        function onSmoothVisualsChanged() {
+            if (!Constants.smoothVisuals && view.stereoFrames.length > 1)
                 view.stereoFrames = [view.stereoFrames[view.stereoFrames.length - 1]]
+            view.collect()
+            heat.requestPaint()
             overlay.requestPaint()
         }
     }
     Timer {
-        interval: Constants.reduceMotion ? 50 : 40
-        repeat: false
-        running: view.activePlot && view.dirty
+        interval: view.waterfall ? (Constants.reduceMotion ? 50 : 40) : Constants.visualFrameInterval
+        repeat: true
+        running: view.activePlot && (view.dirty || (!view.waterfall && view.stereoFading))
+        onRunningChanged: if (!running) view.lastTick = 0
         onTriggered: {
+            const now = Date.now()
+            const dt = view.lastTick ? Math.max(0.008, Math.min(0.10, (now - view.lastTick) / 1000)) : 0.016
+            view.lastTick = now
             view.dirty = false
-            if (view.waterfall)
+            if (view.waterfall) {
                 heat.requestPaint()
+            } else {
+                view.stereoOpacity = Constants.visualStep(view.stereoOpacity, view.stereoTarget, dt)
+                const target = view.stereo.correlationValid ? Number(view.stereo.correlation) : 0
+                view.correlationDisplay += (target - view.correlationDisplay) * Constants.visualBlend(dt)
+                if (Math.abs(target - view.correlationDisplay) < 0.001)
+                    view.correlationDisplay = target
+                view.stereoFading = view.stereoOpacity !== view.stereoTarget || view.correlationDisplay !== target
+                if (view.stereoOpacity === 0) view.stereoFrames = []
+            }
             overlay.requestPaint()
         }
     }
@@ -151,7 +205,7 @@ Item {
         y: view.topInset
         width: view.historyLimit
         height: view.bandCount
-        smooth: false
+        smooth: Constants.smoothVisuals
         transform: Scale {
             origin.x: 0
             origin.y: 0
@@ -271,13 +325,13 @@ Item {
         gradient.addColorStop(0.55, Constants.spectrumMiddle)
         gradient.addColorStop(1, Constants.spectrumBase)
         ctx.fillStyle = gradient
-        const frames = Constants.reduceMotion ? stereoFrames.slice(-1) : stereoFrames
+        const frames = Constants.smoothVisuals ? stereoFrames : stereoFrames.slice(-1)
         for (let i = 0; i < frames.length; ++i) {
             const frame = frames[i], side = frame.side || [], mid = frame.mid || []
             const count = Math.min(side.length, mid.length)
             if (count < 2)
                 continue
-            ctx.globalAlpha = (i + 1) / frames.length * 0.86
+            ctx.globalAlpha = stereoOpacity * (i + 1) / frames.length * 0.86
             const dot = i === frames.length - 1 ? 1.8 : 1.2
             ctx.beginPath()
             // Plot real paired samples, not invented lines between decimated
@@ -299,7 +353,7 @@ Item {
         ctx.textAlign = "left"
         ctx.fillText(qsTr("VECTORSCOPE") + (stereo.mono ? " · " + qsTr("Mono input") : ""), 8, 10)
         const barX = 18, barY = height - 21, barW = width - 36
-        const correlation = Number(stereo.correlation) || 0
+        const correlation = correlationDisplay
         ctx.fillStyle = Constants.surfaceRaised
         ctx.fillRect(barX, barY, barW, 4)
         ctx.fillStyle = Constants.borderStrong
@@ -310,7 +364,7 @@ Item {
         }
         ctx.fillStyle = Constants.textSecondary
         ctx.textAlign = "left"; ctx.fillText("−1", barX, height - 7)
-        ctx.textAlign = "center"; ctx.fillText(qsTr("Correlation") + " " + (stereo.correlationValid ? correlation.toFixed(2) : "—"), width / 2, height - 7)
+        ctx.textAlign = "center"; ctx.fillText(qsTr("Correlation") + " " + (stereo.correlationValid ? Number(stereo.correlation).toFixed(2) : "—"), width / 2, height - 7)
         ctx.textAlign = "right"; ctx.fillText("+1", width - barX, height - 7)
         if (width >= 430) {
             const db = v => Number(v) > 0.0001 ? (20 * Math.log10(Number(v))).toFixed(1) : "−∞"
