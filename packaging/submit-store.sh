@@ -65,10 +65,22 @@ EOF
   obs)
     : "${OBS_TRIGGER_TOKEN:?Missing OBS_TRIGGER_TOKEN}" "${OBS_PROJECT:?Missing OBS_PROJECT}" "${OBS_PACKAGE:?Missing OBS_PACKAGE}"
     [[ "$OBS_PROJECT" =~ ^[a-zA-Z0-9:._-]+$ && "$OBS_PACKAGE" =~ ^[a-zA-Z0-9._-]+$ ]]
-    # Token must be scoped to the configured package and operation runservice.
-    curl --fail-with-body --silent --show-error --request POST \
+    # A runservice token cannot create source packages or upload spec files.
+    response=$(mktemp)
+    trap 'rm -f "$response"' EXIT
+    code=$(curl --silent --show-error --output "$response" --write-out '%{http_code}' --request POST \
       --header "Authorization: Token $OBS_TRIGGER_TOKEN" \
-      "https://api.opensuse.org/trigger/runservice?project=$OBS_PROJECT&package=$OBS_PACKAGE"
+      "https://api.opensuse.org/trigger/runservice?project=$OBS_PROJECT&package=$OBS_PACKAGE")
+    if [[ "$code" == 404 ]] && grep -q 'unknown_package' "$response"; then
+      echo "::error::OBS package $OBS_PROJECT/$OBS_PACKAGE does not exist. Download the obs-source artifact and use packaging/obs/upload-source.sh with authenticated osc, or configure OBS_SOURCE_CONFIG for automatic source upload."
+      echo "OBS publication blocked: source package must be created using source-write credentials, not a runservice token." >> "$GITHUB_STEP_SUMMARY"
+      exit 1
+    fi
+    if [[ ! "$code" =~ ^2[0-9][0-9]$ ]]; then
+      cat "$response" >&2
+      echo "::error::OBS service trigger returned HTTP $code"
+      exit 1
+    fi
     echo "OBS source service requested; package build/publication not yet verified: https://build.opensuse.org/package/show/$OBS_PROJECT/$OBS_PACKAGE" >> "$GITHUB_STEP_SUMMARY"
     ;;
   *) exit 2 ;;
