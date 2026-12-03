@@ -39,7 +39,7 @@ public:
     QUrl source() const { return m_media.source(); }
     int queueSize() const { return int(m_queue.size()); }
     bool canGoNext() const { return !m_queue.isEmpty() && (m_index + 1 < queueSize() || m_repeat == 1 || (m_shuffle && queueSize() > 1)); }
-    void stop() { m_media.stop(); }
+    void stop() { m_resume = -1; m_media.stop(); clearAnalysis(); }
     bool seekable() const { return m_media.isSeekable(); }
     qint64 position() const { return m_media.position(); }
     qint64 duration() const { return m_media.duration(); }
