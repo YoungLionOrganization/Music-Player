@@ -10,7 +10,7 @@ Launchpad has **accepted the source** version `0.2.0-1~resolute1`. Acceptance is
 
 ```bash
 sudo apt update
-sudo apt install software-properties-common
+sudo apt install -y software-properties-common
 sudo add-apt-repository ppa:younglion/stable
 sudo apt update
 apt-cache policy younglion-music-player
@@ -38,6 +38,8 @@ The native DEB targets Debian 13. Ubuntu/Mint users should prefer Snap or Flatpa
   curl -fsSLO "$base/younglion-music-player-v0.2.0-SHA256SUMS.txt"
   grep -F "  $pkg" younglion-music-player-v0.2.0-SHA256SUMS.txt | sha256sum -c -
   chmod 755 "$tmp"
+  chmod 644 "$pkg"
+  sudo apt update
   sudo apt install "./$pkg"
 )
 ```
@@ -46,15 +48,15 @@ The native DEB targets Debian 13. Ubuntu/Mint users should prefer Snap or Flatpa
 ```bash
 (
   set -e
-  repo=$(curl -fsSL 'https://packages.younglion.xyz/younglion-music-player/releases/v0.2.0/distribution.json' | jq -er .apt)
+  repo='https://packages.younglion.xyz/apt/stable'
   tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
   curl -fsSL "$repo/signing-key.asc" -o "$tmp/key.asc"
   fpr=$(gpg --batch --show-keys --with-colons "$tmp/key.asc" | awk -F: '$1=="fpr" {print $10; exit}')
   test "$fpr" = B7069B53B4EE2F34A4CBBD656BAF75861AD05483
   sudo install -d -m 755 /etc/apt/keyrings
-  gpg --batch --dearmor < "$tmp/key.asc" | sudo tee /etc/apt/keyrings/younglion-music-player.gpg >/dev/null
-  sudo chmod 644 /etc/apt/keyrings/younglion-music-player.gpg
-  printf 'deb [signed-by=/etc/apt/keyrings/younglion-music-player.gpg] %s stable main\n' "$repo" | sudo tee /etc/apt/sources.list.d/younglion-music-player.list
+  gpg --batch --dearmor < "$tmp/key.asc" | sudo tee /etc/apt/keyrings/younglion.gpg >/dev/null
+  sudo chmod 644 /etc/apt/keyrings/younglion.gpg
+  printf 'deb [signed-by=/etc/apt/keyrings/younglion.gpg] %s stable main\n' "$repo" | sudo tee /etc/apt/sources.list.d/younglion.list
   sudo apt update
   sudo apt install younglion-music-player
 )
@@ -71,7 +73,7 @@ sudo apt install --only-upgrade younglion-music-player
 sudo apt remove younglion-music-player
 ```
 
-The YoungLion private repository is a version-specific snapshot, so upgrade by following the next release's instructions. Remove the exact YoungLion list/keyring files if no longer used. To remove the Ubuntu PPA, use `sudo add-apt-repository --remove ppa:younglion/stable`; this does not remove the installed package automatically.
+The shared YoungLion APT URL currently serves the signed v0.2.0 snapshot. Future multi-app index publication is not yet automated. Remove the exact YoungLion list/keyring files if no longer used. To remove the Ubuntu PPA, use `sudo add-apt-repository --remove ppa:younglion/stable`; this does not remove the installed package automatically.
 
 
 See [verification](verification.md) and [troubleshooting](troubleshooting.md) for signing, integrity and common installation errors.
