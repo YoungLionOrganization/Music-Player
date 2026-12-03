@@ -142,6 +142,31 @@ int main(int argc, char **argv)
         "HLS manifest was treated as a playlist");
     ok &= check(player.removePlaylist("top only") && !player.playlists().contains("top only")
         && QFile::exists(songA), "Playlist deletion removed a source file or failed");
+    // Edit a saved playlist without replacing or modifying the active queue.
+    const auto queueBefore = player.queue();
+    int playlistNotifications = 0;
+    QObject::connect(&player, &Player::playlistsChanged, &app, [&] { ++playlistNotifications; });
+    ok &= check(player.createPlaylist("Independent"), "Empty playlist creation failed");
+    ok &= check(player.playlists().contains("Independent") && player.playlistTracks("Independent").isEmpty(),
+        "Empty saved playlist is not discoverable");
+    ok &= check(player.addToPlaylist("Independent", {QUrl::fromLocalFile(QFileInfo(songA).canonicalFilePath()),
+        QUrl::fromLocalFile(QFileInfo(songB).canonicalFilePath())}), "Adding tracks directly to playlist failed");
+    ok &= check(player.movePlaylistTrack("Independent", 1, 0)
+        && player.playlistTracks("Independent").value(0).toMap().value("url").toUrl()
+            == QUrl::fromLocalFile(QFileInfo(songB).canonicalFilePath()), "Saved track reordering failed");
+    ok &= check(player.removePlaylistTrack("Independent", 1)
+        && player.playlistTracks("Independent").size() == 1, "Saved track removal failed");
+    ok &= check(player.queue() == queueBefore, "Editing a playlist changed the active queue");
+    bool visible = false;
+    for (const auto &entry : player.playlistSummaries()) {
+        const auto item = entry.toMap();
+        if (item.value("name") == "Independent" && item.value("count").toInt() == 1)
+            visible = true;
+    }
+    ok &= check(visible && playlistNotifications == 4, "Playlist model did not publish edits");
+    ok &= check(player.removePlaylistTrack("Independent", 0)
+        && player.playlists().contains("Independent") && player.playlistTracks("Independent").isEmpty(),
+        "Removing the last track deleted the saved playlist");
     QSettings persisted;
     const auto saved = persisted.value("playlists").toMap();
     ok &= check(saved.contains("Album") && saved.value("sample").toStringList().size() == 4,
