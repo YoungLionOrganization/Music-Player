@@ -182,7 +182,7 @@ Item {
     }
 
     function accentArtwork(name) {
-        return artwork(Constants.isDark ? name + "-ink" : name)
+        return artwork(Constants.luminance(Constants.textOnPrimary) < 0.5 ? name + "-ink" : name)
     }
 
     component ThemeSurface: Rectangle {
@@ -454,6 +454,11 @@ Item {
         }
     }
 
+    ColorDialog {
+        id: themeColorDialog
+        title: qsTr("General theme color")
+        onAccepted: Constants.customAccent = Qt.rgba(selectedColor.r, selectedColor.g, selectedColor.b, 1).toString()
+    }
     ColorDialog {
         id: logoColorDialog
         title: qsTr("Logo color")
@@ -1500,6 +1505,72 @@ Item {
                             }
                             Switch { text: qsTr("Light theme"); checked: !Constants.isDark; onToggled: preferences.lightTheme = checked }
                             Switch { text: qsTr("Reduce motion"); checked: preferences.reduceMotion; onToggled: preferences.reduceMotion = checked }
+                            Label {
+                                text: qsTr("Theme color")
+                                font.weight: Font.DemiBold
+                                Layout.topMargin: 8
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                wrapMode: Text.WordWrap
+                                text: qsTr("Changes buttons, selections, progress bars and visualizers across the player.")
+                                color: Constants.textSecondary
+                            }
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: 6
+                                Repeater {
+                                    model: [
+                                        {name: qsTr("Gold"), color: ""},
+                                        {name: qsTr("Blue"), color: "#478BEE"},
+                                        {name: qsTr("Teal"), color: "#13B5A6"},
+                                        {name: qsTr("Green"), color: "#48AE68"},
+                                        {name: qsTr("Violet"), color: "#986BEA"},
+                                        {name: qsTr("Rose"), color: "#D95784"},
+                                        {name: qsTr("Orange"), color: "#EA8A36"}
+                                    ]
+                                    delegate: ToolButton {
+                                        id: swatch
+                                        required property var modelData
+                                        width: 44
+                                        height: 44
+                                        checkable: true
+                                        checked: Constants.customAccent.toLowerCase() === modelData.color.toLowerCase()
+                                        Accessible.name: modelData.name
+                                        onClicked: Constants.customAccent = modelData.color
+                                        background: Rectangle {
+                                            radius: 22
+                                            color: Constants.surfaceRaised
+                                            border.width: swatch.checked || swatch.visualFocus ? 2 : 0
+                                            border.color: Constants.focusRing
+                                        }
+                                        contentItem: Item {
+                                            Rectangle {
+                                                anchors.centerIn: parent
+                                                width: 26
+                                                height: 26
+                                                radius: 13
+                                                color: swatch.modelData.color || Constants.lionGold
+                                            }
+                                        }
+                                        ThemeToolTip { visible: swatch.hovered; text: swatch.modelData.name }
+                                    }
+                                }
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Button {
+                                    Layout.fillWidth: true
+                                    text: qsTr("Custom color…")
+                                    onClicked: { themeColorDialog.selectedColor = Constants.chosenAccent; themeColorDialog.open() }
+                                }
+                                Button {
+                                    text: qsTr("Reset")
+                                    enabled: Constants.hasCustomAccent
+                                    onClicked: Constants.customAccent = ""
+                                }
+                            }
+                            Label { text: qsTr("Logo"); font.weight: Font.DemiBold }
                             RowLayout {
                                 Layout.fillWidth: true
                                 Rectangle {
@@ -1802,11 +1873,12 @@ Item {
             currentIndex: shell.section
             background: Item {}
             Repeater {
-                model: [qsTr("Playing"), qsTr("Queue"), qsTr("Library"), qsTr("Lists")]
+                model: [qsTr("Playing"), qsTr("Queue"), qsTr("Library"), qsTr("Playlists")]
                 TabButton {
                     required property int index
                     required property string modelData
                     text: modelData
+                    font.pixelSize: shell.width < 380 ? 11 : 13
                     implicitHeight: 48
                     KeyNavigation.up: shell.transportAction
                     onClicked: shell.switchSection(index)
