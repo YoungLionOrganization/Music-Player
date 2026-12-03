@@ -1598,6 +1598,7 @@ Item {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         contentWidth: availableWidth
+                        property int category: 0
                         clip: true
 
                         ColumnLayout {
@@ -1606,209 +1607,399 @@ Item {
 
                             Label { text: qsTr("Settings"); font.pixelSize: 22; font.weight: Font.DemiBold }
 
-                            Label { text: qsTr("Appearance"); font.pixelSize: 18; font.weight: Font.DemiBold }
-                            ThemeComboBox {
-                                id: appearances
-                                Layout.fillWidth: true
-                                textRole: "name"
-                                Accessible.name: qsTr("Player appearance")
-                                model: shell.plugins.items.filter(function(item) { return item.kind === "shell" })
-                                onActivated: shell.plugins.shell = model[currentIndex].entry
-                            }
-                            ThemeButton {
-                                text: qsTr("Remove selected appearance")
-                                visible: appearances.currentIndex >= 0 && appearances.model[appearances.currentIndex]?.removable === true
-                                onClicked: shell.plugins.remove(appearances.model[appearances.currentIndex].id)
-                            }
-                            Switch { text: qsTr("Light theme"); checked: !Constants.isDark; onToggled: preferences.lightTheme = checked }
-                            Switch { text: qsTr("Reduce motion"); checked: preferences.reduceMotion; onToggled: preferences.reduceMotion = checked }
-                            Label {
-                                text: qsTr("Visualizer motion")
-                                font.weight: Font.DemiBold
-                                Layout.topMargin: 8
-                            }
-                            Switch {
-                                text: qsTr("Smooth visualizers")
-                                checked: Constants.visualSmoothing
-                                onToggled: Constants.visualSmoothing = checked
-                            }
-                            Label {
-                                Layout.fillWidth: true
-                                wrapMode: Text.WordWrap
-                                color: Constants.textSecondary
-                                text: Constants.reduceMotion ? qsTr("Reduce motion overrides visual smoothing.")
-                                    : qsTr("Smooth audio response and crossfade visualizer changes. Does not affect sound.")
-                            }
-                            RowLayout {
-                                Layout.fillWidth: true
-                                enabled: Constants.smoothVisuals
-                                Label { text: qsTr("Attack"); Layout.fillWidth: true }
-                                Label { text: Constants.visualAttackMs + " ms"; color: Constants.textSecondary }
-                            }
-                            Slider {
-                                Layout.fillWidth: true
-                                enabled: Constants.smoothVisuals
-                                from: 15; to: 300; stepSize: 5
-                                value: Constants.visualAttackMs
-                                Accessible.name: qsTr("Visualizer rise time")
-                                onMoved: Constants.visualAttackMs = Math.round(value)
-                            }
-                            RowLayout {
-                                Layout.fillWidth: true
-                                enabled: Constants.smoothVisuals
-                                Label { text: qsTr("Release"); Layout.fillWidth: true }
-                                Label { text: Constants.visualReleaseMs + " ms"; color: Constants.textSecondary }
-                            }
-                            Slider {
-                                Layout.fillWidth: true
-                                enabled: Constants.smoothVisuals
-                                from: 50; to: 1200; stepSize: 10
-                                value: Constants.visualReleaseMs
-                                Accessible.name: qsTr("Visualizer fall time")
-                                onMoved: Constants.visualReleaseMs = Math.round(value)
-                            }
-                            RowLayout {
-                                Layout.fillWidth: true
-                                enabled: Constants.smoothVisuals
-                                Label { text: qsTr("Mode crossfade"); Layout.fillWidth: true }
-                                Label { text: Constants.visualTransitionMs + " ms"; color: Constants.textSecondary }
-                            }
-                            Slider {
-                                Layout.fillWidth: true
-                                enabled: Constants.smoothVisuals
-                                from: 0; to: 1200; stepSize: 20
-                                value: Constants.visualTransitionMs
-                                Accessible.name: qsTr("Visualizer transition duration")
-                                onMoved: Constants.visualTransitionMs = Math.round(value)
-                            }
-                            ThemeButton {
-                                text: qsTr("Reset motion settings")
-                                onClicked: Constants.resetVisualMotion()
-                            }
-                            Label {
-                                text: qsTr("Theme color")
-                                font.weight: Font.DemiBold
-                                Layout.topMargin: 8
-                            }
-                            Label {
-                                Layout.fillWidth: true
-                                wrapMode: Text.WordWrap
-                                text: qsTr("Changes the entire palette: backgrounds, panels, buttons, selections and visualizers.")
-                                color: Constants.textSecondary
-                            }
                             Flow {
                                 Layout.fillWidth: true
                                 spacing: 6
                                 Repeater {
-                                    model: [
-                                        {name: qsTr("Gold"), color: ""},
-                                        {name: qsTr("Blue"), color: "#478BEE"},
-                                        {name: qsTr("Teal"), color: "#13B5A6"},
-                                        {name: qsTr("Green"), color: "#48AE68"},
-                                        {name: qsTr("Violet"), color: "#986BEA"},
-                                        {name: qsTr("Rose"), color: "#D95784"},
-                                        {name: qsTr("Orange"), color: "#EA8A36"}
-                                    ]
-                                    delegate: ToolButton {
-                                        id: swatch
-                                        required property var modelData
-                                        width: 44
-                                        height: 44
+                                    model: [qsTr("Playback"),qsTr("Appearance"),qsTr("Visualizers"),qsTr("Extensions")]
+                                    delegate: ThemeButton {
+                                        required property string modelData
+                                        required property int index
+                                        text: modelData
                                         checkable: true
-                                        checked: Constants.customAccent.toLowerCase() === modelData.color.toLowerCase()
-                                        Accessible.name: modelData.name
-                                        onClicked: Constants.customAccent = modelData.color
-                                        background: Rectangle {
-                                            radius: 22
-                                            color: Constants.surfaceRaised
-                                            border.width: swatch.checked || swatch.visualFocus ? 2 : 0
-                                            border.color: Constants.focusRing
+                                        checked: settingsPanel.category===index
+                                        onClicked: {
+                                            settingsPanel.category=index
+                                            if (settingsPanel.contentItem && settingsPanel.contentItem.contentY!==undefined)
+                                                settingsPanel.contentItem.contentY=0
                                         }
-                                        contentItem: Item {
-                                            Rectangle {
-                                                anchors.centerIn: parent
-                                                width: 26
-                                                height: 26
-                                                radius: 13
-                                                color: swatch.modelData.color || Constants.lionGold
-                                            }
-                                        }
-                                        ThemeToolTip { visible: swatch.hovered; text: swatch.modelData.name }
                                     }
                                 }
                             }
-                            RowLayout {
+                            Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Constants.divider }
+
+                            ColumnLayout {
+                                visible: settingsPanel.category === 0
                                 Layout.fillWidth: true
-                                ThemeButton {
+                                spacing: 8
+                                Label { text: qsTr("Audio transitions"); font.pixelSize: 18; font.weight: Font.DemiBold }
+                                Label {
                                     Layout.fillWidth: true
-                                    text: qsTr("Custom color…")
-                                    onClicked: { themeColorDialog.selectedColor = Constants.chosenAccent; themeColorDialog.open() }
+                                    wrapMode: Text.WordWrap
+                                    color: Constants.textSecondary
+                                    text: qsTr("Control how local songs blend into one another. Live streams and unsupported media use normal playback.")
                                 }
-                                ThemeButton {
-                                    text: qsTr("Reset")
-                                    enabled: Constants.hasCustomAccent
-                                    onClicked: Constants.customAccent = ""
+                                ThemeComboBox {
+                                    Layout.fillWidth: true
+                                    Accessible.name: qsTr("Audio transition mode")
+                                    model: [qsTr("Off — instant"), qsTr("Fade out / in"), qsTr("Linear crossfade"), qsTr("Equal-power mix")]
+                                    currentIndex: shell.player.transitionMode
+                                    onActivated: shell.player.transitionMode = currentIndex
                                 }
-                            }
-                            Label { text: qsTr("Logo"); font.weight: Font.DemiBold }
-                            RowLayout {
-                                Layout.fillWidth: true
+                                Label {
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    color: Constants.textSecondary
+                                    text: [
+                                        qsTr("Switch directly to the next track."),
+                                        qsTr("Fade the current song down, then fade the next one in."),
+                                        qsTr("Overlap both songs with complementary linear volume curves."),
+                                        qsTr("Blend both songs with equal-power volume curves. No automatic tempo or beat matching.")
+                                    ][shell.player.transitionMode]
+                                }
                                 Rectangle {
-                                    Layout.preferredWidth: 20
-                                    Layout.preferredHeight: 20
-                                    radius: 10
-                                    color: shell.logoColor
-                                    border.color: Constants.borderStrong
-                                }
-                                ThemeButton {
-                                    text: qsTr("Logo color…")
-                                    onClicked: {
-                                        logoColorDialog.selectedColor = shell.logoColor
-                                        logoColorDialog.open()
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 112
+                                    radius: 12
+                                    color: Constants.surfaceSunken
+                                    border.color: Constants.borderSubtle
+                                    visible: shell.player.transitionMode > 0
+                                    Canvas {
+                                        id: transitionPreview
+                                        anchors.fill: parent
+                                        anchors.margins: 12
+                                        onWidthChanged: requestPaint()
+                                        onHeightChanged: requestPaint()
+                                        Connections {
+                                            target: shell.player
+                                            function onTransitionSettingsChanged() { transitionPreview.requestPaint() }
+                                        }
+                                        Connections {
+                                            target: Constants
+                                            function onPaletteRevisionChanged() { transitionPreview.requestPaint() }
+                                        }
+                                        onPaint: {
+                                            const ctx=getContext("2d")
+                                            ctx.reset()
+                                            ctx.clearRect(0,0,width,height)
+                                            if (width<20 || height<20) return
+                                            const h=height-18, w=width
+                                            for (let channel=0;channel<2;++channel) {
+                                                ctx.beginPath()
+                                                for(let i=0;i<=40;++i) {
+                                                    const t=i/40
+                                                    let g=channel===0 ? 1-t : t
+                                                    if(shell.player.transitionMode===1)
+                                                        g=channel===0 ? Math.max(0,1-2*t) : Math.max(0,2*t-1)
+                                                    else if(shell.player.transitionMode===3)
+                                                        g=channel===0 ? Math.cos(t*Math.PI/2) : Math.sin(t*Math.PI/2)
+                                                    const x=t*w,y=(1-g)*h+2
+                                                    if(i===0) ctx.moveTo(x,y); else ctx.lineTo(x,y)
+                                                }
+                                                ctx.strokeStyle=channel===0 ? Constants.spectrumBase : Constants.spectrumTip
+                                                ctx.lineWidth=2
+                                                ctx.stroke()
+                                            }
+                                            ctx.font="11px sans-serif"
+                                            ctx.fillStyle=Constants.textSecondary
+                                            ctx.textAlign="left"
+                                            ctx.fillText(qsTr("Outgoing"),0,height-2)
+                                            ctx.textAlign="right"
+                                            ctx.fillText(qsTr("Incoming"),width,height-2)
+                                        }
                                     }
                                 }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    enabled: shell.player.transitionMode > 0
+                                    Label { text: qsTr("Transition duration"); Layout.fillWidth: true }
+                                    Label { text: (shell.player.transitionDuration/1000).toFixed(1)+" s"; color: Constants.textSecondary }
+                                }
+                                Slider {
+                                    Layout.fillWidth: true
+                                    enabled: shell.player.transitionMode > 0
+                                    from: 500; to: 12000; stepSize: 500
+                                    value: shell.player.transitionDuration
+                                    Accessible.name: qsTr("Audio transition duration")
+                                    onMoved: shell.player.transitionDuration = Math.round(value)
+                                }
+                                Switch {
+                                    Layout.fillWidth: true
+                                    text: qsTr("Automatic transitions")
+                                    enabled: shell.player.transitionMode > 0
+                                    checked: shell.player.autoTransitions
+                                    onToggled: shell.player.autoTransitions = checked
+                                }
+                                Switch {
+                                    Layout.fillWidth: true
+                                    text: qsTr("Transitions on manual track changes")
+                                    enabled: shell.player.transitionMode > 0
+                                    checked: shell.player.manualTransitions
+                                    onToggled: shell.player.manualTransitions = checked
+                                }
+                                Label {
+                                    visible: shell.player.transitioning
+                                    color: Constants.accent
+                                    text: qsTr("Transition in progress")
+                                }
                                 ThemeButton {
-                                    text: qsTr("Use theme color")
-                                    enabled: preferences.customLogoColor.length > 0
-                                    onClicked: preferences.customLogoColor = ""
+                                    text: qsTr("Reset audio transitions")
+                                    onClicked: {
+                                        shell.player.transitionMode=0
+                                        shell.player.transitionDuration=5000
+                                        shell.player.autoTransitions=true
+                                        shell.player.manualTransitions=true
+                                    }
+                                }
+                                Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Constants.divider }
+                                Label { text: qsTr("Playback"); font.pixelSize: 18; font.weight: Font.DemiBold }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    Label { text: qsTr("Volume"); Layout.fillWidth: true }
+                                    Label { text: Math.round(shell.player.volume*100)+"%"; color: Constants.textSecondary }
+                                }
+                                Slider {
+                                    Layout.fillWidth: true
+                                    from: 0; to: 1; stepSize: 0.01
+                                    value: shell.player.volume
+                                    Accessible.name: qsTr("Playback volume")
+                                    onMoved: shell.player.volume=value
+                                }
+                                Switch {
+                                    text: qsTr("Shuffle")
+                                    checked: shell.player.shuffle
+                                    onToggled: shell.player.shuffle=checked
+                                }
+                                ThemeComboBox {
+                                    Layout.fillWidth: true
+                                    Accessible.name: qsTr("Repeat")
+                                    model: [qsTr("Repeat off"), qsTr("Repeat all"), qsTr("Repeat one")]
+                                    currentIndex: shell.player.repeat
+                                    onActivated: shell.player.repeat=currentIndex
                                 }
                             }
 
+                            ColumnLayout {
+                                visible: settingsPanel.category === 1
+                                Layout.fillWidth: true
+                                spacing: 8
+                                Label { text: qsTr("Appearance"); font.pixelSize: 18; font.weight: Font.DemiBold }
+                                ThemeComboBox {
+                                    id: appearances
+                                    Layout.fillWidth: true
+                                    textRole: "name"
+                                    Accessible.name: qsTr("Player appearance")
+                                    model: shell.plugins.items.filter(function(item) { return item.kind === "shell" })
+                                    onActivated: shell.plugins.shell = model[currentIndex].entry
+                                }
+                                ThemeButton {
+                                    text: qsTr("Remove selected appearance")
+                                    visible: appearances.currentIndex >= 0 && appearances.model[appearances.currentIndex]?.removable === true
+                                    onClicked: shell.plugins.remove(appearances.model[appearances.currentIndex].id)
+                                }
+                                Switch { text: qsTr("Light theme"); checked: !Constants.isDark; onToggled: preferences.lightTheme = checked }
+                                Label {
+                                    text: qsTr("Theme color")
+                                    font.weight: Font.DemiBold
+                                    Layout.topMargin: 8
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    text: qsTr("Changes the entire palette: backgrounds, panels, buttons, selections and visualizers.")
+                                    color: Constants.textSecondary
+                                }
+                                Flow {
+                                    Layout.fillWidth: true
+                                    spacing: 6
+                                    Repeater {
+                                        model: [
+                                            {name: qsTr("Gold"), color: ""},
+                                            {name: qsTr("Blue"), color: "#478BEE"},
+                                            {name: qsTr("Teal"), color: "#13B5A6"},
+                                            {name: qsTr("Green"), color: "#48AE68"},
+                                            {name: qsTr("Violet"), color: "#986BEA"},
+                                            {name: qsTr("Rose"), color: "#D95784"},
+                                            {name: qsTr("Orange"), color: "#EA8A36"}
+                                        ]
+                                        delegate: ToolButton {
+                                            id: swatch
+                                            required property var modelData
+                                            width: 44
+                                            height: 44
+                                            checkable: true
+                                            checked: Constants.customAccent.toLowerCase() === modelData.color.toLowerCase()
+                                            Accessible.name: modelData.name
+                                            onClicked: Constants.customAccent = modelData.color
+                                            background: Rectangle {
+                                                radius: 22
+                                                color: Constants.surfaceRaised
+                                                border.width: swatch.checked || swatch.visualFocus ? 2 : 0
+                                                border.color: Constants.focusRing
+                                            }
+                                            contentItem: Item {
+                                                Rectangle {
+                                                    anchors.centerIn: parent
+                                                    width: 26
+                                                    height: 26
+                                                    radius: 13
+                                                    color: swatch.modelData.color || Constants.lionGold
+                                                }
+                                            }
+                                            ThemeToolTip { visible: swatch.hovered; text: swatch.modelData.name }
+                                        }
+                                    }
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    ThemeButton {
+                                        Layout.fillWidth: true
+                                        text: qsTr("Custom color…")
+                                        onClicked: { themeColorDialog.selectedColor = Constants.chosenAccent; themeColorDialog.open() }
+                                    }
+                                    ThemeButton {
+                                        text: qsTr("Reset")
+                                        enabled: Constants.hasCustomAccent
+                                        onClicked: Constants.customAccent = ""
+                                    }
+                                }
+                                Label { text: qsTr("Logo"); font.weight: Font.DemiBold }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    Rectangle {
+                                        Layout.preferredWidth: 20
+                                        Layout.preferredHeight: 20
+                                        radius: 10
+                                        color: shell.logoColor
+                                        border.color: Constants.borderStrong
+                                    }
+                                    ThemeButton {
+                                        text: qsTr("Logo color…")
+                                        onClicked: {
+                                            logoColorDialog.selectedColor = shell.logoColor
+                                            logoColorDialog.open()
+                                        }
+                                    }
+                                    ThemeButton {
+                                        text: qsTr("Use theme color")
+                                        enabled: preferences.customLogoColor.length > 0
+                                        onClicked: preferences.customLogoColor = ""
+                                    }
+                                }
+    
+    
+                            }
 
-                            Label { text: qsTr("Extensions"); font.pixelSize: 18; font.weight: Font.DemiBold; Layout.topMargin: 8 }
-                            ThemeButton {
-                                readonly property var selectedPlugin: shell.plugins.items.find(item =>
-                                    item.removable && item.kind === "visualizer"
-                                    && "plugin:" + item.id === shell.visualEffect.key)
-                                text: qsTr("Remove selected visualizer")
-                                visible: !!selectedPlugin
-                                onClicked: shell.plugins.remove(selectedPlugin.id)
-                            }
-                            ThemeComboBox {
-                                id: extensions
+                            ColumnLayout {
+                                visible: settingsPanel.category === 2
                                 Layout.fillWidth: true
-                                textRole: "name"
-                                Accessible.name: qsTr("Open an extension")
-                                visible: count > 0
-                                model: shell.plugins.items.filter(function(item) {
-                                    return item.kind === "page" || item.kind === "source" || item.kind === "settings"
-                                })
-                                onActivated: extensionDialog.showExtension(model[currentIndex])
+                                spacing: 8
+                                Label {
+                                    text: qsTr("Visualizer motion")
+                                    font.weight: Font.DemiBold
+                                    Layout.topMargin: 8
+                                }
+                                Switch { text: qsTr("Reduce motion"); checked: preferences.reduceMotion; onToggled: preferences.reduceMotion = checked }
+                                Switch {
+                                    text: qsTr("Smooth visualizers")
+                                    checked: Constants.visualSmoothing
+                                    onToggled: Constants.visualSmoothing = checked
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    color: Constants.textSecondary
+                                    text: Constants.reduceMotion ? qsTr("Reduce motion overrides visual smoothing.")
+                                        : qsTr("Smooth audio response and crossfade visualizer changes. Does not affect sound.")
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    enabled: Constants.smoothVisuals
+                                    Label { text: qsTr("Attack"); Layout.fillWidth: true }
+                                    Label { text: Constants.visualAttackMs + " ms"; color: Constants.textSecondary }
+                                }
+                                Slider {
+                                    Layout.fillWidth: true
+                                    enabled: Constants.smoothVisuals
+                                    from: 15; to: 300; stepSize: 5
+                                    value: Constants.visualAttackMs
+                                    Accessible.name: qsTr("Visualizer rise time")
+                                    onMoved: Constants.visualAttackMs = Math.round(value)
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    enabled: Constants.smoothVisuals
+                                    Label { text: qsTr("Release"); Layout.fillWidth: true }
+                                    Label { text: Constants.visualReleaseMs + " ms"; color: Constants.textSecondary }
+                                }
+                                Slider {
+                                    Layout.fillWidth: true
+                                    enabled: Constants.smoothVisuals
+                                    from: 50; to: 1200; stepSize: 10
+                                    value: Constants.visualReleaseMs
+                                    Accessible.name: qsTr("Visualizer fall time")
+                                    onMoved: Constants.visualReleaseMs = Math.round(value)
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    enabled: Constants.smoothVisuals
+                                    Label { text: qsTr("Mode crossfade"); Layout.fillWidth: true }
+                                    Label { text: Constants.visualTransitionMs + " ms"; color: Constants.textSecondary }
+                                }
+                                Slider {
+                                    Layout.fillWidth: true
+                                    enabled: Constants.smoothVisuals
+                                    from: 0; to: 1200; stepSize: 20
+                                    value: Constants.visualTransitionMs
+                                    Accessible.name: qsTr("Visualizer transition duration")
+                                    onMoved: Constants.visualTransitionMs = Math.round(value)
+                                }
+                                ThemeButton {
+                                    text: qsTr("Reset motion settings")
+                                    onClicked: Constants.resetVisualMotion()
+                                }
                             }
-                            ThemeButton { text: qsTr("Browse catalog"); visible: !!shell.plugins.catalog; onClicked: catalogDialog.open() }
-                            ThemeButton { text: qsTr("Load QML manifest"); onClicked: openManifest.open() }
-                            ThemeButton {
-                                text: qsTr("Load native plugin")
-                                visible: Qt.platform.os !== "android" && Qt.platform.os !== "ios"
-                                onClicked: openNative.open()
-                            }
-                            Label {
-                                visible: text.length > 0
+
+                            ColumnLayout {
+                                visible: settingsPanel.category === 3
                                 Layout.fillWidth: true
-                                wrapMode: Text.Wrap
-                                color: Constants.accent
-                                text: shell.plugins.error
+                                spacing: 8
+                                Label { text: qsTr("Extensions"); font.pixelSize: 18; font.weight: Font.DemiBold; Layout.topMargin: 8 }
+                                ThemeButton {
+                                    readonly property var selectedPlugin: shell.plugins.items.find(item =>
+                                        item.removable && item.kind === "visualizer"
+                                        && "plugin:" + item.id === shell.visualEffect.key)
+                                    text: qsTr("Remove selected visualizer")
+                                    visible: !!selectedPlugin
+                                    onClicked: shell.plugins.remove(selectedPlugin.id)
+                                }
+                                ThemeComboBox {
+                                    id: extensions
+                                    Layout.fillWidth: true
+                                    textRole: "name"
+                                    Accessible.name: qsTr("Open an extension")
+                                    visible: count > 0
+                                    model: shell.plugins.items.filter(function(item) {
+                                        return item.kind === "page" || item.kind === "source" || item.kind === "settings"
+                                    })
+                                    onActivated: extensionDialog.showExtension(model[currentIndex])
+                                }
+                                ThemeButton { text: qsTr("Browse catalog"); visible: !!shell.plugins.catalog; onClicked: catalogDialog.open() }
+                                ThemeButton { text: qsTr("Load QML manifest"); onClicked: openManifest.open() }
+                                ThemeButton {
+                                    text: qsTr("Load native plugin")
+                                    visible: Qt.platform.os !== "android" && Qt.platform.os !== "ios"
+                                    onClicked: openNative.open()
+                                }
+                                Label {
+                                    visible: text.length > 0
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.Wrap
+                                    color: Constants.accent
+                                    text: shell.plugins.error
+                                }
                             }
+
                         }
                     }
                 }
