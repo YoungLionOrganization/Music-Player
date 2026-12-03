@@ -5,6 +5,8 @@
 #include <QElapsedTimer>
 #include <QMediaPlayer>
 #include <QSettings>
+#include <QTimer>
+#include "TrackTransition.h"
 #include <QSqlDatabase>
 #include <QVariantList>
 #include <QVariantMap>
@@ -37,6 +39,9 @@ class Player final : public QObject
     Q_PROPERTY(QVariantList spectrum READ spectrum NOTIFY audioChanged)
     Q_PROPERTY(bool shuffle READ shuffle WRITE setShuffle NOTIFY stateChanged)
     Q_PROPERTY(int repeat READ repeat WRITE setRepeat NOTIFY stateChanged)
+    Q_PROPERTY(int transitionMode READ transitionMode WRITE setTransitionMode NOTIFY transitionSettingsChanged)
+    Q_PROPERTY(int transitionDuration READ transitionDuration WRITE setTransitionDuration NOTIFY transitionSettingsChanged)
+    Q_PROPERTY(bool transitioning READ transitioning NOTIFY transitionSettingsChanged)
 
 public:
     explicit Player(QObject *parent = nullptr);
@@ -48,16 +53,16 @@ public:
     QString title() const;
     QString error() const { return m_error; }
     int index() const { return m_index; }
-    bool playing() const { return m_media.playbackState() == QMediaPlayer::PlayingState; }
-    bool paused() const { return m_media.playbackState() == QMediaPlayer::PausedState; }
-    QUrl source() const { return m_media.source(); }
+    bool playing() const { return m_media->playbackState() == QMediaPlayer::PlayingState; }
+    bool paused() const { return m_media->playbackState() == QMediaPlayer::PausedState; }
+    QUrl source() const { return m_media->source(); }
     int queueSize() const { return int(m_queue.size()); }
     bool canGoNext() const { return !m_queue.isEmpty() && (m_index + 1 < queueSize() || m_repeat == 1 || (m_shuffle && queueSize() > 1)); }
-    void stop() { m_resume = -1; m_media.stop(); clearAnalysis(); }
-    bool seekable() const { return m_media.isSeekable(); }
-    qint64 position() const { return m_media.position(); }
-    qint64 duration() const { return m_media.duration(); }
-    qreal volume() const { return m_audio.volume(); }
+    void stop();
+    bool seekable() const { return m_media->isSeekable(); }
+    qint64 position() const { return m_media->position(); }
+    qint64 duration() const { return m_media->duration(); }
+    qreal volume() const { return m_masterVolume; }
     QVariantList waveform() const { return m_waveform; }
     QVariantMap scopeFrame() const { return m_scopeFrame; }
     qint64 scopeSequence() const { return m_scopeSequence; }
@@ -69,6 +74,11 @@ public:
     QVariantList spectrum() const { return m_spectrum; }
     bool shuffle() const { return m_shuffle; }
     int repeat() const { return m_repeat; }
+    int transitionMode() const { return m_transitionMode; }
+    int transitionDuration() const { return m_transitionDuration; }
+    bool transitioning() const { return m_pendingIndex >= 0 || m_fading; }
+    void setTransitionMode(int mode);
+    void setTransitionDuration(int milliseconds);
 
     Q_INVOKABLE void enqueue(QUrl url);
     Q_INVOKABLE void enqueueStream(const QString &address);
@@ -115,6 +125,7 @@ signals:
     void positionChanged();
     void audioChanged();
     void liveAnalysisModeChanged();
+    void transitionSettingsChanged();
 
 private:
     void select(int index);
@@ -125,9 +136,32 @@ private:
     void replaceQueue(const QList<QUrl> &tracks, int index, bool startPlaying);
     void analyze(const QAudioBuffer &buffer);
     void clearAnalysis();
-    QAudioOutput m_audio;
-    QAudioBufferOutput m_tap;
-    QMediaPlayer m_media;
+    void connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap);
+    int nextIndex() const;
+    bool beginTransition(int index, bool automatic);
+    void startIncoming();
+    void activateIncoming();
+    void cancelTransition();
+    void fallbackTransition();
+    void tickTransition();
+    void maybeTransition();
+    void applyTransitionGains();
+    QMediaPlayer *otherMedia() { return m_media == &m_deckA ? &m_deckB : &m_deckA; }
+    QAudioOutput *otherAudio() { return m_audio == &m_outputA ? &m_outputB : &m_outputA; }
+    QAudioOutput m_outputA, m_outputB;
+    QAudioBufferOutput m_tapA, m_tapB;
+    QMediaPlayer m_deckA, m_deckB;
+    QMediaPlayer *m_media = &m_deckA;
+    QAudioOutput *m_audio = &m_outputA;
+    QTimer m_transitionTimer;
+    QElapsedTimer m_transitionClock;
+    QElapsedTimer m_pendingClock;
+    qreal m_masterVolume = 0.7;
+    qreal m_progress = 0;
+    int m_transitionMode = 0, m_transitionDuration = 5000;
+    int m_pendingIndex = -1, m_fadeLength = 0;
+    bool m_fading = false, m_incomingStarted = false, m_transitionGuard = false;
+    bool m_fadeOut = false, m_autoAttempted = false;
     QSettings m_settings;
     QSqlDatabase m_libraryDb;
     QList<QUrl> m_queue;
