@@ -64,8 +64,8 @@ Choose your architecture. Install a native package or extract the portable archi
 | Android | [ARM64](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-android-arm64-v8a.apk) · [ARM32](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-android-armeabi-v7a.apk) · [x86](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-android-x86.apk) · [x86_64](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-android-x86_64.apk) | Open the signed APK on your device |
 | Debian 13 | [amd64 DEB](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-linux-x64.deb) · [arm64 DEB](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-linux-arm64.deb) | `sudo apt install ./FILE.deb` |
 | Fedora 43 | [x86_64 RPM](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-linux-x64.rpm) · [aarch64 RPM](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-linux-arm64.rpm) | `sudo dnf install ./FILE.rpm` |
-| Arch / CachyOS | [Signed x86_64 package](https://packages.younglion.xyz/younglion-music-player/releases/v0.2.0/extended/47043892917-1/arch/x86_64/younglion-music-player-0.2.0-1-x86_64.pkg.tar.zst) | [Verify key/signature and install](docs/installation/arch.md) |
-| Alpine 3.23 / compatible NuraOS | [x86_64 APK](https://packages.younglion.xyz/younglion-music-player/releases/v0.2.0/extended/47043892917-1/alpine/x86_64/younglion-music-player-0.2.0-r0.apk) · [aarch64 APK](https://packages.younglion.xyz/younglion-music-player/releases/v0.2.0/extended/47043892917-1/alpine/aarch64/younglion-music-player-0.2.0-r0.apk) | [Verify key and install](docs/installation/alpine-nuraos.md) |
+| Arch / CachyOS | [Signed x86_64 package](https://packages.younglion.xyz/pacman/stable/x86_64/younglion-music-player-0.2.0-1-x86_64.pkg.tar.zst) | [Verify key/signature and install](docs/installation/arch.md) |
+| Alpine 3.23 / compatible NuraOS | [x86_64 APK](https://packages.younglion.xyz/apk/stable/x86_64/younglion-music-player-0.2.0-r0.apk) · [aarch64 APK](https://packages.younglion.xyz/apk/stable/aarch64/younglion-music-player-0.2.0-r0.apk) | [Verify key and install](docs/installation/alpine-nuraos.md) |
 | Compatible Linux | [x64 ZIP](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-linux-x64.zip) · [ARM64 ZIP](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-linux-arm64.zip) | Extract and run `bin/MusicPlayerApp` |
 
 Replace `FILE` with the downloaded filename. Verify release files using the [SHA-256 checksums](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-SHA256SUMS.txt). Native Linux packages require compatible libraries; the ZIP is not self-contained. macOS builds are ad-hoc signed, not notarized.
@@ -77,13 +77,13 @@ Expand the relevant section for copy-and-paste commands. These commands download
 <details>
 <summary>Arch / CachyOS / EndeavourOS — signed Pacman package and repository</summary>
 
-**File:** Download the [native package](https://packages.younglion.xyz/younglion-music-player/releases/v0.2.0/extended/47043892917-1/arch/x86_64/younglion-music-player-0.2.0-1-x86_64.pkg.tar.zst), its [signature](https://packages.younglion.xyz/younglion-music-player/releases/v0.2.0/extended/47043892917-1/arch/x86_64/younglion-music-player-0.2.0-1-x86_64.pkg.tar.zst.sig), and the [public key](https://packages.younglion.xyz/younglion-music-player/releases/v0.2.0/extended/47043892917-1/arch/x86_64/pacman.asc). Keep the package and signature together. Import the verified key as shown below, then run `sudo pacman -U ./younglion-music-player-0.2.0-1-x86_64.pkg.tar.zst`.
+**File:** Download the [native package](https://packages.younglion.xyz/pacman/stable/x86_64/younglion-music-player-0.2.0-1-x86_64.pkg.tar.zst), its [signature](https://packages.younglion.xyz/pacman/stable/x86_64/younglion-music-player-0.2.0-1-x86_64.pkg.tar.zst.sig), and the [public key](https://packages.younglion.xyz/pacman/stable/x86_64/pacman.asc). Keep the package and signature together. Import the verified key as shown below, then run `sudo pacman -U ./younglion-music-player-0.2.0-1-x86_64.pkg.tar.zst`.
 
 **Terminal (automatic download and install, no repository configuration):**
 ```bash
 (
   set -e
-  repo='https://packages.younglion.xyz/younglion-music-player/releases/v0.2.0/extended/47043892917-1/arch/x86_64'
+  repo='https://packages.younglion.xyz/pacman/stable/x86_64'
   pkg=younglion-music-player-0.2.0-1-x86_64.pkg.tar.zst
   tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
   cd "$tmp"
@@ -210,7 +210,7 @@ Fedora 43 is the native build target; compatibility with other RPM distributions
 <details>
 <summary>Alpine / NuraOS — signed native APK and repository</summary>
 
-**File:** [aarch64 APK](https://packages.younglion.xyz/younglion-music-player/releases/v0.2.0/extended/47043892917-1/alpine/aarch64/younglion-music-player-0.2.0-r0.apk) or [x86_64 APK](https://packages.younglion.xyz/younglion-music-player/releases/v0.2.0/extended/47043892917-1/alpine/x86_64/younglion-music-player-0.2.0-r0.apk). Download the matching [aarch64 public key](https://packages.younglion.xyz/younglion-music-player/releases/v0.2.0/extended/47043892917-1/alpine/aarch64/younglion.rsa.pub) or [x86_64 public key](https://packages.younglion.xyz/younglion-music-player/releases/v0.2.0/extended/47043892917-1/alpine/x86_64/younglion.rsa.pub), verify it against your trusted YoungLion key, install it into `/etc/apk/keys/`, then use `sudo apk add ./younglion-music-player-0.2.0-r0.apk`.
+**File:** [aarch64 APK](https://packages.younglion.xyz/apk/stable/aarch64/younglion-music-player-0.2.0-r0.apk) or [x86_64 APK](https://packages.younglion.xyz/apk/stable/x86_64/younglion-music-player-0.2.0-r0.apk). Download the matching [aarch64 public key](https://packages.younglion.xyz/apk/stable/aarch64/younglion.rsa.pub) or [x86_64 public key](https://packages.younglion.xyz/apk/stable/x86_64/younglion.rsa.pub), verify it against your trusted YoungLion key, install it into `/etc/apk/keys/`, then use `sudo apk add ./younglion-music-player-0.2.0-r0.apk`.
 
 **Terminal (download signed key and native package without adding a repository):**
 ```bash
@@ -218,7 +218,7 @@ Fedora 43 is the native build target; compatibility with other RPM distributions
   set -e
   arch=$(uname -m)
   case "$arch" in aarch64|x86_64) ;; *) echo 'Unsupported architecture'; exit 1;; esac
-  repo='https://packages.younglion.xyz/younglion-music-player/releases/v0.2.0/extended/47043892917-1/alpine/'"$arch"
+  repo='https://packages.younglion.xyz/apk/stable/'"$arch"
   tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
   cd "$tmp"
   curl -fsSLO "$repo/younglion.rsa.pub"
