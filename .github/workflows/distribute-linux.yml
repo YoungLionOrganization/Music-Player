@@ -196,7 +196,7 @@ jobs:
           LAUNCHPAD_PPA: ${{ vars.LAUNCHPAD_PPA || (vars.LAUNCHPAD_TEAM && vars.LAUNCHPAD_PPA_STABLE && format('{0}/{1}', vars.LAUNCHPAD_TEAM, vars.LAUNCHPAD_PPA_STABLE)) || 'younglion/stable' }}
           LAUNCHPAD_GPG_PRIVATE_KEY: ${{ secrets.LAUNCHPAD_GPG_PRIVATE_KEY }}
           LAUNCHPAD_GPG_PASSPHRASE: ${{ secrets.LAUNCHPAD_GPG_PASSPHRASE }}
-          LAUNCHPAD_GPG_FINGERPRINT: ${{ vars.LAUNCHPAD_GPG_FINGERPRINT || 'B7069B53B4EE2F34A4CBBD656BAF75861AD05483' }}
+          LAUNCHPAD_GPG_FINGERPRINT: ${{ vars.LAUNCHPAD_GPG_FINGERPRINT || '17CE75CB23C3B230' }}
         run: bash automation/packaging/submit-store.sh "$CHANNEL"
   snap:
     needs: release
