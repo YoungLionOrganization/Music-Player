@@ -73,10 +73,20 @@ Canvas {
         lastFrame = 0
     }
 
-    function collect() {
+    Timer {
+        id: gapHold
+        interval: Constants.visualHoldMs
+        onTriggered: sphere.collect(true)
+    }
+    function collect(force) {
         if (!plotActive)
             return
         const bands = player.playing ? player.spectrum : []
+        if (!bands.length && !force && Constants.smoothVisuals) {
+            if (!gapHold.running) gapHold.start()
+            return
+        }
+        gapHold.stop()
         const scope = player.scopeFrame || ({})
         let peak = 0, sum = 0
         const next = Array(32).fill(0)
@@ -125,6 +135,7 @@ Canvas {
     }
 
     onPlotActiveChanged: {
+        gapHold.stop()
         lastFrame = 0
         if (plotActive) {
             collect()
@@ -148,7 +159,7 @@ Canvas {
     }
     Connections {
         target: Constants
-        function onSmoothVisualsChanged() { if (sphere.plotActive) sphere.collect() }
+        function onSmoothVisualsChanged() { if (sphere.plotActive) sphere.collect(!Constants.smoothVisuals) }
         function onPaletteRevisionChanged() { if (sphere.plotActive) sphere.requestPaint() }
         function onReduceMotionChanged() {
             sphere.lastFrame = 0
