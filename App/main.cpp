@@ -321,7 +321,14 @@ int main(int argc, char **argv)
     if (verifyPlayback) {
         if (!plugins.loadManifest(QUrl::fromLocalFile(args.at(3))))
             return 1;
-        QObject::connect(&player, &Player::audioChanged, &app, [&] {
+        auto *shell = engine.rootObjects().constFirst()->findChild<QObject *>("defaultPlayerShell");
+        if (!shell)
+            return 1;
+        shell->setProperty("visualizationId", "builtin:spectrum");
+        auto stage = std::make_shared<int>(0);
+        QObject::connect(&player, &Player::audioChanged, &app, [&, shell, stage] {
+            if (*stage >= 3)
+                return;
             const auto bands = player.spectrum();
             if (!player.playing() || bands.size() != 32 || player.position() <= 0)
                 return;
@@ -342,7 +349,34 @@ int main(int argc, char **argv)
                 || scope.value("peak").toDouble() <= 0.01
                 || scope.value("rms").toDouble() <= 0.001)
                 return;
-            QTimer::singleShot(0, &app, [&] {
+            if (*stage == 0) {
+                *stage = 1;
+                QTimer::singleShot(0, &app, [shell] {
+                    shell->setProperty("visualizationId", "builtin:waterfall");
+                });
+                return;
+            }
+            if (*stage == 1) {
+                const auto fft = player.spectrogramFrame();
+                const auto rows = fft.value("rows").toList();
+                if (player.liveAnalysisMode() != 1 || rows.isEmpty()
+                    || rows.constLast().toList().size() != younglion::Spectrogram::bandCount)
+                    return;
+                *stage = 2;
+                QTimer::singleShot(0, &app, [shell] {
+                    shell->setProperty("visualizationId", "builtin:vectorscope");
+                });
+                return;
+            }
+            const auto stereo = player.stereoFrame();
+            if (player.liveAnalysisMode() != 2 || !stereo.value("hasSignal").toBool()
+                || stereo.value("side").toList().size() < 2
+                || !stereo.value("correlationValid").toBool()
+                || std::abs(stereo.value("correlation").toDouble() - 1) > 0.01)
+                return;
+            *stage = 3;
+            QTimer::singleShot(0, &app, [&, shell] {
+                shell->setProperty("visualizationId", "builtin:spectrum");
                 const auto entry = plugins.items().constLast().toMap().value("entry").toUrl();
                 plugins.setShell(entry);
                 const auto *window = engine.rootObjects().constFirst();

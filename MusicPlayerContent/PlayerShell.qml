@@ -11,6 +11,7 @@ Item {
     objectName: "defaultPlayerShell"
     required property var player
     required property var plugins
+    property alias visualizationId: preferences.visualizationId
     property int section: 0
     property int sectionBeforeQueue: 0
     property bool settingsOpen: false
