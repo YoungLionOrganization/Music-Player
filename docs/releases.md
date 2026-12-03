@@ -77,6 +77,16 @@ then `flatpak install --user younglion xyz.younglion.musicplayer`.
 
 ### External store acceptance
 
+Existing YoungLion store targets are the fallback when repository or organization variables are not visible to the workflow:
+
+- COPR: `younglion/stable` (override with `COPR_OWNER` and `COPR_PROJECT`).
+- Launchpad: `ppa:younglion/stable` (override with `LAUNCHPAD_PPA` or `LAUNCHPAD_TEAM` and `LAUNCHPAD_PPA_STABLE`). The configured public signing fingerprint takes precedence over the established fallback.
+- OBS: `home:younglion/younglion-music-player` (override with `OBS_PROJECT` and `OBS_PACKAGE`).
+
+The Snap publishing step attempts noninteractive registration using `snapcraft register --yes` and checks access before upload. If registration or access still fails, register the application-specific name in the existing publisher account and ensure the exported credentials have permission for it. Do not reuse the shared `younglion` snap name for Music Player.
+
+To retry an external channel after changing workflow code, dispatch a **new** Distribute Linux Channels run from main with the existing tag, that channel, and publish enabled. Re-running an old failed job uses the original commit. Successful R2 native snapshots need not be rebuilt for these external-store retries.
+
 A successful workflow submission is not always a public release. PPA and OBS
 builds may take longer or be rejected. Check the actual public package version
 and install it before announcing availability. A COPR project and OBS package
