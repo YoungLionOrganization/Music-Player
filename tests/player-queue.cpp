@@ -64,6 +64,71 @@ int main(int argc, char **argv)
     ok &= check(player.index() == 0 && player.source() == first, "Removing previous entry changed current track");
     player.remove(0);
     ok &= check(player.queueSize() == 0 && player.index() == -1 && player.source().isEmpty(), "Removing final entry did not reset selection");
+    // Folder playlists preserve deterministic order, include uppercase extensions,
+    // and do not modify the active queue until explicitly loaded.
+    QDir().mkpath(data.filePath("music/sub"));
+    const auto songA = data.filePath("music/A.MP3");
+    const auto songB = data.filePath("music/sub/B.flac");
+    for (const auto &path : {songA, songB, data.filePath("music/ignore.txt")}) {
+        QFile file(path);
+        if (!file.open(QIODevice::WriteOnly))
+            return 1;
+    }
+    const QUrl folder = QUrl::fromLocalFile(data.filePath("music"));
+    ok &= check(player.createFolderPlaylist("", folder, true) == "music", "Folder playlist default name failed");
+    const auto folderItems = player.playlistTracks("music");
+    ok &= check(folderItems.size() == 2 && folderItems.value(0).toMap().value("url").toUrl() == QUrl::fromLocalFile(songA)
+        && folderItems.value(1).toMap().value("url").toUrl() == QUrl::fromLocalFile(songB), "Folder playlist ordering or filtering failed");
+    ok &= check(player.queueSize() == 0, "Folder creation modified active queue");
+    ok &= check(player.createFolderPlaylist("top only", folder, false) == "top only"
+        && player.playlistTracks("top only").size() == 1, "Nonrecursive folder scan failed");
+    ok &= check(player.createFolderPlaylist("music", folder, false).isEmpty()
+        && player.playlistTracks("music").size() == 2, "Duplicate name overwrote saved playlist");
+    ok &= check(!player.renamePlaylist("music", "top only"), "Rename replaced an existing playlist");
+    ok &= check(player.renamePlaylist("music", "Album"), "Rename failed");
+    ok &= check(player.loadPlaylist("Album", false) && player.queueSize() == 2 && player.index() == 0
+        && !player.playing(), "Load playlist failed");
+    ok &= check(player.appendPlaylist("top only") && player.queueSize() == 3, "Append playlist failed");
+    ok &= check(player.updatePlaylist("Album") && player.playlistTracks("Album").size() == 3, "Update playlist failed");
+
+    // Import relative paths, UTF-8, duplicate entries, and remote streams.
+    QFile m3u(data.filePath("sample.m3u8"));
+    if (!m3u.open(QIODevice::WriteOnly))
+        return 1;
+    m3u.write("\xef\xbb\xbf#EXTM3U\r\n#EXTINF:-1,First\r\nmusic/A.MP3\r\nmusic/sub/B.flac\n"
+              "https://example.org/live.mp3\nmusic/A.MP3\nftp://example.org/unsupported\n");
+    m3u.close();
+    ok &= check(player.importPlaylist("", QUrl::fromLocalFile(m3u.fileName())) == "sample", "M3U8 import failed");
+    const auto imported = player.playlistTracks("sample");
+    ok &= check(imported.size() == 4 && imported.value(0).toMap().value("url").toUrl() == QUrl::fromLocalFile(songA)
+        && imported.value(2).toMap().value("url").toUrl() == QUrl("https://example.org/live.mp3")
+        && imported.value(3).toMap().value("url").toUrl() == QUrl::fromLocalFile(songA), "Imported playlist entries differ");
+    const QUrl exported = QUrl::fromLocalFile(data.filePath("exported.m3u8"));
+    ok &= check(player.exportPlaylist("sample", exported), "M3U8 export failed");
+    ok &= check(player.importPlaylist("roundtrip", exported) == "roundtrip"
+        && player.playlistTracks("roundtrip") == imported, "Playlist roundtrip changed track order or URLs");
+
+    QFile pls(data.filePath("sample.pls"));
+    if (!pls.open(QIODevice::WriteOnly))
+        return 1;
+    pls.write("[playlist]\nFile2=music/sub/B.flac\nFile1=music/A.MP3\nNumberOfEntries=2\nVersion=2\n");
+    pls.close();
+    ok &= check(player.importPlaylist("PLS", QUrl::fromLocalFile(pls.fileName())) == "PLS"
+        && player.playlistTracks("PLS") == folderItems, "PLS entry numbering was not preserved");
+    QFile hls(data.filePath("stream.m3u8"));
+    if (!hls.open(QIODevice::WriteOnly))
+        return 1;
+    hls.write("#EXTM3U\n#EXT-X-TARGETDURATION:6\nsegment.ts\n");
+    hls.close();
+    ok &= check(player.importPlaylist("HLS", QUrl::fromLocalFile(hls.fileName())).isEmpty(),
+        "HLS manifest was treated as a playlist");
+    ok &= check(player.removePlaylist("top only") && !player.playlists().contains("top only")
+        && QFile::exists(songA), "Playlist deletion removed a source file or failed");
+    QSettings persisted;
+    const auto saved = persisted.value("playlists").toMap();
+    ok &= check(saved.contains("Album") && saved.value("sample").toStringList().size() == 4,
+        "Playlist persistence format changed");
+
     player.save();
     return ok ? 0 : 1;
 }
