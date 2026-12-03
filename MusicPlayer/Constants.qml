@@ -25,7 +25,7 @@ QtObject {
     readonly property string themeName: "YoungLion Dark Gold"
     readonly property string lightThemeName: "YoungLion Light Gold"
     readonly property string darkThemeName: "YoungLion Dark Gold"
-    readonly property string activeThemeName: isDark ? darkThemeName : lightThemeName
+    readonly property string activeThemeName: hasCustomAccent ? (isDark ? "YoungLion Dark Custom" : "YoungLion Light Custom") : (isDark ? darkThemeName : lightThemeName)
     readonly property string defaultTheme: "dark"
     readonly property string defaultLocale: "system"
     readonly property string applicationTitle: appName
@@ -69,6 +69,24 @@ QtObject {
     function themedSurface(fallback, amount) {
         return hasCustomAccent ? mix(surface, chosenAccent, amount) : fallback
     }
+    // Start from achromatic bases rather than mixing a new accent into Gold.
+    // This keeps all surfaces, text and outlines in the selected hue family.
+    function paletteTone(lightFallback, darkFallback, lightBase, darkBase, lightTint, darkTint) {
+        return hasCustomAccent
+            ? mix(tone(lightBase, darkBase), chosenAccent, tone(lightTint, darkTint))
+            : tone(lightFallback, darkFallback)
+    }
+    function spectrumShade(fallback, amount) {
+        return hasCustomAccent ? mix(accent, surface, amount) : fallback
+    }
+    readonly property color spectrumBase: spectrumShade(tone(gold700, gold600), 0.32)
+    readonly property color spectrumTip: accent
+    readonly property color orbitQuiet: spectrumShade(borderStrong, 0.60)
+    readonly property color orbitLow: spectrumShade(tone(gold700, gold600), 0.30)
+    // Canvas surfaces are imperative. A single revision signal invalidates
+    // every gradient and cached drawing even while playback is paused.
+    readonly property string paletteRevision: effectiveTheme + ":" + customAccent
+
     property string themeMode: defaultTheme
     readonly property bool systemDark: Qt.styleHints.colorScheme === Qt.ColorScheme.Dark
     readonly property bool isDark: themeMode === "dark" || (themeMode !== "light" && systemDark)
@@ -369,48 +387,48 @@ QtObject {
 
     // ---- Canonical semantic colors (live light/dark bindings) ----
     readonly property color brandPrimary: hasCustomAccent ? primary : tone(gold700, lionGold)
-    readonly property color brandSecondary: tone(brass700, brass300)
+    readonly property color brandSecondary: secondary
     readonly property color brandHighlight: hasCustomAccent ? accent : tone(gold800, lionGoldBright)
-    readonly property color background: tone(lionCream, lionBlack)
-    readonly property color backgroundAlt: tone(ivory100, lionObsidian)
-    readonly property color surface: tone(lionWhite, lionPanel)
-    readonly property color surfaceAlt: tone(sand50, lionObsidian)
-    readonly property color surfaceRaised: tone(white, lionElevated)
-    readonly property color surfaceSunken: tone(sand100, black)
-    readonly property color surfaceHover: tone(ivory100, charcoal800)
-    readonly property color surfacePressed: tone(ivory200, charcoal700)
+    readonly property color background: paletteTone(lionCream, lionBlack, "#F3F3F3", "#0D0D0D", 0.045, 0.035)
+    readonly property color backgroundAlt: paletteTone(ivory100, lionObsidian, "#EFEFEF", "#151515", 0.065, 0.055)
+    readonly property color surface: paletteTone(lionWhite, lionPanel, "#FFFFFF", "#1B1B1B", 0.025, 0.065)
+    readonly property color surfaceAlt: paletteTone(sand50, lionObsidian, "#F5F5F5", "#141414", 0.045, 0.055)
+    readonly property color surfaceRaised: paletteTone(white, lionElevated, "#FFFFFF", "#252525", 0.055, 0.085)
+    readonly property color surfaceSunken: paletteTone(sand100, black, "#EBEBEB", "#080808", 0.065, 0.025)
+    readonly property color surfaceHover: paletteTone(ivory100, charcoal800, "#F0F0F0", "#303030", 0.085, 0.12)
+    readonly property color surfacePressed: paletteTone(ivory200, charcoal700, "#E6E6E6", "#3B3B3B", 0.12, 0.15)
     readonly property color surfaceSelected: themedSurface(tone(gold100, lionSelection), 0.20)
     readonly property color surfaceActive: themedSurface(tone(gold50, lionSelection), 0.13)
-    readonly property color surfaceDisabled: tone(charcoal100, lionObsidian)
-    readonly property color surfaceInverted: tone(lionObsidian, lionCream)
-    readonly property color textPrimary: tone(charcoal950, ivory50)
-    readonly property color textSecondary: tone(charcoal700, ivory200)
-    readonly property color textTertiary: tone(charcoal600, charcoal300)
-    readonly property color textMuted: tone(charcoal600, charcoal400)
-    readonly property color textDisabled: tone(charcoal500, charcoal500)
-    readonly property color textInverted: tone(ivory50, charcoal950)
+    readonly property color surfaceDisabled: paletteTone(charcoal100, lionObsidian, "#E5E5E5", "#191919", 0.035, 0.035)
+    readonly property color surfaceInverted: paletteTone(lionObsidian, lionCream, "#191919", "#F4F4F4", 0.07, 0.06)
+    readonly property color textPrimary: paletteTone(charcoal950, ivory50, "#151515", "#FAFAFA", 0.025, 0.015)
+    readonly property color textSecondary: paletteTone(charcoal700, ivory200, "#424242", "#DEDEDE", 0.045, 0.04)
+    readonly property color textTertiary: paletteTone(charcoal600, charcoal300, "#555555", "#BDBDBD", 0.04, 0.05)
+    readonly property color textMuted: paletteTone(charcoal600, charcoal400, "#606060", "#A5A5A5", 0.04, 0.06)
+    readonly property color textDisabled: paletteTone(charcoal500, charcoal500, "#929292", "#777777", 0.02, 0.02)
+    readonly property color textInverted: paletteTone(ivory50, charcoal950, "#FAFAFA", "#151515", 0.015, 0.025)
     readonly property color textOnPrimary: hasCustomAccent ? (contrast(accent, white) >= contrast(accent, black) ? white : black) : tone(white, lionBlack)
-    readonly property color textOnSecondary: tone(white, lionBlack)
+    readonly property color textOnSecondary: hasCustomAccent ? (contrast(secondary, white) >= contrast(secondary, black) ? white : black) : tone(white, lionBlack)
     readonly property color textLink: themedColor(tone(gold700, gold300), 0)
     readonly property color textLinkHover: themedColor(tone(gold800, gold200), 0.10)
-    readonly property color textPlaceholder: tone(charcoal600, charcoal400)
+    readonly property color textPlaceholder: paletteTone(charcoal600, charcoal400, "#606060", "#AAAAAA", 0.04, 0.04)
     readonly property color primary: hasCustomAccent ? readableAccent(chosenAccent, surface) : tone(gold700, lionGold)
     readonly property color primaryHover: themedColor(tone(gold800, gold300), 0.10)
     readonly property color primaryPressed: themedColor(tone(gold900, gold200), 0.18)
     readonly property color primarySoft: themedSurface(tone(gold50, lionSelection), 0.16)
     readonly property color primaryBorder: themedColor(tone(gold600, gold500), 0)
-    readonly property color secondary: tone(brass700, brass300)
-    readonly property color secondaryHover: tone(brass800, brass200)
-    readonly property color secondaryPressed: tone(brass900, brass100)
-    readonly property color secondarySoft: tone(brass50, brass950)
+    readonly property color secondary: themedColor(tone(brass700, brass300), 0.12)
+    readonly property color secondaryHover: themedColor(tone(brass800, brass200), 0.20)
+    readonly property color secondaryPressed: themedColor(tone(brass900, brass100), 0.25)
+    readonly property color secondarySoft: themedSurface(tone(brass50, brass950), 0.12)
     readonly property color accent: hasCustomAccent ? readableAccent(chosenAccent, surface) : tone(gold800, lionGoldBright)
     readonly property color accentHover: hasCustomAccent ? mix(accent, luminance(textOnPrimary) > 0.5 ? black : white, 0.10) : tone(gold900, gold200)
-    readonly property color accentPressed: hasCustomAccent ? mix(accent, textOnPrimary === white ? black : white, 0.18) : tone(gold950, gold100)
+    readonly property color accentPressed: hasCustomAccent ? mix(accent, luminance(textOnPrimary) > 0.5 ? black : white, 0.18) : tone(gold950, gold100)
     readonly property color accentSoft: themedSurface(tone(gold100, gold950), 0.18)
-    readonly property color border: tone(sand300, lionOutline)
-    readonly property color borderStrong: tone(charcoal500, charcoal500)
-    readonly property color borderSubtle: tone(sand200, charcoal800)
-    readonly property color divider: tone(sand200, lionOutline)
+    readonly property color border: paletteTone(sand300, lionOutline, "#C8C8C8", "#484848", 0.12, 0.12)
+    readonly property color borderStrong: paletteTone(charcoal500, charcoal500, "#858585", "#777777", 0.1, 0.1)
+    readonly property color borderSubtle: paletteTone(sand200, charcoal800, "#DDDDDD", "#353535", 0.08, 0.08)
+    readonly property color divider: paletteTone(sand200, lionOutline, "#DDDDDD", "#414141", 0.08, 0.1)
     readonly property color focusRing: themedColor(tone(gold700, gold300), 0)
     readonly property color selectionBackground: themedSurface(tone(gold100, lionSelection), 0.20)
     readonly property color selectionText: hasCustomAccent ? textPrimary : tone(gold900, gold200)
@@ -430,10 +448,10 @@ QtObject {
     readonly property color infoHover: tone(blue800, blue200)
     readonly property color infoSoft: tone(blue50, blue950)
     readonly property color infoBorder: tone(blue600, blue500)
-    readonly property color iconPrimary: tone(charcoal900, charcoal100)
-    readonly property color iconSecondary: tone(charcoal700, charcoal300)
-    readonly property color iconMuted: tone(charcoal600, charcoal400)
-    readonly property color iconDisabled: tone(charcoal400, charcoal600)
+    readonly property color iconPrimary: paletteTone(charcoal900, charcoal100, "#202020", "#EAEAEA", 0.03, 0.03)
+    readonly property color iconSecondary: paletteTone(charcoal700, charcoal300, "#454545", "#C3C3C3", 0.04, 0.04)
+    readonly property color iconMuted: paletteTone(charcoal600, charcoal400, "#606060", "#A5A5A5", 0.04, 0.04)
+    readonly property color iconDisabled: paletteTone(charcoal400, charcoal600, "#A0A0A0", "#686868", 0.02, 0.02)
     readonly property color iconActive: themedColor(tone(gold700, gold300), 0)
     readonly property color iconOnPrimary: textOnPrimary
     readonly property color favorite: themedColor(tone(gold700, lionGoldBright), 0)
@@ -443,24 +461,24 @@ QtObject {
     readonly property color trackPlaying: themedColor(tone(gold700, gold300), 0)
     readonly property color trackPlayingBackground: themedSurface(tone(gold50, lionSelection), 0.16)
     readonly property color trackUnavailable: tone(charcoal600, charcoal500)
-    readonly property color progressTrack: tone(sand300, lionOutline)
+    readonly property color progressTrack: paletteTone(sand300, lionOutline, "#D1D1D1", "#454545", 0.12, 0.12)
     readonly property color progressFill: primary
     readonly property color progressBuffer: themedSurface(tone(gold200, brass800), 0.45)
     readonly property color sliderHandle: primary
     readonly property color sliderHandleHover: primaryHover
-    readonly property color scrollHandle: tone(charcoal400, charcoal500)
-    readonly property color scrollHandleHover: tone(charcoal600, charcoal400)
-    readonly property color scrollTrack: tone(charcoal100, charcoal900)
-    readonly property color skeletonBase: tone(charcoal200, charcoal800)
-    readonly property color skeletonHighlight: tone(charcoal100, charcoal700)
-    readonly property color shimmer: tone(charcoal50, charcoal600)
+    readonly property color scrollHandle: paletteTone(charcoal400, charcoal500, "#999999", "#777777", 0.1, 0.1)
+    readonly property color scrollHandleHover: paletteTone(charcoal600, charcoal400, "#666666", "#AAAAAA", 0.1, 0.1)
+    readonly property color scrollTrack: paletteTone(charcoal100, charcoal900, "#E9E9E9", "#181818", 0.035, 0.05)
+    readonly property color skeletonBase: paletteTone(charcoal200, charcoal800, "#E5E5E5", "#303030", 0.05, 0.05)
+    readonly property color skeletonHighlight: paletteTone(charcoal100, charcoal700, "#F3F3F3", "#404040", 0.05, 0.05)
+    readonly property color shimmer: paletteTone(charcoal50, charcoal600, "#FAFAFA", "#505050", 0.04, 0.04)
     readonly property color visualizerPrimary: hasCustomAccent ? primary : tone(gold700, lionGold)
     readonly property color visualizerSecondary: themedColor(tone(brass700, brass300), 0.18)
     readonly property color visualizerPeak: themedColor(tone(gold800, lionGoldBright), 0.12)
     readonly property color visualizerLow: themedColor(tone(brass700, brass400), 0.20)
     readonly property color visualizerMid: themedColor(tone(gold700, gold400), 0)
     readonly property color visualizerHigh: themedColor(tone(orange700, orange400), 0.30)
-    readonly property color waveformInactive: tone(charcoal300, charcoal600)
+    readonly property color waveformInactive: paletteTone(charcoal300, charcoal600, "#B8B8B8", "#565656", 0.1, 0.1)
     readonly property color waveformActive: primary
     readonly property color waveformPeak: themedColor(tone(gold800, lionGoldBright), 0.12)
     readonly property color lyricsCurrent: themedColor(tone(gold700, gold200), 0)
@@ -469,10 +487,10 @@ QtObject {
     readonly property color lyricsTranslation: tone(charcoal600, charcoal400)
     readonly property color lyricsKaraoke: themedColor(tone(gold800, lionGoldBright), 0)
     readonly property color artworkPlaceholderStart: themedSurface(tone(gold100, lionSelection), 0.18)
-    readonly property color artworkPlaceholderEnd: tone(ivory200, lionBlack)
+    readonly property color artworkPlaceholderEnd: paletteTone(ivory200, lionBlack, "#E6E6E6", "#101010", 0.1, 0.07)
     readonly property color artworkPlaceholderIcon: themedColor(tone(gold700, gold300), 0)
-    readonly property color chartGrid: tone(charcoal200, charcoal700)
-    readonly property color chartLabel: tone(charcoal700, charcoal300)
+    readonly property color chartGrid: paletteTone(charcoal200, charcoal700, "#DDDDDD", "#414141", 0.06, 0.06)
+    readonly property color chartLabel: paletteTone(charcoal700, charcoal300, "#454545", "#C3C3C3", 0.04, 0.04)
     readonly property color chart1: hasCustomAccent ? primary : tone(gold700, lionGold)
     readonly property color chart2: tone(violet600, violet400)
     readonly property color chart3: tone(cyan700, cyan400)
@@ -482,25 +500,25 @@ QtObject {
     readonly property color chart7: tone(indigo600, indigo400)
     readonly property color chart8: tone(orange700, orange400)
     readonly property color qualityLossless: tone(emerald700, emerald300)
-    readonly property color qualityHigh: tone(gold700, gold300)
+    readonly property color qualityHigh: themedColor(tone(gold700, gold300), 0)
     readonly property color qualityStandard: tone(charcoal700, charcoal300)
     readonly property color qualityLow: tone(amber800, amber300)
     readonly property color explicitContent: tone(charcoal700, charcoal300)
     readonly property color liveIndicator: tone(red700, red400)
     readonly property color offlineIndicator: tone(charcoal600, charcoal400)
     readonly property color onlineIndicator: tone(green700, green300)
-    readonly property color networkActivity: tone(brass700, brass300)
+    readonly property color networkActivity: themedColor(tone(brass700, brass300), 0)
     readonly property color queueDropIndicator: focusRing
     readonly property color albumGradientStart: themedSurface(tone(gold100, lionSelection), 0.18)
     readonly property color albumGradientEnd: background
-    readonly property color artistGradientStart: tone(brass100, brass950)
+    readonly property color artistGradientStart: themedSurface(tone(brass100, brass950), 0.18)
     readonly property color artistGradientEnd: background
-    readonly property color neutralBadgeBackground: tone(charcoal100, charcoal700)
-    readonly property color neutralBadgeText: tone(charcoal700, charcoal200)
+    readonly property color neutralBadgeBackground: paletteTone(charcoal100, charcoal700, "#E8E8E8", "#383838", 0.08, 0.08)
+    readonly property color neutralBadgeText: paletteTone(charcoal700, charcoal200, "#454545", "#D5D5D5", 0.04, 0.04)
     readonly property color notificationDot: tone(red600, red400)
     readonly property color emptyStateIcon: tone(charcoal500, charcoal400)
-    readonly property color codeBackground: tone(charcoal100, charcoal900)
-    readonly property color codeText: tone(charcoal900, charcoal100)
+    readonly property color codeBackground: paletteTone(charcoal100, charcoal900, "#E8E8E8", "#151515", 0.05, 0.05)
+    readonly property color codeText: paletteTone(charcoal900, charcoal100, "#202020", "#EAEAEA", 0.03, 0.03)
     readonly property color overlay: withAlpha(black, isDark ? 0.65 : 0.42)
     readonly property color scrim: withAlpha(black, 0.48)
     readonly property color shadow: withAlpha(black, isDark ? 0.50 : 0.16)
@@ -521,17 +539,17 @@ QtObject {
     readonly property color ripple: withAlpha(primary, 0.15)
     readonly property color clearColor: transparent
     readonly property color playerHighlight: withAlpha(primary, 0.12)
-    readonly property color invertedAction: tone(gold200, gold800)
+    readonly property color invertedAction: themedColor(tone(gold200, gold800), 0)
 
     // Brand-specific semantic extensions
-    readonly property color goldGlow: withAlpha(lionGold, isDark ? 0.24 : 0.12)
-    readonly property color goldBorder: tone(gold600, gold500)
-    readonly property color premiumBackground: tone(gold50, lionSelection)
-    readonly property color premiumForeground: tone(gold800, lionGoldBright)
-    readonly property color brandMetalStart: tone(gold700, gold200)
-    readonly property color brandMetalMiddle: tone(gold600, lionGold)
-    readonly property color brandMetalEnd: tone(gold800, gold600)
-    readonly property color switchThumb: tone(white, ivory50)
+    readonly property color goldGlow: withAlpha(hasCustomAccent ? primary : lionGold, isDark ? 0.24 : 0.12)
+    readonly property color goldBorder: themedColor(tone(gold600, gold500), 0)
+    readonly property color premiumBackground: themedSurface(tone(gold50, lionSelection), 0.16)
+    readonly property color premiumForeground: themedColor(tone(gold800, lionGoldBright), 0)
+    readonly property color brandMetalStart: themedColor(tone(gold700, gold200), 0.15)
+    readonly property color brandMetalMiddle: themedColor(tone(gold600, lionGold), 0)
+    readonly property color brandMetalEnd: spectrumShade(tone(gold800, gold600), 0.32)
+    readonly property color switchThumb: paletteTone(white, ivory50, "#FFFFFF", "#F5F5F5", 0.01, 0.01)
     readonly property color switchActiveThumb: textOnPrimary
 
     // ---- YoungLion brand aliases ----
