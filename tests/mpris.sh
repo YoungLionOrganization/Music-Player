@@ -37,6 +37,31 @@ busctl --user get-property "$service" "$object" "$interface" Metadata | grep -q 
 busctl --user call "$service" "$object" "$interface" Pause
 [[ $(busctl --user get-property "$service" "$object" "$interface" PlaybackStatus) == 's "Paused"' ]]
 
+# A second queue entry for the exact same URL must restart the source.
+# Seek while paused, wait for the backend to expose the new position,
+# then open the same URI and ensure playback resumes near its beginning.
+busctl --user call "$service" "$object" "$interface" Seek x 2000000
+position=0
+for attempt in {1..25}; do
+    read -r _ position <<< "$(busctl --user get-property "$service" "$object" "$interface" Position)"
+    if (( position >= 1500000 )); then
+        break
+    fi
+    sleep 0.1
+done
+(( position >= 1500000 ))
+busctl --user call "$service" "$object" "$interface" OpenUri s "file://$work/reference.wav"
+for attempt in {1..25}; do
+    status=$(busctl --user get-property "$service" "$object" "$interface" PlaybackStatus)
+    read -r _ position <<< "$(busctl --user get-property "$service" "$object" "$interface" Position)"
+    if [[ "$status" == 's "Playing"' ]] && (( position < 1500000 )); then
+        break
+    fi
+    sleep 0.1
+done
+[[ "$status" == 's "Playing"' ]]
+(( position < 1500000 ))
+
 kill "$pid"
 wait "$pid" 2>/dev/null || true
 unset pid
