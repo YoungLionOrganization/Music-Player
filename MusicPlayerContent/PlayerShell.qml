@@ -646,6 +646,7 @@ Item {
     }
     ThemeDialog {
         id: playlistConfirm
+        objectName: "playlistDeleteDialog"
         anchors.centerIn: parent
         width: Math.min(parent.width - 24, 380)
         property string targetName
@@ -836,7 +837,7 @@ Item {
             ArtworkButton {
                 id: settingsButton
                 KeyNavigation.left: addMusic
-                KeyNavigation.down: shell.settingsOpen ? appearances : shell.browserAction
+                KeyNavigation.down: shell.settingsOpen ? settingsCategories.itemAt(settingsPanel.category) : shell.browserAction
                 text: qsTr("Settings")
                 icon.source: shell.artwork("more-horizontal")
                 display: shell.compact ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
@@ -1614,6 +1615,7 @@ Item {
                                 Layout.fillWidth: true
                                 spacing: 6
                                 Repeater {
+                                    id: settingsCategories
                                     model: [qsTr("Playback"),qsTr("Appearance"),qsTr("Visualizers"),qsTr("Extensions")]
                                     delegate: ThemeButton {
                                         required property string modelData

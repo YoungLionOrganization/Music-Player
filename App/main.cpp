@@ -287,6 +287,38 @@ int main(int argc, char **argv)
             qCritical() << "Workspace did not expand after entering playlists";
             ok = false;
         }
+        // Geometry is explicit: changing width, section and animation must
+        // keep both panels inside the workspace without layout feedback.
+        const auto checkWorkspace = [&] {
+            const double w = workspace->property("width").toDouble();
+            const double bx = browser->property("x").toDouble();
+            const double bw = browser->property("width").toDouble();
+            const double sw = scene->property("width").toDouble();
+            return w > 0 && bx >= -0.5 && sw >= 0 && bw >= 0
+                && sw <= bx + 0.5 && std::abs(bx+bw-w) < 1.0;
+        };
+        for (int width : {960, 1220, 1500}) {
+            window->setProperty("width", width);
+            shell->setProperty("section", 2);
+            settle(360);
+            ok &= checkWorkspace();
+            shell->setProperty("section", 3);
+            settle(360);
+            ok &= checkWorkspace();
+        }
+        auto *confirm = window->findChild<QObject *>("playlistDeleteDialog");
+        if (!confirm || !QMetaObject::invokeMethod(confirm, "open")) {
+            qCritical() << "Playlist confirmation dialog unavailable";
+            ok = false;
+        } else {
+            settle(80);
+            const double height = confirm->property("implicitHeight").toDouble();
+            ok &= std::isfinite(height) && height > 0;
+            QMetaObject::invokeMethod(confirm, "close");
+        }
+        window->setProperty("width", 1220);
+        shell->setProperty("section", 2);
+        settle(360);
         // Verify the actual singleton's persistent motion properties and
         // the QML loader endpoints, including the instant-motion override.
         QMetaObject::invokeMethod(theme, "resetVisualMotion");
