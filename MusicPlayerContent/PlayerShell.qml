@@ -114,7 +114,8 @@ Item {
         { key: "builtin:waveform", name: qsTr("Waveform") },
         { key: "builtin:orbit", name: qsTr("Orbit"), mode: "orbit" },
         { key: "builtin:waterfall", name: qsTr("Waterfall"), mode: "waterfall" },
-        { key: "builtin:vectorscope", name: qsTr("Vectorscope"), mode: "vectorscope" }
+        { key: "builtin:vectorscope", name: qsTr("Vectorscope"), mode: "vectorscope" },
+        { key: "builtin:nebula", name: qsTr("Nebula Sphere"), mode: "nebula" }
     ].concat(plugins.items.filter(item => item.kind === "visualizer").map(item => ({
         key: "plugin:" + item.id,
         name: item.name,
@@ -1013,7 +1014,8 @@ Item {
                         Loader {
                             anchors.fill: parent
                             active: visualScene.visible && shell.player.index >= 0 && !!shell.visualEffect.mode
-                            sourceComponent: shell.visualEffect.mode === "orbit" ? orbitEffect : analysisEffect
+                            sourceComponent: shell.visualEffect.mode === "orbit" ? orbitEffect
+                                           : shell.visualEffect.mode === "nebula" ? nebulaEffect : analysisEffect
                             Component {
                                 id: orbitEffect
                                 IntegratedEffect {
@@ -1021,6 +1023,10 @@ Item {
                                     mode: "orbit"
                                     logoColor: shell.logoColor
                                 }
+                            }
+                            Component {
+                                id: nebulaEffect
+                                NebulaSphere { player: shell.player }
                             }
                             Component {
                                 id: analysisEffect
