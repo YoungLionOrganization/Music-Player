@@ -115,6 +115,37 @@ QtObject {
     readonly property string effectiveTheme: isDark ? "dark" : "light"
     property bool highContrast: false
     property bool reduceMotion: false
+    // Visual smoothing is independent from playback/PCM analysis.
+    property bool visualSmoothing: true
+    property int visualAttackMs: 65
+    property int visualReleaseMs: 280
+    property int visualTransitionMs: 320
+    property Settings visualizationSettings: Settings {
+        category: "VisualizationMotion"
+        property alias smoothing: root.visualSmoothing
+        property alias attackMs: root.visualAttackMs
+        property alias releaseMs: root.visualReleaseMs
+        property alias transitionMs: root.visualTransitionMs
+    }
+    readonly property bool smoothVisuals: visualSmoothing && !reduceMotion
+    readonly property int visualFadeDuration: smoothVisuals ? Math.max(0, Math.min(1200, visualTransitionMs)) : 0
+    readonly property int visualFrameInterval: reduceMotion ? 50 : 16
+    function visualStep(current: real, target: real, dt: real): real {
+        if (!smoothVisuals)
+            return target
+        const tau = Math.max(0.001, Math.min(2, (target > current ? visualAttackMs : visualReleaseMs) / 1000))
+        const value = current + (target - current) * (1 - Math.exp(-Math.max(0, dt) / tau))
+        return Math.abs(target - value) < 0.001 ? target : value
+    }
+    function visualBlend(dt: real): real {
+        return smoothVisuals ? 1 - Math.exp(-Math.max(0, dt) / Math.max(0.001, Math.min(2, visualAttackMs / 1000))) : 1
+    }
+    function resetVisualMotion() {
+        visualSmoothing = true
+        visualAttackMs = 65
+        visualReleaseMs = 280
+        visualTransitionMs = 320
+    }
     property real uiScale: 1.0
     property real textScale: 1.0
     property real viewportWidth: 1024
