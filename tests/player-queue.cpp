@@ -36,8 +36,24 @@ int main(int argc, char **argv)
     QSettings::setDefaultFormat(QSettings::IniFormat);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, data.path());
 
+    // A stored entry may become unsupported across versions. Its removal
+    // must not shift the selection to the next valid entry.
+    const auto restored = QUrl::fromLocalFile(data.filePath("restored.wav"));
+    const auto later = QUrl::fromLocalFile(data.filePath("later.wav"));
+    {
+        QSettings settings;
+        settings.setValue("queue", QStringList{"https://", restored.toString(QUrl::FullyEncoded),
+                                               later.toString(QUrl::FullyEncoded)});
+        settings.setValue("index", 1);
+        settings.setValue("position", 0);
+        settings.sync();
+    }
     Player player;
-    bool ok = check(player.queueSize() == 0 && player.index() == -1, "Initial queue is not empty");
+    bool ok = check(player.queueSize() == 2 && player.index() == 0 && player.source() == restored,
+                    "Filtering saved URLs shifted the restored selection");
+    player.remove(1);
+    player.remove(0);
+    ok &= check(player.queueSize() == 0 && player.index() == -1, "Initial queue is not empty");
     player.enqueue(QUrl("https://", QUrl::StrictMode));
     ok &= check(player.queueSize() == 0 && !player.error().isEmpty(), "Hostless URL accepted");
     player.enqueue(QUrl("https://example.org/%zz", QUrl::StrictMode));
