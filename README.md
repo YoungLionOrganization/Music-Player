@@ -72,7 +72,7 @@ Replace `FILE` with the downloaded filename. Verify release files using the [SHA
 
 ### Other installation methods — automatic downloads and signed repositories
 
-Expand the relevant section for copy-and-paste commands. These commands download required files automatically. The shared repository URLs currently route to signed v0.2.0 snapshots; merging future applications into shared indexes is not yet automated. Linux command blocks use Bash; Fish users can enter `bash` first. Install the needed tools (`curl`, `gpg`, `jq`, `openssl` and the relevant package manager) before use.
+Expand the relevant section for copy-and-paste commands. These commands download required files automatically. The shared repository URLs currently route to signed v0.2.0 snapshots; merging future applications into shared indexes is not yet automated. Multi-line installation commands explicitly launch Bash, so paste each complete block directly into Fish, Bash or Zsh. Bash must be installed. Install the needed tools (`bash`, `curl`, `gpg`, `openssl` and the relevant package manager) before use.
 
 <details>
 <summary>Arch / CachyOS / EndeavourOS — signed Pacman package and repository</summary>
@@ -81,14 +81,13 @@ Expand the relevant section for copy-and-paste commands. These commands download
 
 **Terminal (automatic download and install, no repository configuration):**
 ```bash
-(
-  set -e
-  repo='https://packages.younglion.xyz/pacman/stable/x86_64'
+bash -euo pipefail -c '
+  repo="https://packages.younglion.xyz/pacman/stable/x86_64"
   pkg=younglion-music-player-0.2.0-1-x86_64.pkg.tar.zst
-  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  tmp=$(mktemp -d); trap "rm -rf \"\$tmp\"" EXIT
   cd "$tmp"
   curl -fsSLO "$repo/pacman.asc"
-  fpr=$(gpg --batch --show-keys --with-colons pacman.asc | awk -F: '$1=="fpr" {print $10; exit}')
+  fpr=$(gpg --batch --show-keys --with-colons pacman.asc | awk -F: "\$1==\"fpr\" {print \$10; exit}")
   test "$fpr" = A005A750E87B568B0E2C04C248841845CE281138
   sudo pacman-key --add pacman.asc
   sudo pacman-key --lsign-key "$fpr"
@@ -96,7 +95,7 @@ Expand the relevant section for copy-and-paste commands. These commands download
   curl -fsSLO "$repo/$pkg.sig"
   sudo pacman-key --verify "$pkg.sig"
   sudo pacman -U "$pkg"
-)
+'
 ```
 
 **Repository (optional):** after importing the verified key, add the following section to `/etc/pacman.conf` if `[younglion]` is not already defined:
@@ -124,12 +123,11 @@ The native DEB targets Debian 13. Ubuntu/Mint users should prefer Snap or Flatpa
 
 **Terminal (automatically download and install, no YoungLion repository):**
 ```bash
-(
-  set -e
-  case "$(dpkg --print-architecture)" in amd64) arch=x64;; arm64) arch=arm64;; *) echo 'Unsupported architecture'; exit 1;; esac
-  base='https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0'
+bash -euo pipefail -c '
+  case "$(dpkg --print-architecture)" in amd64) arch=x64;; arm64) arch=arm64;; *) echo "Unsupported architecture"; exit 1;; esac
+  base="https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0"
   pkg="younglion-music-player-v0.2.0-linux-$arch.deb"
-  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  tmp=$(mktemp -d); trap "rm -rf \"\$tmp\"" EXIT
   cd "$tmp"
   curl -fsSLO "$base/$pkg"
   curl -fsSLO "$base/younglion-music-player-v0.2.0-SHA256SUMS.txt"
@@ -138,25 +136,24 @@ The native DEB targets Debian 13. Ubuntu/Mint users should prefer Snap or Flatpa
   chmod 644 "$pkg"
   sudo apt update
   sudo apt install "./$pkg"
-)
+'
 ```
 
 **Signed YoungLion APT repository (optional):**
 ```bash
-(
-  set -e
-  repo='https://packages.younglion.xyz/apt/stable'
-  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+bash -euo pipefail -c '
+  repo="https://packages.younglion.xyz/apt/stable"
+  tmp=$(mktemp -d); trap "rm -rf \"\$tmp\"" EXIT
   curl -fsSL "$repo/signing-key.asc" -o "$tmp/key.asc"
-  fpr=$(gpg --batch --show-keys --with-colons "$tmp/key.asc" | awk -F: '$1=="fpr" {print $10; exit}')
+  fpr=$(gpg --batch --show-keys --with-colons "$tmp/key.asc" | awk -F: "\$1==\"fpr\" {print \$10; exit}")
   test "$fpr" = B7069B53B4EE2F34A4CBBD656BAF75861AD05483
   sudo install -d -m 755 /etc/apt/keyrings
   gpg --batch --dearmor < "$tmp/key.asc" | sudo tee /etc/apt/keyrings/younglion.gpg >/dev/null
   sudo chmod 644 /etc/apt/keyrings/younglion.gpg
-  printf 'deb [signed-by=/etc/apt/keyrings/younglion.gpg] %s stable main\n' "$repo" | sudo tee /etc/apt/sources.list.d/younglion.list
+  printf "deb [signed-by=/etc/apt/keyrings/younglion.gpg] %s stable main\n" "$repo" | sudo tee /etc/apt/sources.list.d/younglion.list
   sudo apt update
   sudo apt install younglion-music-player
-)
+'
 ```
 
 [Full installation guide](docs/installation/debian-ubuntu.md)
@@ -170,35 +167,33 @@ The native DEB targets Debian 13. Ubuntu/Mint users should prefer Snap or Flatpa
 
 **Terminal (automatic download and checksum verification):**
 ```bash
-(
-  set -e
-  case "$(uname -m)" in x86_64) arch=x64;; aarch64) arch=arm64;; *) echo 'Unsupported architecture'; exit 1;; esac
-  base='https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0'
+bash -euo pipefail -c '
+  case "$(uname -m)" in x86_64) arch=x64;; aarch64) arch=arm64;; *) echo "Unsupported architecture"; exit 1;; esac
+  base="https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0"
   pkg="younglion-music-player-v0.2.0-linux-$arch.rpm"
-  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  tmp=$(mktemp -d); trap "rm -rf \"\$tmp\"" EXIT
   cd "$tmp"
   curl -fsSLO "$base/$pkg"
   curl -fsSLO "$base/younglion-music-player-v0.2.0-SHA256SUMS.txt"
   grep -F "  $pkg" younglion-music-player-v0.2.0-SHA256SUMS.txt | sha256sum -c -
   chmod 755 "$tmp"
   sudo dnf install "./$pkg"
-)
+'
 ```
 
 **Signed YoungLion RPM repository (optional):**
 ```bash
-(
-  set -e
-  case "$(uname -m)" in x86_64|aarch64) arch=$(uname -m);; *) echo 'Unsupported architecture'; exit 1;; esac
-  repo='https://packages.younglion.xyz/rpm/stable'
-  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+bash -euo pipefail -c '
+  case "$(uname -m)" in x86_64|aarch64) arch=$(uname -m);; *) echo "Unsupported architecture"; exit 1;; esac
+  repo="https://packages.younglion.xyz/rpm/stable"
+  tmp=$(mktemp -d); trap "rm -rf \"\$tmp\"" EXIT
   curl -fsSL "$repo/signing-key.asc" -o "$tmp/key.asc"
-  fpr=$(gpg --batch --show-keys --with-colons "$tmp/key.asc" | awk -F: '$1=="fpr" {print $10; exit}')
+  fpr=$(gpg --batch --show-keys --with-colons "$tmp/key.asc" | awk -F: "\$1==\"fpr\" {print \$10; exit}")
   test "$fpr" = 5F05EB6B428FE767F420FBD7D288F06305DA19D0
   sudo install -D -m 644 "$tmp/key.asc" /etc/pki/rpm-gpg/RPM-GPG-KEY-younglion
-  printf '[younglion]\nname=YoungLion\nbaseurl=%s/%s/\nenabled=1\ngpgcheck=1\nrepo_gpgcheck=1\ngpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-younglion\n' "${repo%/}" "$arch" | sudo tee /etc/yum.repos.d/younglion.repo
+  printf "[younglion]\nname=YoungLion\nbaseurl=%s/%s/\nenabled=1\ngpgcheck=1\nrepo_gpgcheck=1\ngpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-younglion\n" "${repo%/}" "$arch" | sudo tee /etc/yum.repos.d/younglion.repo
   sudo dnf install younglion-music-player
-)
+'
 ```
 
 Fedora 43 is the native build target; compatibility with other RPM distributions is not guaranteed. COPR is the preferred Fedora-hosted option.
@@ -214,30 +209,31 @@ Fedora 43 is the native build target; compatibility with other RPM distributions
 
 **Terminal (download signed key and native package without adding a repository):**
 ```bash
-(
-  set -e
+bash -euo pipefail -c '
   arch=$(uname -m)
-  case "$arch" in aarch64|x86_64) ;; *) echo 'Unsupported architecture'; exit 1;; esac
-  repo='https://packages.younglion.xyz/apk/stable/'"$arch"
-  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  case "$arch" in aarch64|x86_64) ;; *) echo "Unsupported architecture"; exit 1;; esac
+  repo="https://packages.younglion.xyz/apk/stable/""$arch"
+  tmp=$(mktemp -d); trap "rm -rf \"\$tmp\"" EXIT
   cd "$tmp"
   curl -fsSLO "$repo/younglion.rsa.pub"
   # Inspect the public key fingerprint; compare with your trusted YoungLion record.
   openssl pkey -pubin -in younglion.rsa.pub -outform DER | sha256sum
-  read -r -p 'Trusted key verified? Type yes: ' answer
+  read -r -p "Trusted key verified? Type yes: " answer
   test "$answer" = yes
   sudo install -m 644 younglion.rsa.pub /etc/apk/keys/younglion.rsa.pub
   curl -fsSLO "$repo/younglion-music-player-0.2.0-r0.apk"
   sudo apk add ./younglion-music-player-0.2.0-r0.apk
-)
+'
 ```
 
 **Repository (optional):** after importing the trusted RSA key above:
 ```bash
-repo='https://packages.younglion.xyz/apk/stable'
-grep -Fxq "$repo" /etc/apk/repositories || printf '%s\n' "$repo" | sudo tee -a /etc/apk/repositories
-sudo apk update
-sudo apk add younglion-music-player
+bash -euo pipefail -c '
+  repo="https://packages.younglion.xyz/apk/stable"
+  grep -Fxq "$repo" /etc/apk/repositories || printf "%s\n" "$repo" | sudo tee -a /etc/apk/repositories
+  sudo apk update
+  sudo apk add younglion-music-player
+'
 ```
 
 Use `doas` instead of `sudo` if necessary. This is a Linux APK, not an Android APK. It targets Alpine 3.23 and Qt 6.8 or newer; verify the NuraOS base version and libraries. On a Wayland device, start with `QT_QPA_PLATFORM=wayland MusicPlayerApp`.
@@ -251,17 +247,16 @@ Use `doas` instead of `sudo` if necessary. This is a Linux APK, not an Android A
 
 Install Flatpak on your distribution first. The application is not yet confirmed on Flathub; its KDE runtime is provided by Flathub. Use the following commands to add the signed YoungLion remote and install without downloading a file manually:
 ```bash
-(
-  set -e
-  repo='https://packages.younglion.xyz/flatpak/stable'
-  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+bash -euo pipefail -c '
+  repo="https://packages.younglion.xyz/flatpak/stable"
+  tmp=$(mktemp -d); trap "rm -rf \"\$tmp\"" EXIT
   curl -fsSL "$repo/younglion.gpg" -o "$tmp/key.gpg"
-  fpr=$(gpg --batch --show-keys --with-colons "$tmp/key.gpg" | awk -F: '$1=="fpr" {print $10; exit}')
+  fpr=$(gpg --batch --show-keys --with-colons "$tmp/key.gpg" | awk -F: "\$1==\"fpr\" {print \$10; exit}")
   test "$fpr" = D1747A3E4949B763D7012C3C480B2C5A038020D8
   flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
   flatpak remote-add --user --if-not-exists --gpg-import="$tmp/key.gpg" younglion "$repo"
   flatpak install --user younglion xyz.younglion.musicplayer
-)
+'
 ```
 ```bash
 flatpak run xyz.younglion.musicplayer
@@ -280,17 +275,16 @@ flatpak run xyz.younglion.musicplayer
 
 **Terminal:** with `curl`, `unzip` and compatible system Qt libraries installed:
 ```bash
-(
-  set -e
-  case "$(uname -m)" in x86_64) arch=x64;; aarch64) arch=arm64;; *) echo 'Unsupported architecture'; exit 1;; esac
+bash -euo pipefail -c '
+  case "$(uname -m)" in x86_64) arch=x64;; aarch64) arch=arm64;; *) echo "Unsupported architecture"; exit 1;; esac
   dest="$HOME/.local/opt/younglion-music-player/0.2.0"
-  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  tmp=$(mktemp -d); trap "rm -rf \"\$tmp\"" EXIT
   mkdir -p "$dest"
   curl -fL "https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-linux-$arch.zip" -o "$tmp/player.zip"
   unzip -o "$tmp/player.zip" -d "$dest"
   chmod +x "$dest/bin/MusicPlayerApp"
   "$dest/bin/MusicPlayerApp"
-)
+'
 ```
 
 The ZIP requires system Qt 6.8+ (Quick, Quick Controls, Multimedia, SQL, SVG and D-Bus), compatible system libraries, and a matching CPU architecture. It is not an AppImage.
@@ -326,10 +320,9 @@ Expand-Archive -LiteralPath $zip -DestinationPath $dest -Force
 
 **Terminal (automatically download and install for the current user):**
 ```bash
-(
-  set -e
+bash -euo pipefail -c '
   arch=x64; [ "$(uname -m)" != arm64 ] || arch=arm64
-  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  tmp=$(mktemp -d); trap "rm -rf \"\$tmp\"" EXIT
   curl -fL "https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-macos-$arch.zip" -o "$tmp/player.zip"
   ditto -x -k "$tmp/player.zip" "$tmp/extracted"
   app=$(find "$tmp/extracted" -type d -name MusicPlayerApp.app -print -quit)
@@ -337,7 +330,7 @@ Expand-Archive -LiteralPath $zip -DestinationPath $dest -Force
   mkdir -p "$HOME/Applications"
   ditto "$app" "$HOME/Applications/MusicPlayerApp.app"
   open "$HOME/Applications/MusicPlayerApp.app"
-)
+'
 ```
 
 The macOS build is ad-hoc signed, not Apple-notarized. Review any Gatekeeper warning rather than disabling system-wide security.
@@ -351,11 +344,13 @@ The macOS build is ad-hoc signed, not Apple-notarized. Review any Gatekeeper war
 
 **File:** Download the signed APK matching your device: [ARM64 (most modern phones and tablets)](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-android-arm64-v8a.apk), [ARM32](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-android-armeabi-v7a.apk), [x86](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-android-x86.apk), or [x86_64](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-android-x86_64.apk). Open it using Android's package installer and authorize installation from that source if prompted.
 
-**ADB (automatic download from a computer):** Install Android platform-tools, enable USB debugging on your own device, connect it and authorize the computer. Run in Bash on Linux/macOS (or WSL with working ADB device access):
+**ADB (automatic download from a computer):** Install Android platform-tools, enable USB debugging on your own device, connect it and authorize the computer. Paste the complete block into Fish, Bash or Zsh on Linux/macOS (or WSL with working ADB device access):
 ```bash
-abi=$(adb shell getprop ro.product.cpu.abi | tr -d '\r')
-case "$abi" in arm64-v8a|armeabi-v7a|x86|x86_64) ;; *) echo "Unsupported ABI: $abi"; exit 1;; esac
-curl -fL "https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-android-$abi.apk" -o /tmp/younglion-music-player.apk && adb install -r /tmp/younglion-music-player.apk
+bash -euo pipefail -c '
+  abi=$(adb shell getprop ro.product.cpu.abi | tr -d "\r")
+  case "$abi" in arm64-v8a|armeabi-v7a|x86|x86_64) ;; *) echo "Unsupported ABI: $abi"; exit 1;; esac
+  curl -fL "https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-android-$abi.apk" -o /tmp/younglion-music-player.apk && adb install -r /tmp/younglion-music-player.apk
+'
 ```
 
 Google Play, Microsoft Store and the Apple App Store are not currently confirmed distribution channels. iOS/iPadOS is not supported by this release.
