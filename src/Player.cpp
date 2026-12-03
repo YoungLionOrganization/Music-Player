@@ -234,6 +234,8 @@ int Player::nextIndex() const
 {
     if (m_queue.isEmpty()) return -1;
     if (m_shuffle && m_queue.size()>1) {
+        if (m_index<0 || m_index>=m_queue.size())
+            return QRandomGenerator::global()->bounded(int(m_queue.size()));
         const int candidate=QRandomGenerator::global()->bounded(int(m_queue.size())-1);
         return candidate>=m_index ? candidate+1 : candidate;
     }
@@ -281,10 +283,19 @@ void Player::activateIncoming()
     if (m_pendingIndex<0 || !m_incomingStarted) return;
     auto *incoming=otherMedia();
     auto *output=otherAudio();
-    if (!m_fadeOut) m_fadeLength=int(qBound(qint64(250),duration()-position(),qint64(m_fadeLength)));
+    if (!m_fadeOut)
+        m_fadeLength=int(qBound(qint64(250),duration()-position(),qint64(m_fadeLength)));
+    // A short incoming track must reach its intended gain before it ends,
+    // especially when the user selects it during a long manual transition.
+    if (incoming->duration()>0) {
+        const qint64 remaining=qMax(qint64(0),incoming->duration()-incoming->position());
+        const qint64 limit=m_fadeOut ? 2*qMin(remaining,qint64(m_fadeLength)) : remaining;
+        m_fadeLength=int(qBound(qint64(250),limit,qint64(m_fadeLength)));
+    }
     m_index=m_pendingIndex;
     m_pendingIndex=-1;
     m_resume=-1;
+    m_error.clear();
     m_media=incoming;
     m_audio=output;
     m_fading=true;
@@ -396,7 +407,12 @@ void Player::setManualTransitions(bool enabled)
 
 void Player::stop()
 {
-    cancelTransition(); m_resume=-1; m_media->stop(); clearAnalysis();
+    cancelTransition();
+    m_autoAttempted=false;
+    m_resume=-1;
+    m_media->stop();
+    clearAnalysis();
+    save();
 }
 
 QString Player::title() const
@@ -979,6 +995,7 @@ void Player::playAt(int index)
         if (m_media->mediaStatus() == QMediaPlayer::EndOfMedia) seek(0);
     }
     play();
+    save();
 }
 
 void Player::move(int from, int to)
@@ -1031,7 +1048,9 @@ void Player::play()
 void Player::pause()
 {
     cancelTransition();
+    m_autoAttempted=false;
     m_media->pause();
+    save();
 }
 
 void Player::next()
