@@ -8,6 +8,7 @@
 #include <QVariantList>
 #include <QVariantMap>
 #include "WaveformScope.h"
+#include "LiveAnalysis.h"
 
 class Player final : public QObject
 {
@@ -27,6 +28,8 @@ class Player final : public QObject
     Q_PROPERTY(qreal volume READ volume WRITE setVolume NOTIFY stateChanged)
     Q_PROPERTY(QVariantList waveform READ waveform NOTIFY audioChanged)
     Q_PROPERTY(QVariantMap scopeFrame READ scopeFrame NOTIFY audioChanged)
+    Q_PROPERTY(QVariantMap spectrogramFrame READ spectrogramFrame NOTIFY audioChanged)
+    Q_PROPERTY(QVariantMap stereoFrame READ stereoFrame NOTIFY audioChanged)
     Q_PROPERTY(QVariantList spectrum READ spectrum NOTIFY audioChanged)
     Q_PROPERTY(bool shuffle READ shuffle WRITE setShuffle NOTIFY stateChanged)
     Q_PROPERTY(int repeat READ repeat WRITE setRepeat NOTIFY stateChanged)
@@ -53,6 +56,8 @@ public:
     qreal volume() const { return m_audio.volume(); }
     QVariantList waveform() const { return m_waveform; }
     QVariantMap scopeFrame() const { return m_scopeFrame; }
+    QVariantMap spectrogramFrame() const { return m_spectrogramFrame; }
+    QVariantMap stereoFrame() const { return m_stereoFrame; }
     QVariantList spectrum() const { return m_spectrum; }
     bool shuffle() const { return m_shuffle; }
     int repeat() const { return m_repeat; }
@@ -121,6 +126,11 @@ private:
     QVariantList m_waveform;
     QVariantMap m_scopeFrame;
     younglion::WaveformScope m_scope;
+    younglion::Spectrogram m_spectrogram;
+    QVariantMap m_spectrogramFrame, m_stereoFrame;
+    int m_analysisRate = 0;
+    int m_analysisChannels = 0;
+    qint64 m_spectrogramSequence = 0;
     QVariantList m_spectrum;
     QString m_error;
     qint64 m_resume = -1;
