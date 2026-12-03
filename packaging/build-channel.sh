@@ -84,6 +84,12 @@ case "$channel" in
       chmod -R a+rX /out
     '
     ;;
+  obs)
+    cp "work/$name-$version.tar.gz" out/
+    sed "s/VERSION_PLACEHOLDER/$version/" automation/packaging/obs/younglion-music-player.spec > "out/$name.spec"
+    test -s "out/$name.spec"
+    tar -tzf "out/$name-$version.tar.gz" >/dev/null
+    ;;
   ppa)
     : "${PPA_SERIES:=resolute}"
     [[ "$PPA_SERIES" =~ ^[a-z]+$ ]]
