@@ -846,7 +846,7 @@ Item {
             }
         }
 
-        RowLayout {
+        Item {
             id: workspace
             objectName: "animatedWorkspace"
             Layout.fillWidth: true
@@ -855,7 +855,9 @@ Item {
             property real sceneReveal: splitWorkspace && shell.showingPlaylists ? 0 : 1
             readonly property real normalBrowserWidth: Math.min(shell.width * 0.43, 510)
             readonly property real desktopBrowserWidth: Math.max(0, width - sceneReveal * Math.max(0, width - normalBrowserWidth))
-            spacing: splitWorkspace ? 16 * sceneReveal : 0
+            readonly property real panelGap: splitWorkspace ? 16 * sceneReveal : 0
+            readonly property real browserWidth: !browser.visible ? 0 : splitWorkspace ? desktopBrowserWidth : width
+            readonly property real sceneWidth: !visualScene.visible ? 0 : Math.max(0, width - browserWidth - (browser.visible ? panelGap : 0))
             Behavior on sceneReveal {
                 enabled: workspace.splitWorkspace && !Constants.reduceMotion
                 NumberAnimation { duration: 320; easing.type: Easing.InOutCubic }
@@ -868,9 +870,10 @@ Item {
                 enabled: !shell.showingPlaylists || shell.expanded
                 opacity: workspace.splitWorkspace ? workspace.sceneReveal : 1
                 clip: true
-                Layout.minimumWidth: 0
-                Layout.fillWidth: true
-                Layout.fillHeight: true
+                x: 0
+                y: 0
+                width: workspace.sceneWidth
+                height: workspace.height
                 radius: 18
                 color: Constants.surface
                 border.color: Constants.borderSubtle
@@ -1098,11 +1101,10 @@ Item {
                 id: browser
                 objectName: "libraryBrowser"
                 visible: !shell.expanded && (!shell.compact || shell.compactBrowsing)
-                Layout.fillHeight: true
-                Layout.fillWidth: !workspace.splitWorkspace
-                Layout.minimumWidth: workspace.splitWorkspace ? workspace.desktopBrowserWidth : 0
-                Layout.maximumWidth: workspace.splitWorkspace ? workspace.desktopBrowserWidth : Infinity
-                Layout.preferredWidth: workspace.splitWorkspace ? workspace.desktopBrowserWidth : -1
+                x: workspace.width - width
+                y: 0
+                width: workspace.browserWidth
+                height: workspace.height
                 padding: shell.shortViewport ? 8 : 12
 
                 background: Rectangle {
