@@ -36,7 +36,7 @@ Current stable release: **v0.2.0**. Choose either a downloadable package or a te
 
 Downloads: [all release assets](https://github.com/YoungLionOrganization/Music-Player/releases/tag/v0.2.0) · [SHA-256 checksums](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-SHA256SUMS.txt) · [signed APT/RPM repository index](https://packages.younglion.xyz/younglion-music-player/releases/v0.2.0/distribution.json).
 
-Linux terminal blocks below use **Bash**. If your default shell is Fish (e.g. CachyOS), run `bash` first. Install `curl`, `gpg` (where required), `jq` (for APT/RPM repository setup) and the relevant package manager if they are not already installed. All repository signing checks must remain enabled.
+Linux terminal blocks below use **Bash**. If your default shell is Fish (e.g. CachyOS), run `bash` first. Install `curl`, `gpg` (where required), `jq` (for APT/RPM repository setup), `openssl` (for Alpine key verification) and the relevant package manager if they are not already installed. All repository signing checks must remain enabled.
 
 ### Windows
 
@@ -57,10 +57,20 @@ Expand-Archive -LiteralPath $zip -DestinationPath $dest -Force
 
 **File:** Download the [Apple Silicon DMG](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-macos-arm64.dmg) or [Intel DMG](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-macos-x64.dmg), open it, and drag the app to Applications. ZIP alternatives are available for [Apple Silicon](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-macos-arm64.zip) and [Intel](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-macos-x64.zip).
 
-**Terminal (automatic download and open installer):**
+**Terminal (automatically download and install for the current user):**
 ```bash
-arch=x64; [ "$(uname -m)" != arm64 ] || arch=arm64
-curl -fL 'https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-macos-'"$arch"'.dmg' -o /tmp/younglion-music-player.dmg && open /tmp/younglion-music-player.dmg
+(
+  set -e
+  arch=x64; [ "$(uname -m)" != arm64 ] || arch=arm64
+  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  curl -fL "https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-macos-$arch.zip" -o "$tmp/player.zip"
+  ditto -x -k "$tmp/player.zip" "$tmp/extracted"
+  app=$(find "$tmp/extracted" -type d -name MusicPlayerApp.app -print -quit)
+  test -n "$app"
+  mkdir -p "$HOME/Applications"
+  ditto "$app" "$HOME/Applications/MusicPlayerApp.app"
+  open "$HOME/Applications/MusicPlayerApp.app"
+)
 ```
 
 The macOS build is ad-hoc signed, not Apple-notarized. Review any Gatekeeper warning rather than disabling system-wide security.
@@ -202,7 +212,23 @@ sudo apt install younglion-music-player
 )
 ```
 
-Fedora 43 is the native build target; compatibility with other RPM distributions is not guaranteed. The signed [YoungLion RPM repository](https://packages.younglion.xyz/younglion-music-player/releases/v0.2.0/distribution.json) is also available; see [repository verification](docs/releases.md#distribution-after-publication). COPR is the preferred Fedora-hosted option.
+**Signed YoungLion RPM repository (optional):**
+```bash
+(
+  set -e
+  case "$(uname -m)" in x86_64|aarch64) arch=$(uname -m);; *) echo 'Unsupported architecture'; exit 1;; esac
+  repo=$(curl -fsSL 'https://packages.younglion.xyz/younglion-music-player/releases/v0.2.0/distribution.json' | jq -er .rpm)
+  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  curl -fsSL "$repo/signing-key.asc" -o "$tmp/key.asc"
+  fpr=$(gpg --batch --show-keys --with-colons "$tmp/key.asc" | awk -F: '$1=="fpr" {print $10; exit}')
+  test "$fpr" = 5F05EB6B428FE767F420FBD7D288F06305DA19D0
+  sudo install -D -m 644 "$tmp/key.asc" /etc/pki/rpm-gpg/RPM-GPG-KEY-younglion-music-player
+  printf '[younglion-music-player]\nname=YoungLion Music Player\nbaseurl=%s/%s/\nenabled=1\ngpgcheck=1\nrepo_gpgcheck=1\ngpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-younglion-music-player\n' "${repo%/}" "$arch" | sudo tee /etc/yum.repos.d/younglion-music-player.repo
+  sudo dnf install younglion-music-player
+)
+```
+
+Fedora 43 is the native build target; compatibility with other RPM distributions is not guaranteed. COPR is the preferred Fedora-hosted option.
 
 ### Linux — Alpine / NuraOS (native APK)
 
@@ -250,7 +276,7 @@ Install Flatpak on your distribution first. The application is not yet confirmed
   fpr=$(gpg --batch --show-keys --with-colons "$tmp/key.gpg" | awk -F: '$1=="fpr" {print $10; exit}')
   test "$fpr" = D1747A3E4949B763D7012C3C480B2C5A038020D8
   flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
-  flatpak remote-add --user --gpg-import="$tmp/key.gpg" younglion-music-player-v020 "$repo"
+  flatpak remote-add --user --if-not-exists --gpg-import="$tmp/key.gpg" younglion-music-player-v020 "$repo"
   flatpak install --user younglion-music-player-v020 xyz.younglion.musicplayer
 )
 ```
