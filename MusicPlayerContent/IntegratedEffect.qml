@@ -68,46 +68,45 @@ Canvas {
     }
 
     onPlotActiveChanged: {
-        if (plotActive) {
-            latestBands = player.playing ? player.spectrum : []
-            pendingAudio = true
-            requestPaint()
-        } else {
-            lastFrame = 0
-        }
+        lastFrame = 0
+        gapHold.stop()
+        if (plotActive) { collect(); requestPaint() }
     }
 
+    Timer {
+        id: gapHold
+        interval: Constants.visualHoldMs
+        onTriggered: effect.collect(true)
+    }
+    function collect(force) {
+        if (!plotActive)
+            return
+        const bands = player.playing ? player.spectrum : []
+        if (!bands.length && !force && Constants.smoothVisuals) {
+            if (!gapHold.running) gapHold.start()
+            return
+        }
+        gapHold.stop()
+        latestBands = bands
+        pendingAudio = true
+        orbitSettling = true
+        if (!Constants.smoothVisuals) {
+            updateOrbit(latestBands)
+            requestPaint()
+        }
+    }
     Connections {
         target: effect.player
         enabled: effect.plotActive
-        function onAudioChanged() {
-            const bands = effect.player.spectrum
-            effect.latestBands = effect.player.playing ? bands : []
-            if (!Constants.smoothVisuals && !bands.length)
-                effect.resetOrbit()
-            if (effect.plotActive) {
-                effect.pendingAudio = true
-                if (!Constants.smoothVisuals) effect.updateOrbit(effect.latestBands)
-                effect.requestPaint()
-            }
-        }
-        function onStateChanged() {
-            if (!effect.player.playing) {
-                effect.latestBands = []
-                effect.orbitSettling = true
-                if (!Constants.smoothVisuals) {
-                    effect.updateOrbit([])
-                    effect.requestPaint()
-                }
-            }
-        }
+        function onAudioChanged() { effect.collect() }
+        function onStateChanged() { effect.collect() }
     }
 
     Connections {
         target: Constants
         function onPaletteRevisionChanged() { if (effect.plotActive) effect.requestPaint() }
         function onReduceMotionChanged() { if (effect.plotActive) effect.requestPaint() }
-        function onSmoothVisualsChanged() { if (effect.plotActive) { effect.updateOrbit(effect.latestBands); effect.requestPaint() } }
+        function onSmoothVisualsChanged() { effect.collect(!Constants.smoothVisuals) }
     }
 
     Timer {
