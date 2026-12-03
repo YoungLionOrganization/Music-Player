@@ -8,6 +8,7 @@ Fedora 43 is the tested native build target. COPR is the preferred Fedora-hosted
 
 Fedora 43 users can install using the Fedora-hosted COPR repository. The [COPR build #11426041](https://copr.fedorainfracloud.org/coprs/build/11426041) succeeded. No YoungLion-hosted repository is necessary:
 ```bash
+sudo dnf install -y dnf5-plugins
 sudo dnf copr enable younglion/stable
 sudo dnf install younglion-music-player
 ```
@@ -42,13 +43,13 @@ For Fedora 43 with DNF5, if necessary install `sudo dnf install dnf5-plugins`. I
 (
   set -e
   case "$(uname -m)" in x86_64|aarch64) arch=$(uname -m);; *) echo 'Unsupported architecture'; exit 1;; esac
-  repo=$(curl -fsSL 'https://packages.younglion.xyz/younglion-music-player/releases/v0.2.0/distribution.json' | jq -er .rpm)
+  repo='https://packages.younglion.xyz/rpm/stable'
   tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
   curl -fsSL "$repo/signing-key.asc" -o "$tmp/key.asc"
   fpr=$(gpg --batch --show-keys --with-colons "$tmp/key.asc" | awk -F: '$1=="fpr" {print $10; exit}')
   test "$fpr" = 5F05EB6B428FE767F420FBD7D288F06305DA19D0
-  sudo install -D -m 644 "$tmp/key.asc" /etc/pki/rpm-gpg/RPM-GPG-KEY-younglion-music-player
-  printf '[younglion-music-player]\nname=YoungLion Music Player\nbaseurl=%s/%s/\nenabled=1\ngpgcheck=1\nrepo_gpgcheck=1\ngpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-younglion-music-player\n' "${repo%/}" "$arch" | sudo tee /etc/yum.repos.d/younglion-music-player.repo
+  sudo install -D -m 644 "$tmp/key.asc" /etc/pki/rpm-gpg/RPM-GPG-KEY-younglion
+  printf '[younglion]\nname=YoungLion\nbaseurl=%s/%s/\nenabled=1\ngpgcheck=1\nrepo_gpgcheck=1\ngpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-younglion\n' "${repo%/}" "$arch" | sudo tee /etc/yum.repos.d/younglion.repo
   sudo dnf install younglion-music-player
 )
 ```
@@ -62,7 +63,7 @@ sudo dnf upgrade younglion-music-player
 sudo dnf remove younglion-music-player
 ```
 
-If you no longer want COPR, use `sudo dnf copr disable younglion/stable`. If you configured the private RPM snapshot, remove only `/etc/yum.repos.d/younglion-music-player.repo` after uninstalling. The private snapshot is pinned to v0.2.0; it does not automatically follow new releases. Other RPM-based systems require matching libraries; the Fedora RPM is not guaranteed to work on openSUSE/RHEL.
+If you no longer want COPR, use `sudo dnf copr disable younglion/stable`. If you configured the private RPM snapshot, remove only `/etc/yum.repos.d/younglion.repo` after uninstalling. The shared YoungLion RPM URL currently serves the signed v0.2.0 snapshot; future multi-app index publication is not yet automated. Other RPM-based systems require matching libraries; the Fedora RPM is not guaranteed to work on openSUSE/RHEL.
 
 
 See [verification](verification.md) and [troubleshooting](troubleshooting.md) for signing, integrity and common installation errors.
