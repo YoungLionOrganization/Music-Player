@@ -191,12 +191,12 @@ jobs:
         env:
           CHANNEL: ${{ matrix.channel }}
           COPR_CONFIG: ${{ secrets.COPR_CONFIG }}
-          COPR_PROJECT: ${{ vars.COPR_PROJECT }}
-          COPR_OWNER: ${{ vars.COPR_OWNER }}
-          LAUNCHPAD_PPA: ${{ vars.LAUNCHPAD_PPA || (vars.LAUNCHPAD_TEAM && vars.LAUNCHPAD_PPA_STABLE && format('{0}/{1}', vars.LAUNCHPAD_TEAM, vars.LAUNCHPAD_PPA_STABLE)) }}
+          COPR_PROJECT: ${{ vars.COPR_PROJECT || 'stable' }}
+          COPR_OWNER: ${{ vars.COPR_OWNER || 'younglion' }}
+          LAUNCHPAD_PPA: ${{ vars.LAUNCHPAD_PPA || (vars.LAUNCHPAD_TEAM && vars.LAUNCHPAD_PPA_STABLE && format('{0}/{1}', vars.LAUNCHPAD_TEAM, vars.LAUNCHPAD_PPA_STABLE)) || 'younglion/stable' }}
           LAUNCHPAD_GPG_PRIVATE_KEY: ${{ secrets.LAUNCHPAD_GPG_PRIVATE_KEY }}
           LAUNCHPAD_GPG_PASSPHRASE: ${{ secrets.LAUNCHPAD_GPG_PASSPHRASE }}
-          LAUNCHPAD_GPG_FINGERPRINT: ${{ vars.LAUNCHPAD_GPG_FINGERPRINT }}
+          LAUNCHPAD_GPG_FINGERPRINT: ${{ vars.LAUNCHPAD_GPG_FINGERPRINT || 'B7069B53B4EE2F34A4CBBD656BAF75861AD05483' }}
         run: bash automation/packaging/submit-store.sh "$CHANNEL"
   snap:
     needs: release
@@ -269,7 +269,7 @@ jobs:
       - name: Trigger configured OBS source service
         env:
           OBS_TRIGGER_TOKEN: ${{ secrets.OBS_TRIGGER_TOKEN }}
-          OBS_PROJECT: ${{ vars.OBS_PROJECT }}
+          OBS_PROJECT: ${{ vars.OBS_PROJECT || 'home:younglion' }}
           OBS_PACKAGE: ${{ vars.OBS_PACKAGE || 'younglion-music-player' }}
         run: bash automation/packaging/submit-store.sh obs
   flatpak:
