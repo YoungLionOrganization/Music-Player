@@ -347,18 +347,19 @@ int main(int argc, char **argv)
             qCritical() << "Nebula Sphere failed to load";
             return 1;
         }
-        const bool detailed = sphere->property("highDetail").toBool();
-        if (sphere->property("vertexCount").toInt() != (detailed ? 914 : 310)
-            || sphere->property("edgeCount").toInt() != (detailed ? 2736 : 784)
-            || sphere->property("particleCount").toInt() != (detailed ? 144 : 48)
+        const int detail = sphere->property("detailLevel").toInt();
+        const int faces = 20 * (1 << (2 * detail));
+        if (sphere->property("vertexCount").toInt() != faces / 2 + 2
+            || sphere->property("edgeCount").toInt() != faces * 3 / 2
+            || sphere->property("particleCount").toInt() != (detail == 4 ? 192 : detail == 3 ? 96 : 32)
             || sphere->property("renderInterval").toInt() != 33) {
             qCritical() << "Nebula geometry or frame budget failed";
             ok = false;
         }
         theme->setProperty("reduceMotion", true);
         settle(50);
-        if (sphere->property("vertexCount").toInt() != 310
-            || sphere->property("particleCount").toInt() != 48
+        if (sphere->property("vertexCount").toInt() != 162
+            || sphere->property("particleCount").toInt() != 32
             || sphere->property("renderInterval").toInt() != 50) {
             qCritical() << "Nebula reduced motion budget failed";
             ok = false;
@@ -467,7 +468,7 @@ int main(int argc, char **argv)
             auto *nebula = shell->findChild<QObject *>("nebulaSphere");
             if (!nebula || player.liveAnalysisMode() != 0
                 || !nebula->property("plotActive").toBool()
-                || nebula->property("vertexCount").toInt() < 300
+                || nebula->property("vertexCount").toInt() < 162
                 || nebula->property("audioEnergy").toDouble() <= 0.01)
                 return;
             if (*stage == 3) {

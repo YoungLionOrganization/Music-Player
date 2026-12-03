@@ -8,13 +8,19 @@ Canvas {
     property bool inputActive: true
 
     readonly property real extent: Math.min(width, height)
-    readonly property bool highDetail: extent >= 340 && !Constants.reduceMotion
-    readonly property int latitudeCount: highDetail ? 20 : 12
-    readonly property int longitudeCount: highDetail ? 48 : 28
-    readonly property var mesh: createMesh(latitudeCount, longitudeCount)
+    // Three bounded geodesic quality tiers. Drop one tier if JS/Canvas
+    // submission repeatedly exceeds its frame budget; never oscillate while playing.
+    property int qualityPenalty: 0
+    property int slowFrames: 0
+    property real paintCost: 0
+    readonly property int requestedDetail: Constants.reduceMotion || extent < 270 ? 2 : extent < 520 ? 3 : 4
+    readonly property int detailLevel: Math.max(2, requestedDetail - qualityPenalty)
+    readonly property bool highDetail: detailLevel >= 3
+    readonly property var mesh: createMesh(detailLevel)
     readonly property int vertexCount: mesh.vertices.length
-    readonly property int particleCount: highDetail ? 144 : 48
+    readonly property int particleCount: detailLevel === 4 ? 192 : detailLevel === 3 ? 96 : 32
     readonly property int edgeCount: mesh.edges.length
+    readonly property int faceCount: mesh.faceCount
     readonly property var dust: createDust(particleCount)
     readonly property int renderInterval: Constants.reduceMotion ? 50 : 33
     readonly property bool plotActive: inputActive && visible && Window.window !== null
@@ -34,59 +40,65 @@ Canvas {
     property bool settling: false
     property double lastFrame: 0
 
-    // Latitude/longitude topology with shared poles and a closed seam.
-    // The mesh is built once per quality change, not on every audio frame.
-    function createMesh(rings, segments) {
-        const vertices = [{x: 0, y: 1, z: 0, u: 0, v: 0}]
-        const edges = []
-        for (let j = 1; j < rings; ++j) {
-            const theta = Math.PI * j / rings
-            const y = Math.cos(theta), radial = Math.sin(theta)
-            for (let i = 0; i < segments; ++i) {
-                const phi = 2 * Math.PI * i / segments
-                vertices.push({x: radial * Math.cos(phi), y: y,
-                               z: radial * Math.sin(phi), u: phi, v: j / rings})
-            }
+    // Subdivide a regular icosahedron. Shared midpoint indices produce
+    // an isotropic, closed triangular surface without grid lines or poles.
+    function createMesh(detail) {
+        const phi = (1 + Math.sqrt(5)) / 2
+        const raw = [[-1,phi,0],[1,phi,0],[-1,-phi,0],[1,-phi,0],
+                     [0,-1,phi],[0,1,phi],[0,-1,-phi],[0,1,-phi],
+                     [phi,0,-1],[phi,0,1],[-phi,0,-1],[-phi,0,1]]
+        const vertices = []
+        function add(x, y, z) {
+            const l = Math.sqrt(x*x + y*y + z*z)
+            vertices.push({x:x/l, y:y/l, z:z/l})
+            return vertices.length - 1
         }
-        const south = vertices.length
-        vertices.push({x: 0, y: -1, z: 0, u: 0, v: 1})
-        for (let j = 1; j < rings; ++j) {
-            const row = 1 + (j - 1) * segments
-            for (let i = 0; i < segments; ++i) {
-                const here = row + i, next = row + (i + 1) % segments
-                edges.push([here, next])
-                if (j === 1)
-                    edges.push([0, here])
-                if (j < rings - 1) {
-                    edges.push([here, here + segments])
-                    // Triangulate the high-quality surface; keep compact geometry light.
-                    if (highDetail || (i + j) % 2 === 0)
-                        edges.push([here, row + segments + (i + 1) % segments])
-                } else {
-                    edges.push([here, south])
-                }
+        for (const v of raw) add(v[0],v[1],v[2])
+        let faces = [[0,11,5],[0,5,1],[0,1,7],[0,7,10],[0,10,11],
+                     [1,5,9],[5,11,4],[11,10,2],[10,7,6],[7,1,8],
+                     [3,9,4],[3,4,2],[3,2,6],[3,6,8],[3,8,9],
+                     [4,9,5],[2,4,11],[6,2,10],[8,6,7],[9,8,1]]
+        for (let pass = 0; pass < detail; ++pass) {
+            const shared = new Map()
+            function midpoint(a,b) {
+                const key = Math.min(a,b)*8192 + Math.max(a,b)
+                if (shared.has(key)) return shared.get(key)
+                const p=vertices[a], q=vertices[b]
+                const i=add(p.x+q.x,p.y+q.y,p.z+q.z)
+                shared.set(key,i)
+                return i
             }
+            const next=[]
+            for (const f of faces) {
+                const a=f[0],b=f[1],c=f[2]
+                const ab=midpoint(a,b),bc=midpoint(b,c),ca=midpoint(c,a)
+                next.push([a,ab,ca],[b,bc,ab],[c,ca,bc],[ab,bc,ca])
+            }
+            faces=next
         }
+        const edges=[], unique=new Set()
+        function edge(a,b) {
+            const key=Math.min(a,b)*8192+Math.max(a,b)
+            if (!unique.has(key)) { unique.add(key); edges.push([a,b]) }
+        }
+        for (const f of faces) { edge(f[0],f[1]); edge(f[1],f[2]); edge(f[2],f[0]) }
         for (const p of vertices) {
-            p.band = Math.floor((1 - p.v) * 31)
-            p.fraction = (1 - p.v) * 31 - p.band
-            p.pole = Math.sin(Math.PI * p.v)
-            // Precompute spatial harmonics. Each frame needs only global
-            // temporal sin/cos values, not multiple trig calls per vertex.
-            const a = 4 * p.u + p.v * 10
-            const b = 7 * p.u - p.v * 13
-            const c = 3 * p.u - p.v * 8
-            p.aSin = Math.sin(a); p.aCos = Math.cos(a)
-            p.bSin = Math.sin(b); p.bCos = Math.cos(b)
-            p.cSin = Math.sin(c); p.cCos = Math.cos(c)
+            // Smooth Cartesian wave fields have no seam or polar distortion.
+            const band=Math.max(0,Math.min(31,15.5*(1+0.54*p.y+0.46*p.x)))
+            p.band=Math.floor(band); p.fraction=band-p.band
+            const a=5.8*p.x+3.1*p.y-4.6*p.z
+            const b=-8.2*p.x+6.4*p.y+5.1*p.z
+            const c=3.7*p.x-5.9*p.y+4.8*p.z
+            p.aSin=Math.sin(a); p.aCos=Math.cos(a)
+            p.bSin=Math.sin(b); p.bCos=Math.cos(b)
+            p.cSin=Math.sin(c); p.cCos=Math.cos(c)
         }
-        const n = vertices.length
-        return {vertices: vertices, edges: edges,
-                x: new Float32Array(n), y: new Float32Array(n),
-                z: new Float32Array(n), light: new Float32Array(n),
-                level: new Float32Array(n),
-                edgeHead: new Int32Array(8), edgeNext: new Int32Array(edges.length),
-                dotHead: new Int32Array(3), dotNext: new Int32Array(n)}
+        const n=vertices.length
+        return {vertices:vertices, edges:edges, faceCount:faces.length,
+                x:new Float32Array(n), y:new Float32Array(n),
+                z:new Float32Array(n), light:new Float32Array(n), level:new Float32Array(n),
+                edgeHead:new Int32Array(8), edgeNext:new Int32Array(edges.length),
+                dotHead:new Int32Array(3), dotNext:new Int32Array(n)}
     }
 
     function createDust(count) {
@@ -191,6 +203,7 @@ Canvas {
     onWidthChanged: if (plotActive) requestPaint()
     onHeightChanged: if (plotActive) requestPaint()
     onMeshChanged: if (plotActive) requestPaint()
+    onRequestedDetailChanged: { qualityPenalty = 0; slowFrames = 0; paintCost = 0 }
     Component.onCompleted: {
         if (plotActive) {
             collect()
@@ -230,30 +243,33 @@ Canvas {
         const sa = Math.sin(time), ca = Math.cos(time)
         const sb = Math.sin(time * 1.6), cb = Math.cos(time * 1.6)
         const sc = Math.sin(time * 0.7), cc = Math.cos(time * 0.7)
-        const expansion = 1 + motion * bass * 0.12
+        const expansion = 1 + motion * bass * 0.09
+        const activity = Math.min(1, audioEnergy * 1.65 + midEnergy * 0.65 + bass * 0.45)
         m.edgeHead.fill(-1)
         m.dotHead.fill(-1)
         for (let i = 0; i < vertices.length; ++i) {
             const p = vertices[i]
             const level = levels[p.band] * (1 - p.fraction) + levels[Math.min(31, p.band + 1)] * p.fraction
-            const swell = (p.aSin * ca - p.aCos * sa) * p.pole
-            const fine = (p.bSin * cb + p.bCos * sb) * p.pole
-            const broad = (p.cSin * cc + p.cCos * sc) * p.pole
-            // Bass expands the volume; mids drive broad organic folds;
-            // treble introduces fine ripples without moving the poles.
-            const deform = expansion + motion * (level * (0.055 + 0.10 * swell)
-                             + midEnergy * 0.14 * broad + treble * 0.047 * fine)
+            const swell = p.aSin * ca - p.aCos * sa
+            const fine = p.bSin * cb + p.bCos * sb
+            const broad = p.cSin * cc + p.cCos * sc
+            // Broad folds shape the silhouette even for quiet music;
+            // interacting fields produce the reference's rippled shell.
+            const ridge = Math.abs(0.65*swell + 0.35*broad)
+            const deform = expansion + motion * (activity * (0.17*swell + 0.12*broad + 0.12*ridge)
+                              + level * (0.035 + 0.075*fine) + treble*0.035*fine)
             const x = p.x * deform, y = p.y * deform, z = p.z * deform
             const rx = x * c + z * s, rz = z * c - x * s
             const ry = y * ct - rz * st, depth = y * st + rz * ct
-            const perspective = 3.8 / (3.8 - depth)
-            const light = Math.max(0, Math.min(1, 0.52 + (-rx * 0.25 + ry * 0.38 + depth * 0.45) * 0.65))
+            const perspective = 5.2 / (5.2 - depth)
+            const rim = Math.pow(Math.max(0, 1 - Math.min(1, Math.abs(depth / deform))), 2)
+            const light = Math.max(0, Math.min(1, 0.24 + rim * 0.62 + ridge * activity * 0.20 + level * 0.16))
             m.x[i] = cx + rx * radius * perspective
             m.y[i] = cy - ry * radius * perspective
             m.z[i] = depth
             m.light[i] = light
             m.level[i] = level
-            if (depth >= -0.12 && (highDetail || i % 2 === 0)) {
+            if (depth >= -0.12 && i % (detailLevel === 4 ? 5 : 3) === 0) {
                 const bucket = Math.min(2, Math.floor(light * 3))
                 m.dotNext[i] = m.dotHead[bucket]
                 m.dotHead[bucket] = i
@@ -275,22 +291,28 @@ Canvas {
         const offset = front ? 4 : 0
         for (let bucket = 0; bucket < 4; ++bucket) {
             const tint = Constants.visualizerGradient(front ? 0.30 + bucket * 0.23 : bucket * 0.16)
-            const bright = Constants.mix(tint, Constants.spectrumTip, front ? 0.24 : 0.08)
-            const opacity = front ? 0.25 + bucket * 0.17 + audioEnergy * 0.11 : 0.045 + bucket * 0.040
+            const bright = Constants.mix(tint, Constants.isDark ? Constants.white : Constants.spectrumTip,
+                                         front ? 0.30 + bucket*0.10 : 0.06)
+            const opacity = front ? 0.34 + bucket * 0.14 + audioEnergy * 0.10 : 0.08 + bucket * 0.055
             ctx.strokeStyle = Constants.withAlpha(bright, Math.min(1, opacity))
-            ctx.lineWidth = front ? 0.62 + bucket * 0.17 : 0.55
+            const stroke = detailLevel === 4 ? 0.44 + bucket*0.11 : 0.60 + bucket*0.14
+            ctx.lineWidth = front ? stroke : 0.48
             ctx.beginPath()
             for (let i = m.edgeHead[offset + bucket]; i >= 0; i = m.edgeNext[i]) {
                 const a = m.edges[i][0], b = m.edges[i][1]
                 ctx.moveTo(m.x[a], m.y[a])
                 ctx.lineTo(m.x[b], m.y[b])
             }
-            if (front && highDetail && bucket === 3) {
-                ctx.globalAlpha = 0.12 + bass * 0.10
-                ctx.lineWidth = 3.1
+            if (front && highDetail && bucket >= 2) {
+                // Bounded emissive passes instead of an expensive blur filter.
+                ctx.globalAlpha = 0.09 + bass * 0.08
+                ctx.lineWidth = 5.5
+                ctx.stroke()
+                ctx.globalAlpha = 0.22 + audioEnergy * 0.12
+                ctx.lineWidth = 2.2
                 ctx.stroke()
                 ctx.globalAlpha = 1
-                ctx.lineWidth = 0.62 + bucket * 0.17
+                ctx.lineWidth = stroke
             }
             ctx.stroke()
         }
