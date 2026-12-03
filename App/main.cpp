@@ -331,6 +331,17 @@ int main(int argc, char **argv)
             const auto band = peak - bands.begin();
             if (peak->toDouble() < 0.01 || band < 11 || band > 14)
                 return;
+            // The real decoded PCM must reach both the legacy plugin API
+            // and the new scope, not merely pass the standalone math test.
+            const auto scope = player.scopeFrame();
+            const auto trace = scope.value("trace").toList();
+            const auto lower = scope.value("minimum").toList();
+            const auto upper = scope.value("maximum").toList();
+            if (player.waveform().size() != 96 || trace.size() < 2
+                || trace.size() != lower.size() || trace.size() != upper.size()
+                || scope.value("peak").toDouble() <= 0.01
+                || scope.value("rms").toDouble() <= 0.001)
+                return;
             QTimer::singleShot(0, &app, [&] {
                 const auto entry = plugins.items().constLast().toMap().value("entry").toUrl();
                 plugins.setShell(entry);
