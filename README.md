@@ -379,8 +379,8 @@ OBS, AUR, AppImage, public Flathub and the mobile/desktop app stores are not cur
 ## Play music and try extensions
 
 - Open **Add music** to select files, scan a folder, or enter a stream URL. Select an item in the queue to play it.
-- Open **Add music → Playlists** to create a playlist from the current queue or an entire local folder, import M3U/M3U8/PLS files, preview tracks, play or append a playlist, rename, update, export or delete it. Folder scans include subfolders by default. See [playlist guide](docs/playlists.md).
-- Under **Settings → Appearance**, choose a custom logo color or use the active theme color.
+- Select **Playlists** in the main navigation to browse, search, create and edit saved playlists independently of the queue. Play directly from a saved list, add tracks, create from a folder, and import/export standard playlist formats. See [playlist guide](docs/playlists.md).
+- Under **Settings → Appearance → Theme color**, choose a preset or custom global accent, or restore YoungLion Gold. The separate logo override is optional.
 - Open **Settings**, load `examples/compact/manifest.json` from a release archive or `plugins/compact/manifest.json` from a source checkout, and choose **Compact** while music plays. Use **Return to YoungLion** or **Ctrl+Shift+R** to switch back.
 - Open the visualizer selector beside **Now playing** to choose **Spectrum**, **Waveform**, **Orbit**, or **Waterfall**. Orbit arranges the frequency bands around a circle. Waterfall shows recent frequency activity over time.
 - Load the native example from `examples/spectrum` and choose **Radial Spectrum** in the visualizer menu. Load executable plugins from sources you trust.
