@@ -1,0 +1,36 @@
+name: Published Linux installation smoke test
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - docs/installation/arch.md
+      - .github/workflows/installation-smoke.yml
+permissions:
+  contents: read
+concurrency:
+  group: installation-smoke
+  cancel-in-progress: true
+jobs:
+  arch-fish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Extract the documented installation block
+        run: |
+          python3 -c 'from pathlib import Path; import re; s=Path("docs/installation/arch.md").read_text(); blocks=re.findall(r"^```bash\n(.*?)^```", s, re.M|re.S); block=next(b for b in blocks if b.startswith("bash -euo pipefail -c ")); Path("install-smoke.txt").write_text(block)'
+      - name: Install the public signed package from Fish on a clean Arch system
+        run: |
+          docker run --rm -v "$PWD/install-smoke.txt:/install-smoke.txt:ro" archlinux:base-devel bash -ec '
+            pacman -Syu --noconfirm --needed fish sudo curl gnupg
+            pacman-key --init
+            pacman-key --populate archlinux
+            yes "" | fish -c "$(cat /install-smoke.txt)"
+            pacman -Q younglion-music-player
+            test -x /usr/bin/MusicPlayerApp
+            ldd /usr/bin/MusicPlayerApp | tee /tmp/ldd
+            ! grep -q "not found" /tmp/ldd
+          '
