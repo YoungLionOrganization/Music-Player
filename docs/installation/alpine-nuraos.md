@@ -16,7 +16,7 @@ The package requires Qt 6.8+ and a compatible system. Use an account permitted t
 
 ## File, automatic download and repository methods
 
-**File:** [aarch64 APK](https://packages.younglion.xyz/younglion-music-player/releases/v0.2.0/extended/47043892917-1/alpine/aarch64/younglion-music-player-0.2.0-r0.apk) or [x86_64 APK](https://packages.younglion.xyz/younglion-music-player/releases/v0.2.0/extended/47043892917-1/alpine/x86_64/younglion-music-player-0.2.0-r0.apk). Download the matching [aarch64 public key](https://packages.younglion.xyz/younglion-music-player/releases/v0.2.0/extended/47043892917-1/alpine/aarch64/younglion.rsa.pub) or [x86_64 public key](https://packages.younglion.xyz/younglion-music-player/releases/v0.2.0/extended/47043892917-1/alpine/x86_64/younglion.rsa.pub), verify it against your trusted YoungLion key, install it into `/etc/apk/keys/`, then use `sudo apk add ./younglion-music-player-0.2.0-r0.apk`.
+**File:** [aarch64 APK](https://packages.younglion.xyz/apk/stable/aarch64/younglion-music-player-0.2.0-r0.apk) or [x86_64 APK](https://packages.younglion.xyz/apk/stable/x86_64/younglion-music-player-0.2.0-r0.apk). Download the matching [aarch64 public key](https://packages.younglion.xyz/apk/stable/aarch64/younglion.rsa.pub) or [x86_64 public key](https://packages.younglion.xyz/apk/stable/x86_64/younglion.rsa.pub), verify it against your trusted YoungLion key, install it into `/etc/apk/keys/`, then use `sudo apk add ./younglion-music-player-0.2.0-r0.apk`.
 
 **Terminal (download signed key and native package without adding a repository):**
 ```bash
@@ -24,7 +24,7 @@ The package requires Qt 6.8+ and a compatible system. Use an account permitted t
   set -e
   arch=$(uname -m)
   case "$arch" in aarch64|x86_64) ;; *) echo 'Unsupported architecture'; exit 1;; esac
-  repo='https://packages.younglion.xyz/younglion-music-player/releases/v0.2.0/extended/47043892917-1/alpine/'"$arch"
+  repo='https://packages.younglion.xyz/apk/stable/'"$arch"
   tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
   cd "$tmp"
   curl -fsSLO "$repo/younglion.rsa.pub"
