@@ -4,6 +4,7 @@ import MusicPlayer
 Canvas {
     id: effect
     required property var player
+    property bool inputActive: true
     required property string mode
     property color logoColor: Constants.accent
     readonly property real orbitSize: Math.min(width, height)
@@ -28,7 +29,7 @@ Canvas {
         lastFrame = 0
     }
     property bool pendingAudio: false
-    readonly property bool plotActive: visible && Window.window !== null
+    readonly property bool plotActive: inputActive && visible && Window.window !== null
                                        && Window.window.visible && Window.window.visibility !== Window.Minimized
                                        && Qt.application.state !== Qt.ApplicationSuspended
                                        && Qt.application.state !== Qt.ApplicationHidden
@@ -78,23 +79,26 @@ Canvas {
 
     Connections {
         target: effect.player
+        enabled: effect.plotActive
         function onAudioChanged() {
             const bands = effect.player.spectrum
-            if (!bands.length) {
+            effect.latestBands = effect.player.playing ? bands : []
+            if (!Constants.smoothVisuals && !bands.length)
                 effect.resetOrbit()
-            } else {
-                effect.latestBands = bands
-            }
             if (effect.plotActive) {
                 effect.pendingAudio = true
+                if (!Constants.smoothVisuals) effect.updateOrbit(effect.latestBands)
                 effect.requestPaint()
             }
         }
         function onStateChanged() {
             if (!effect.player.playing) {
                 effect.latestBands = []
-                effect.lastFrame = 0
                 effect.orbitSettling = true
+                if (!Constants.smoothVisuals) {
+                    effect.updateOrbit([])
+                    effect.requestPaint()
+                }
             }
         }
     }
@@ -103,10 +107,11 @@ Canvas {
         target: Constants
         function onPaletteRevisionChanged() { if (effect.plotActive) effect.requestPaint() }
         function onReduceMotionChanged() { if (effect.plotActive) effect.requestPaint() }
+        function onSmoothVisualsChanged() { if (effect.plotActive) { effect.updateOrbit(effect.latestBands); effect.requestPaint() } }
     }
 
     Timer {
-        interval: Constants.reduceMotion ? 50 : 33
+        interval: Constants.visualFrameInterval
         repeat: true
         running: effect.plotActive && (effect.pendingAudio || effect.orbitSettling)
         onRunningChanged: if (!running) effect.lastFrame = 0
@@ -122,13 +127,11 @@ Canvas {
         const now = Date.now()
         const dt = lastFrame > 0 ? Math.min(0.10, Math.max(0.01, (now - lastFrame) / 1000)) : 0.033
         lastFrame = now
-        const attack = 1 - Math.exp(-dt / 0.045)
-        const release = 1 - Math.exp(-dt / 0.22)
         let bass = 0
         for (let i = 0; i < Math.min(5, bands.length); ++i)
             bass += Math.sqrt(Math.max(0, Math.min(1, bands[i] || 0)))
         bass /= Math.max(1, Math.min(5, bands.length))
-        bassPulse += (bass - bassPulse) * (bass > bassPulse ? attack : release)
+        bassPulse = Constants.visualStep(bassPulse, bass, dt)
         let moving = Math.abs(bass - bassPulse) > 0.003
         for (let i = 0; i < orbitBarCount; ++i) {
             // Reflect the mono spectrum on the two halves of the circle.
@@ -141,11 +144,11 @@ Canvas {
             const b = Math.max(0, Math.min(1, bands[hi] || 0))
             const target = Math.sqrt(a + (b - a) * fraction)
             let level = orbitLevels[i] || 0
-            level += (target - level) * (target > level ? attack : release)
+            level = Constants.visualStep(level, target, dt)
             if (target === 0 && level < 0.002)
                 level = 0
             orbitLevels[i] = level
-            orbitPeaks[i] = Math.max(level, (orbitPeaks[i] || 0) - dt * 0.85)
+            orbitPeaks[i] = Constants.smoothVisuals ? Math.max(level, Constants.visualStep(orbitPeaks[i] || 0, level, dt)) : level
             moving = moving || Math.abs(target - level) > 0.003 || orbitPeaks[i] > level + 0.003
         }
         orbitSettling = moving
