@@ -11,6 +11,7 @@
 #include <QTemporaryDir>
 #include <QEventLoop>
 #include <QTimer>
+#include <cmath>
 
 namespace {
 bool check(bool condition, const char *message)
@@ -172,6 +173,23 @@ int main(int argc, char **argv)
     ok &= check(saved.contains("Album") && saved.value("sample").toStringList().size() == 4,
         "Playlist persistence format changed");
 
+    player.setTransitionMode(3);
+    player.setTransitionDuration(25000);
+    player.setAutoTransitions(false);
+    player.setManualTransitions(false);
+    player.setVolume(0.65);
+    persisted.sync();
+    ok &= check(player.transitionMode()==3 && player.transitionDuration()==12000
+        && !player.autoTransitions() && !player.manualTransitions() && !player.transitioning()
+        && persisted.value("transition/mode").toInt()==3
+        && persisted.value("transition/duration").toInt()==12000
+        && !persisted.value("transition/automatic").toBool()
+        && !persisted.value("transition/manual").toBool(),
+        "Transition settings were not bounded or persisted");
+    player.setTransitionMode(-10);
+    player.setTransitionDuration(0);
+    ok &= check(player.transitionMode()==0 && player.transitionDuration()==500
+        && std::abs(player.volume()-0.65)<0.001, "Transition settings changed master volume");
     player.save();
     return ok ? 0 : 1;
 }

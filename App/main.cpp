@@ -491,8 +491,18 @@ int main(int argc, char **argv)
                         return;
                     }
                     const double energy = before->property("audioEnergy").toDouble();
+                    player.setTransitionMode(2);
+                    player.setTransitionDuration(800);
+                    player.setAutoTransitions(false);
+                    player.setManualTransitions(true);
+                    const double volume=player.volume();
                     player.enqueue(QUrl::fromLocalFile(args.at(2)));
                     player.playAt(1);
+                    if (!player.transitioning() || player.volume()!=volume) {
+                        qCritical() << "Manual crossfade was not initiated or changed master volume";
+                        app.exit(1);
+                        return;
+                    }
                     auto *after = shell->findChild<QObject *>("nebulaSphere");
                     if (before != after || !after || after->property("audioEnergy").toDouble() < energy * 0.8) {
                         qCritical() << "Track change abruptly reset visualizer state";
@@ -501,7 +511,7 @@ int main(int argc, char **argv)
                 });
                 return;
             }
-            if (player.index() != 1)
+            if (player.index() != 1 || player.transitioning())
                 return;
             *stage = 5;
             QTimer::singleShot(0, &app, [&, shell] {
