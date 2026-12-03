@@ -42,7 +42,7 @@ PY
     : "${LAUNCHPAD_PPA:?Missing LAUNCHPAD_PPA owner/archive}" "${LAUNCHPAD_GPG_PRIVATE_KEY:?}" "${LAUNCHPAD_GPG_FINGERPRINT:?}"
     target=${LAUNCHPAD_PPA#ppa:}
     [[ "$target" =~ ^[a-zA-Z0-9+._-]+/[a-zA-Z0-9+._-]+$ ]]
-    [[ "$LAUNCHPAD_GPG_FINGERPRINT" =~ ^[a-fA-F0-9]{40}$ ]]
+    [[ "$LAUNCHPAD_GPG_FINGERPRINT" =~ ^([a-fA-F0-9]{40}|[a-fA-F0-9]{16})$ ]]
     export GNUPGHOME=$(mktemp -d)
     trap 'rm -rf "$GNUPGHOME"' EXIT
     case "$LAUNCHPAD_GPG_PRIVATE_KEY" in
