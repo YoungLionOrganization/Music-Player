@@ -7,8 +7,16 @@ Canvas {
     property bool bars: true
     property real waveformGain: 1
     property double lastScopeUpdate: 0
-    property bool scopeDirty: false
-    readonly property bool plotActive: visible && Window.window !== null
+    property bool inputActive: true
+    property var spectrumDisplay: Array(32).fill(0)
+    property var spectrumTarget: Array(32).fill(0)
+    property var scopeDisplay: ({})
+    property var scopeTarget: ({})
+    property real scopeOpacity: 0
+    property real targetOpacity: 0
+    property bool moving: false
+    property double lastTick: 0
+    readonly property bool plotActive: inputActive && visible && Window.window !== null
                                        && Window.window.visible && Window.window.visibility !== Window.Minimized
                                        && Qt.application.state !== Qt.ApplicationSuspended
                                        && Qt.application.state !== Qt.ApplicationHidden
@@ -18,54 +26,92 @@ Canvas {
             requestPaint()
     }
 
-    onBarsChanged: {
-        waveformGain = 1
-        lastScopeUpdate = 0
-        scopeDirty = false
+    function collect() {
+        if (!plotActive)
+            return
+        if (bars) {
+            const bands = player.playing ? player.spectrum : []
+            spectrumTarget = Array.from({length: 32}, (_, i) =>
+                Math.sqrt(Math.max(0, Math.min(1, Number(bands[i]) || 0))))
+        } else {
+            const frame = player.scopeFrame
+            const valid = player.playing && frame.trace && frame.trace.length >= 2
+            targetOpacity = valid ? 1 : 0
+            if (valid) {
+                scopeTarget = frame
+                followWaveformLevel(frame)
+            }
+        }
+        moving = true
+        if (!Constants.smoothVisuals)
+            advance()
+    }
+
+    function advance() {
+        const now = Date.now()
+        const dt = lastTick ? Math.max(0.008, Math.min(0.10, (now - lastTick) / 1000)) : 0.016
+        lastTick = now
+        let pending = false
+        if (bars) {
+            const next = []
+            for (let i = 0; i < 32; ++i) {
+                const value = Constants.visualStep(spectrumDisplay[i], spectrumTarget[i], dt)
+                next.push(value)
+                pending = pending || value !== spectrumTarget[i]
+            }
+            spectrumDisplay = next
+        } else {
+            // Crossfade measured scope traces, not averaged PCM samples.
+            // The old trace is retained through decoder gaps and gently fades.
+            scopeOpacity = Constants.visualStep(scopeOpacity, targetOpacity, dt)
+            if (scopeTarget.trace && scopeTarget !== scopeDisplay) {
+                if (!Constants.smoothVisuals || !scopeDisplay.trace || scopeOpacity <= 0.001) {
+                    scopeDisplay = scopeTarget
+                } else {
+                    previousScope = scopeDisplay
+                    scopeDisplay = scopeTarget
+                    scopeMix = 0
+                }
+            }
+            scopeMix = Constants.visualStep(scopeMix, 1, dt)
+            if (scopeMix === 1)
+                previousScope = ({})
+            pending = scopeOpacity !== targetOpacity || scopeMix !== 1
+        }
+        moving = pending
         updatePlot()
     }
+    property var previousScope: ({})
+    property real scopeMix: 1
+
+    onBarsChanged: collect()
     onWidthChanged: updatePlot()
     onHeightChanged: updatePlot()
     onPlotActiveChanged: {
-        waveformGain = 1
-        lastScopeUpdate = 0
-        scopeDirty = false
-        updatePlot()
+        lastTick = 0
+        if (plotActive) {
+            collect()
+            updatePlot()
+        }
     }
-
+    Component.onCompleted: collect()
     Connections {
         target: canvas.player
         enabled: canvas.plotActive
-        function onAudioChanged() {
-            if (canvas.bars) {
-                canvas.updatePlot()
-            } else if (!canvas.player.scopeFrame.trace?.length) {
-                canvas.waveformGain = 1
-                canvas.lastScopeUpdate = 0
-                canvas.scopeDirty = false
-                canvas.updatePlot()
-            } else {
-                canvas.scopeDirty = true
-            }
-        }
+        function onAudioChanged() { canvas.collect() }
+        function onStateChanged() { canvas.collect() }
     }
-
-    // Coalesce fast audio-buffer notifications into at most one scope paint
-    // per interval. Idle, minimized and paused views need no repeating timer.
     Timer {
-        interval: Constants.reduceMotion ? 50 : 33
-        repeat: false
-        running: canvas.plotActive && !canvas.bars && canvas.scopeDirty
-        onTriggered: {
-            canvas.scopeDirty = false
-            canvas.followWaveformLevel(canvas.player.scopeFrame)
-            canvas.updatePlot()
-        }
+        interval: Constants.visualFrameInterval
+        repeat: true
+        running: canvas.plotActive && canvas.moving
+        onRunningChanged: if (!running) canvas.lastTick = 0
+        onTriggered: canvas.advance()
     }
-
     Connections {
         target: Constants
         function onPaletteRevisionChanged() { canvas.updatePlot() }
+        function onSmoothVisualsChanged() { canvas.collect() }
     }
 
     function drawSpectrum(ctx, samples, left, top, plotWidth, plotHeight) {
@@ -84,7 +130,7 @@ Canvas {
         ctx.beginPath()
         for (let i = 0; i < samples.length; ++i) {
             const level = Math.max(0, Math.min(1, samples[i]))
-            const barHeight = Math.sqrt(level) * plotHeight
+            const barHeight = level * plotHeight
             if (barHeight < 1)
                 continue
             const radius = Math.min(4, barWidth / 2, barHeight / 2)
@@ -109,8 +155,7 @@ Canvas {
         // Quiet passages may grow slowly, but a new transient must fit
         // immediately. This is display gain only, not audio normalization.
         const desired = Math.max(1, Math.min(3.5, 0.82 / peak, 0.36 / rms))
-        const tau = desired < waveformGain ? 0.045 : 0.55
-        waveformGain += (desired - waveformGain) * (1 - Math.exp(-dt / tau))
+        waveformGain = Constants.visualStep(waveformGain, desired, dt)
         waveformGain = Math.min(waveformGain, Math.max(1, 0.90 / peak))
     }
 
@@ -152,20 +197,23 @@ Canvas {
         ctx.stroke()
     }
 
-    function drawWaveform(ctx, frame, left, top, plotWidth, plotHeight) {
+    function drawWaveform(ctx, frame, left, top, plotWidth, plotHeight, alpha, grid, readout) {
         const showReadout = plotWidth >= 280 && plotHeight >= 110
         const graphTop = top + (showReadout ? 20 : 0)
         const graphHeight = Math.max(1, plotHeight - (showReadout ? 36 : 0))
         const center = graphTop + graphHeight / 2
         const amplitude = graphHeight * 0.46
-        drawScopeGrid(ctx, left, graphTop, plotWidth, graphHeight)
+        if (grid) drawScopeGrid(ctx, left, graphTop, plotWidth, graphHeight)
+        ctx.globalAlpha = alpha
 
         const trace = frame.trace || []
         const lower = frame.minimum || []
         const upper = frame.maximum || []
         const count = Math.min(trace.length, lower.length, upper.length)
-        if (count < 2)
+        if (count < 2) {
+            ctx.globalAlpha = 1
             return
+        }
         const step = plotWidth / (count - 1)
         const xAt = i => left + i * step
         const yAt = sample => center - waveformHeight(sample) * amplitude
@@ -210,7 +258,8 @@ Canvas {
         ctx.strokeStyle = scopeGradient(ctx, left, plotWidth, 1)
         ctx.stroke()
 
-        if (showReadout) {
+        ctx.globalAlpha = 1
+        if (showReadout && readout) {
             ctx.font = "11px sans-serif"
             ctx.textBaseline = "middle"
             ctx.fillStyle = Constants.textSecondary
@@ -241,8 +290,13 @@ Canvas {
         const plotWidth = width - 2 * horizontalInset
         const plotHeight = height - 2 * verticalInset
         if (bars)
-            drawSpectrum(ctx, player.spectrum, horizontalInset, verticalInset, plotWidth, plotHeight)
-        else
-            drawWaveform(ctx, player.scopeFrame, horizontalInset, verticalInset, plotWidth, plotHeight)
+            drawSpectrum(ctx, spectrumDisplay, horizontalInset, verticalInset, plotWidth, plotHeight)
+        else {
+            if (previousScope.trace && scopeMix < 1)
+                drawWaveform(ctx, previousScope, horizontalInset, verticalInset, plotWidth, plotHeight,
+                             scopeOpacity * (1 - scopeMix), false, false)
+            drawWaveform(ctx, scopeDisplay, horizontalInset, verticalInset, plotWidth, plotHeight,
+                         scopeOpacity * scopeMix, true, true)
+        }
     }
 }
