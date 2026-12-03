@@ -20,30 +20,31 @@ The package requires Qt 6.8+ and a compatible system. Use an account permitted t
 
 **Terminal (download signed key and native package without adding a repository):**
 ```bash
-(
-  set -e
+bash -euo pipefail -c '
   arch=$(uname -m)
-  case "$arch" in aarch64|x86_64) ;; *) echo 'Unsupported architecture'; exit 1;; esac
-  repo='https://packages.younglion.xyz/apk/stable/'"$arch"
-  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  case "$arch" in aarch64|x86_64) ;; *) echo "Unsupported architecture"; exit 1;; esac
+  repo="https://packages.younglion.xyz/apk/stable/""$arch"
+  tmp=$(mktemp -d); trap "rm -rf \"\$tmp\"" EXIT
   cd "$tmp"
   curl -fsSLO "$repo/younglion.rsa.pub"
   # Inspect the public key fingerprint; compare with your trusted YoungLion record.
   openssl pkey -pubin -in younglion.rsa.pub -outform DER | sha256sum
-  read -r -p 'Trusted key verified? Type yes: ' answer
+  read -r -p "Trusted key verified? Type yes: " answer
   test "$answer" = yes
   sudo install -m 644 younglion.rsa.pub /etc/apk/keys/younglion.rsa.pub
   curl -fsSLO "$repo/younglion-music-player-0.2.0-r0.apk"
   sudo apk add ./younglion-music-player-0.2.0-r0.apk
-)
+'
 ```
 
 **Repository (optional):** after importing the trusted RSA key above:
 ```bash
-repo='https://packages.younglion.xyz/apk/stable'
-grep -Fxq "$repo" /etc/apk/repositories || printf '%s\n' "$repo" | sudo tee -a /etc/apk/repositories
-sudo apk update
-sudo apk add younglion-music-player
+bash -euo pipefail -c '
+  repo="https://packages.younglion.xyz/apk/stable"
+  grep -Fxq "$repo" /etc/apk/repositories || printf "%s\n" "$repo" | sudo tee -a /etc/apk/repositories
+  sudo apk update
+  sudo apk add younglion-music-player
+'
 ```
 
 Use `doas` instead of `sudo` if necessary. This is a Linux APK, not an Android APK. It targets Alpine 3.23 and Qt 6.8 or newer; verify the NuraOS base version and libraries. On a Wayland device, start with `QT_QPA_PLATFORM=wayland MusicPlayerApp`.
