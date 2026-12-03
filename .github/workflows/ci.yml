@@ -16,5 +16,11 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 releases/release.py metadata
+      - name: Check Linux distribution script syntax
+        run: |
+          for script in packaging/*.sh packaging/obs/*.sh; do
+            bash -n "$script"
+          done
+          bash -n packaging/arch/PKGBUILD packaging/alpine/APKBUILD
   test:
     uses: ./.github/workflows/platform-build.yml
