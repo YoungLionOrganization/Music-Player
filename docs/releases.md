@@ -55,27 +55,19 @@ The native snapshots use per-release, per-run URLs to avoid overwriting shared
 organization indexes; the verified URL is written in the job summary. This is
 not yet the organization-wide rolling Arch, Alpine, or Flatpak repository.
 
-### Install and verify a published native snapshot
+### Install using shared YoungLion repositories
 
-After the publishing job succeeds, copy the exact repository URL from its
-summary. Verify the public signing-key fingerprint against the organization's
-trusted record before importing it.
+End users should use the common repository addresses rather than the internal release-specific snapshot paths:
 
-For Arch, download `pacman.asc`, import with `sudo pacman-key --add pacman.asc`,
-locally sign the verified fingerprint, and add a repository section named after
-`PACMAN_REPO_NAME` to `/etc/pacman.conf` with
-`SigLevel = Required DatabaseRequired` and `Server = <verified snapshot URL>`.
-Run `sudo pacman -Syu younglion-music-player`.
+| Package manager | Public repository |
+| --- | --- |
+| APT | `https://packages.younglion.xyz/apt/stable/` (suite stable, component main) |
+| RPM | `https://packages.younglion.xyz/rpm/stable/$basearch/` |
+| Pacman | `https://packages.younglion.xyz/pacman/stable/$arch/` |
+| Alpine APK | `https://packages.younglion.xyz/apk/stable/` |
+| Flatpak | `https://packages.younglion.xyz/flatpak/stable/` |
 
-For Alpine, download the configured RSA public key from the architecture-specific
-snapshot URL, verify it and install it under `/etc/apk/keys/`. Add the repository
-URL **without its final architecture segment** to `/etc/apk/repositories`; apk
-appends the device architecture. Run `sudo apk update` and
-`sudo apk add younglion-music-player`. Use doas instead of sudo if appropriate.
-
-For private Flatpak, download `younglion.gpg` from the verified URL and use
-`flatpak remote-add --user --gpg-import=younglion.gpg younglion <verified URL>`,
-then `flatpak install --user younglion xyz.younglion.musicplayer`.
+Use the [installation guides](installation/README.md) for copy-and-paste setup and signing-key verification. The public aliases currently serve existing signed snapshots. Automatic merging of multiple applications into shared indexes is not yet implemented. Maintainers must verify a new snapshot before updating the alias; historical snapshot addresses remain internal release records, not end-user repository settings.
 
 ### External store acceptance
 
