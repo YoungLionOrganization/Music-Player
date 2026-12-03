@@ -40,7 +40,7 @@ The package requires Qt 6.8+ and a compatible system. Use an account permitted t
 
 **Repository (optional):** after importing the trusted RSA key above:
 ```bash
-repo='https://packages.younglion.xyz/younglion-music-player/releases/v0.2.0/extended/47043892917-1/alpine'
+repo='https://packages.younglion.xyz/apk/stable'
 grep -Fxq "$repo" /etc/apk/repositories || printf '%s\n' "$repo" | sudo tee -a /etc/apk/repositories
 sudo apk update
 sudo apk add younglion-music-player
