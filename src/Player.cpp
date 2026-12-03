@@ -855,6 +855,8 @@ void Player::clearAnalysis()
     m_waveform.clear();
     m_scope.reset();
     m_scopeFrame.clear();
+    m_scopePublishClock.invalidate();
+    m_scopeChannels = m_scopeRate = 0;
     m_spectrogram.reset();
     m_spectrogramFrame.clear();
     m_stereoFrame.clear();
@@ -890,22 +892,23 @@ void Player::analyze(const QAudioBuffer &buffer)
     for (int i = 0; i < 96; ++i)
         m_waveform.append(mono.at(i * (frames - 1) / 95));
 
-    // Use the newest PCM samples for the scope while leaving the original
-    // spectrum window and plugin waveform contract unchanged.
-    const int scopeCount = qMin(buffer.frameCount(), younglion::WaveformScope::historyLimit);
-    if (scopeCount == frames && buffer.frameCount() == frames) {
-        m_scope.append(mono.constData(), frames, format.sampleRate());
-    } else {
-        QVector<float> recent(scopeCount);
-        const int first = buffer.frameCount() - scopeCount;
-        for (int i = 0; i < scopeCount; ++i) {
-            float sum = 0;
-            for (int channel = 0; channel < channels; ++channel)
-                sum += format.normalizedSampleValue(samples + (qsizetype(first + i) * channels + channel) * bytes);
-            recent[i] = sum / channels;
-        }
-        m_scope.append(recent.constData(), scopeCount, format.sampleRate());
+    // Keep collecting PCM at decoder cadence, but avoid a temporary
+    // downmix buffer and duplicate decoding of the first spectrum samples.
+    if (m_scopeRate != format.sampleRate() || m_scopeChannels != channels) {
+        m_scope.reset();
+        m_scopeFrame.clear();
+        m_scopePublishClock.invalidate();
+        m_scopeRate = format.sampleRate();
+        m_scopeChannels = channels;
     }
+    m_scope.appendGenerated(buffer.frameCount(), format.sampleRate(), [&](int frame) {
+        if (frame < frames)
+            return mono.at(frame);
+        float sum = 0;
+        for (int channel = 0; channel < channels; ++channel)
+            sum += format.normalizedSampleValue(samples + (qsizetype(frame) * channels + channel) * bytes);
+        return sum / channels;
+    });
     if (m_liveAnalysisMode != 0) {
         // Use actual decoded samples for both new visualizers. Bound work
         // per callback even for unusually large decoder buffers.
@@ -975,19 +978,25 @@ void Player::analyze(const QAudioBuffer &buffer)
         }
     }
 
-    const auto scope = m_scope.frame();
-    QVariantList lower, upper, trace;
-    lower.reserve(qsizetype(scope.points.size()));
-    upper.reserve(qsizetype(scope.points.size()));
-    trace.reserve(qsizetype(scope.points.size()));
-    for (const auto &point : scope.points) {
-        lower.append(point.minimum);
-        upper.append(point.maximum);
-        trace.append(point.mean);
+    // The display consumes at most 30 scope frames per second. Keep
+    // collecting every audio buffer so throttling does not break history.
+    if (!m_scopePublishClock.isValid() || m_scopePublishClock.elapsed() >= 33) {
+        m_scope.frame(m_scopeScratch);
+        const auto &scope = m_scopeScratch;
+        QVariantList lower, upper, trace;
+        lower.reserve(qsizetype(scope.points.size()));
+        upper.reserve(qsizetype(scope.points.size()));
+        trace.reserve(qsizetype(scope.points.size()));
+        for (const auto &point : scope.points) {
+            lower.append(point.minimum);
+            upper.append(point.maximum);
+            trace.append(point.mean);
+        }
+        m_scopeFrame = {{"minimum", lower}, {"maximum", upper}, {"trace", trace},
+                        {"peak", scope.peak}, {"rms", scope.rms}, {"milliseconds", scope.milliseconds},
+                        {"triggered", scope.triggered}, {"sequence", ++m_scopeSequence}};
+        m_scopePublishClock.start();
     }
-    m_scopeFrame = {{"minimum", lower}, {"maximum", upper}, {"trace", trace},
-                    {"peak", scope.peak}, {"rms", scope.rms}, {"milliseconds", scope.milliseconds},
-                    {"triggered", scope.triggered}};
 
     const double pi = std::acos(-1.0);
     for (int frame = 0; frame < frames; ++frame)

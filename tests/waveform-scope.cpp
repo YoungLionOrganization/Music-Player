@@ -84,6 +84,34 @@ int main()
                      "Sine wave alignment, amplitude or sample-rate handling failed");
     }
 
+    // Compare wrapped incremental history with a contiguous block and
+    // verify that repeated frame extraction reuses its allocated storage.
+    scope.reset();
+    std::vector<float> wrapped(22000);
+    for (size_t i = 0; i < wrapped.size(); ++i)
+        wrapped[i] = float(0.5 * std::sin(i * 0.039) + 0.2 * std::cos(i * 0.017));
+    for (size_t i = 0; i < wrapped.size(); i += 137)
+        scope.appendGenerated(int(std::min<size_t>(137, wrapped.size() - i)), 48000,
+                              [&](int j) { return wrapped[i + j]; });
+    WaveformScope contiguous;
+    contiguous.append(wrapped.data(), int(wrapped.size()), 48000);
+    const auto expected = contiguous.frame();
+    scope.frame(frame);
+    ok &= expect(frame.points.size() == expected.points.size() && frame.triggered == expected.triggered,
+                 "Wrapped scope frame size or trigger differs");
+    if (frame.points.size() == expected.points.size()) {
+        for (size_t i = 0; i < frame.points.size(); ++i) {
+            const auto &a = frame.points[i];
+            const auto &b = expected.points[i];
+            ok &= expect(a.minimum == b.minimum && a.maximum == b.maximum && a.mean == b.mean,
+                         "Wrapped ring changed PCM values");
+        }
+    }
+    const auto *storage = frame.points.data();
+    scope.frame(frame);
+    ok &= expect(frame.points.data() == storage && frame.peak == expected.peak && frame.rms == expected.rms,
+                 "Reusable frame allocation or measurements changed");
+
     // Short buffers and format changes cannot carry old audio into the scope.
     const float malformed[] = {std::numeric_limits<float>::infinity(), 2.0f, -2.0f,
                                std::numeric_limits<float>::quiet_NaN()};

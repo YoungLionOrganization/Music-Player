@@ -2,6 +2,7 @@
 
 #include <QAudioBufferOutput>
 #include <QAudioOutput>
+#include <QElapsedTimer>
 #include <QMediaPlayer>
 #include <QSettings>
 #include <QSqlDatabase>
@@ -130,6 +131,10 @@ private:
     QVariantList m_waveform;
     QVariantMap m_scopeFrame;
     younglion::WaveformScope m_scope;
+    younglion::WaveformScope::Frame m_scopeScratch;
+    QElapsedTimer m_scopePublishClock;
+    qint64 m_scopeSequence = 0;
+    int m_scopeChannels = 0, m_scopeRate = 0;
     younglion::Spectrogram m_spectrogram;
     QVariantMap m_spectrogramFrame, m_stereoFrame;
     int m_liveAnalysisMode = 0;
