@@ -40,6 +40,8 @@ Canvas {
     property real audioEnergy: 0
     property real bass: 0
     property real midEnergy: 0
+    property real bassBaseline: 0
+    property real pulseEnergy: 0
     property real treble: 0
     property real angle: 0.42
     property real phase: 0
@@ -121,7 +123,7 @@ Canvas {
         const particles = []
         for (let i = 0; i < count; ++i) {
             const theta = random() * 2 * Math.PI
-            particles.push({angle: theta, orbit: 1.02 + random() * 0.52,
+            particles.push({angle: theta, orbit: 0.90 + random() * 0.60,
                             flatten: 0.35 + random() * 0.65,
                             inclination: random() * Math.PI * 2,
                             speed: 0.2 + random() * 0.65,
@@ -133,7 +135,7 @@ Canvas {
         }
         return {particles: particles, x: new Float32Array(count),
                 y: new Float32Array(count), size: new Float32Array(count),
-                head: new Int32Array(3), next: new Int32Array(count)}
+                head: new Int32Array(6), next: new Int32Array(count)}
 
     }
 
@@ -141,6 +143,7 @@ Canvas {
         targets.fill(0)
         levels.fill(0)
         targetEnergy = audioEnergy = bass = midEnergy = treble = 0
+        bassBaseline = pulseEnergy = 0
         signalActive = settling = false
         lastFrame = 0
     }
@@ -194,10 +197,17 @@ Canvas {
         bass = low / 7
         midEnergy = mid / 14
         treble = high / 11
+        // Detect bass rises against a slow envelope; a sustained loud note
+        // does not repeatedly flash. All intensity remains bounded.
+        const impulse = Math.max(0, Math.min(1, (bass-bassBaseline)*3.2))
+        bassBaseline += (bass-bassBaseline)*(1-Math.exp(-dt/0.42))
+        pulseEnergy = Constants.smoothVisuals
+            ? Math.max(impulse,pulseEnergy*Math.exp(-dt/0.19)) : impulse
+        if (pulseEnergy < 0.002) pulseEnergy=0
         audioEnergy = Constants.visualStep(audioEnergy, targetEnergy, dt)
         if (Math.abs(audioEnergy - targetEnergy) < 0.001)
             audioEnergy = targetEnergy
-        settling = moving || audioEnergy !== targetEnergy
+        settling = moving || audioEnergy !== targetEnergy || pulseEnergy > 0
         if (signalActive && !Constants.reduceMotion) {
             angle = (angle + dt * (0.22 + bass * 0.48)) % (2 * Math.PI)
             // Continuous phase also keeps non-integer dust orbit speeds seamless.
@@ -260,7 +270,7 @@ Canvas {
         const sb = Math.sin(time * 1.6), cb = Math.cos(time * 1.6)
         const sc = Math.sin(time * 0.7), cc = Math.cos(time * 0.7)
         const sd = Math.sin(time * 1.13), cd = Math.cos(time * 1.13)
-        const expansion = 1 + motion * bass * 0.09
+        const expansion = 1 + motion * (bass * 0.065 + pulseEnergy * 0.025)
         const activity = Math.min(1, audioEnergy * 1.25 + midEnergy * 0.45 + bass * 0.30)
         m.edgeHead.fill(-1)
         m.dotHead.fill(-1)
@@ -411,46 +421,53 @@ Canvas {
         ctx.stroke()
     }
 
-    function drawDust(ctx, cx, cy, radius, front) {
-        const d = dust, t = Constants.reduceMotion ? 0 : phase
+    function prepareDust(cx, cy, radius) {
+        const d=dust,t=Constants.reduceMotion ? 0 : phase
         d.head.fill(-1)
-        for (let i = 0; i < d.particles.length; ++i) {
-            const p = d.particles[i]
-            const a = p.angle + t * p.speed
-            const depth = Math.sin(a)
-            if ((depth >= 0) !== front)
-                continue
-            const r = radius * (p.orbit + bass * 0.085)
-            const ox = Math.cos(a) * r, oy = depth * r * p.flatten
-            const ci = p.cosInclination, si = p.sinInclination
-            d.x[i] = cx + ox * ci - oy * si
-            d.y[i] = cy + ox * si + oy * ci
-            const brightness = p.brightness * (0.70 + 0.30 * Math.sin(t * 2 + p.angle)) + treble * 0.28
-            d.size[i] = p.size * (0.75 + treble * 0.5)
-            const bucket = Math.max(0, Math.min(2, Math.floor(brightness * 3)))
-            d.next[i] = d.head[bucket]
-            d.head[bucket] = i
+        for (let i=0;i<d.particles.length;++i) {
+            const p=d.particles[i]
+            const a=p.angle+t*p.speed
+            const depth=Math.sin(a)
+            // Different inclinations and orbital radii form a distributed
+            // particle cloud rather than a flat ring.
+            const r=radius*(p.orbit+bass*0.035+pulseEnergy*0.045)
+            const ox=Math.cos(a)*r,oy=depth*r*p.flatten
+            d.x[i]=cx+ox*p.cosInclination-oy*p.sinInclination
+            d.y[i]=cy+ox*p.sinInclination+oy*p.cosInclination
+            const shimmer=0.77+0.23*Math.sin(t*1.3+p.angle)
+            const brightness=p.brightness*shimmer+treble*0.20
+            d.size[i]=p.size*(0.72+treble*0.35+pulseEnergy*0.18)
+            const bucket=(depth>=0 ? 3 : 0)+Math.max(0,Math.min(2,Math.floor(brightness*3)))
+            d.next[i]=d.head[bucket]
+            d.head[bucket]=i
         }
-        for (let bucket = 0; bucket < 3; ++bucket) {
-            const tint = Constants.visualizerGradient(0.3 + bucket * 0.35)
-            ctx.fillStyle = Constants.withAlpha(tint, (front ? 0.25 : 0.12) + bucket * (front ? 0.24 : 0.10))
+    }
+
+    function drawDust(ctx, front) {
+        const d=dust,offset=front ? 3 : 0
+        for (let bucket=0;bucket<3;++bucket) {
+            const head=d.head[offset+bucket]
+            if (head<0) continue
+            const tint=Constants.mix(plasmaTint,plasmaHighlight,0.15+bucket*0.30)
+            ctx.fillStyle=Constants.withAlpha(tint,(front ? 0.32 : 0.15)+bucket*(front ? 0.19 : 0.12))
             ctx.beginPath()
-            for (let i = d.head[bucket]; i >= 0; i = d.next[i]) {
-                const size = d.size[i]
-                ctx.rect(d.x[i] - size / 2, d.y[i] - size / 2, size, size)
+            for (let i=head;i>=0;i=d.next[i]) {
+                const size=d.size[i],x=d.x[i],y=d.y[i]
+                ctx.moveTo(x+size,y)
+                ctx.arc(x,y,size,0,Math.PI*2)
             }
             ctx.fill()
-            if (front && highDetail && bucket === 2 && treble > 0.12) {
-                ctx.strokeStyle = Constants.withAlpha(Constants.spectrumTip, 0.24 + treble * 0.40)
-                ctx.lineWidth = 0.7
+            if (front && highDetail && bucket===2) {
+                // Small soft halos on a bounded subset, never a full blur.
+                ctx.fillStyle=Constants.withAlpha(plasmaTint,0.07+treble*0.08+pulseEnergy*0.06)
                 ctx.beginPath()
-                for (let i = d.head[bucket]; i >= 0; i = d.next[i]) {
-                    if (i % 5 !== 0) continue
-                    const x = d.x[i], y = d.y[i], r = d.size[i] * 2.1
-                    ctx.moveTo(x - r, y); ctx.lineTo(x + r, y)
-                    ctx.moveTo(x, y - r); ctx.lineTo(x, y + r)
+                for (let i=head;i>=0;i=d.next[i]) {
+                    if (i%4!==0) continue
+                    const x=d.x[i],y=d.y[i],r=d.size[i]*2.8
+                    ctx.moveTo(x+r,y)
+                    ctx.arc(x,y,r,0,Math.PI*2)
                 }
-                ctx.stroke()
+                ctx.fill()
             }
         }
     }
@@ -465,14 +482,15 @@ Canvas {
         const cx = width / 2, cy = height / 2
         const radius = extent * 0.32
         const points = project(radius, cx, cy)
+        prepareDust(cx,cy,radius)
 
         // Theme-aware atmospheric halo and a translucent shaded core. No
         // postprocessing or external graphics engine is required.
         const haloRadius = radius * 1.52
         const halo = ctx.createRadialGradient(cx, cy, radius * 0.45, cx, cy, haloRadius)
         halo.addColorStop(0, Constants.withAlpha(Constants.spectrumMiddle, 0.055))
-        halo.addColorStop(0.43, Constants.withAlpha(Constants.spectrumBase, 0.10 + audioEnergy * 0.11))
-        halo.addColorStop(0.72, Constants.withAlpha(Constants.spectrumMiddle, 0.08 + bass * 0.08))
+        halo.addColorStop(0.43, Constants.withAlpha(Constants.spectrumBase, 0.10 + audioEnergy * 0.11 + pulseEnergy*0.07))
+        halo.addColorStop(0.72, Constants.withAlpha(Constants.spectrumMiddle, 0.08 + bass * 0.08 + pulseEnergy*0.045))
         halo.addColorStop(1, Constants.withAlpha(Constants.spectrumTip, 0))
         ctx.fillStyle = halo
         ctx.beginPath()
@@ -481,9 +499,9 @@ Canvas {
 
         drawHaze(ctx, cx, cy, radius)
         drawFilaments(ctx, cx, cy, radius)
-        drawDust(ctx, cx, cy, radius, false)
+        drawDust(ctx,false)
         drawMesh(ctx, points, false)
-        const coreRadius = radius * (1.04 + bass * 0.10)
+        const coreRadius = radius * (1.01 + bass * 0.07 + pulseEnergy*0.035)
         const whiteHot = Constants.mix(Constants.spectrumTip,
                                       Constants.isDark ? Constants.white : Constants.spectrumMiddle, 0.62)
         const core = ctx.createRadialGradient(cx - radius * 0.13, cy - radius * 0.18, 0,
@@ -498,7 +516,7 @@ Canvas {
 
         drawMesh(ctx, points, true)
         drawParticles(ctx, points, radius)
-        drawDust(ctx, cx, cy, radius, true)
+        drawDust(ctx,true)
 
         // Measure CPU-side painting/submission only, not GPU presentation.
         // Adapt after sustained overruns, and defer mesh replacement until
