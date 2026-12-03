@@ -5,6 +5,7 @@ Canvas {
     id: sphere
     objectName: "nebulaSphere"
     required property var player
+    property bool inputActive: true
 
     readonly property real extent: Math.min(width, height)
     readonly property bool highDetail: extent >= 340 && !Constants.reduceMotion
@@ -12,7 +13,7 @@ Canvas {
     readonly property int longitudeCount: highDetail ? 48 : 28
     readonly property var mesh: createMesh(latitudeCount, longitudeCount)
     readonly property int vertexCount: mesh.vertices.length
-    readonly property bool plotActive: visible && Window.window !== null
+    readonly property bool plotActive: inputActive && visible && Window.window !== null
         && Window.window.visible && Window.window.visibility !== Window.Minimized
         && Qt.application.state !== Qt.ApplicationSuspended
         && Qt.application.state !== Qt.ApplicationHidden
@@ -92,18 +93,17 @@ Canvas {
         targets = next
         targetEnergy = signalActive ? Math.min(1, Math.max(rms * 2.7, sum / 32, peak * 0.40)) : 0
         settling = true
+        if (!Constants.smoothVisuals) advance()
     }
 
     function advance() {
         const now = Date.now()
         const dt = lastFrame ? Math.max(0.008, Math.min(0.10, (now - lastFrame) / 1000)) : 0.033
         lastFrame = now
-        const attack = 1 - Math.exp(-dt / 0.055)
-        const release = 1 - Math.exp(-dt / 0.26)
         let moving = false, low = 0, high = 0
         for (let i = 0; i < 32; ++i) {
             const target = targets[i], value = levels[i]
-            let next = value + (target - value) * (target > value ? attack : release)
+            let next = Constants.visualStep(value, target, dt)
             if (Math.abs(next - target) < 0.001)
                 next = target
             levels[i] = next
@@ -113,7 +113,7 @@ Canvas {
         }
         bass = low / 7
         treble = high / 11
-        audioEnergy += (targetEnergy - audioEnergy) * (targetEnergy > audioEnergy ? attack : release)
+        audioEnergy = Constants.visualStep(audioEnergy, targetEnergy, dt)
         if (Math.abs(audioEnergy - targetEnergy) < 0.001)
             audioEnergy = targetEnergy
         settling = moving || audioEnergy !== targetEnergy
@@ -125,7 +125,7 @@ Canvas {
     }
 
     onPlotActiveChanged: {
-        resetAudio()
+        lastFrame = 0
         if (plotActive) {
             collect()
             requestPaint()
@@ -148,6 +148,7 @@ Canvas {
     }
     Connections {
         target: Constants
+        function onSmoothVisualsChanged() { if (sphere.plotActive) sphere.collect() }
         function onPaletteRevisionChanged() { if (sphere.plotActive) sphere.requestPaint() }
         function onReduceMotionChanged() {
             sphere.lastFrame = 0
@@ -155,7 +156,7 @@ Canvas {
         }
     }
     Timer {
-        interval: Constants.reduceMotion ? 50 : 33
+        interval: Constants.visualFrameInterval
         repeat: true
         running: sphere.plotActive && (sphere.signalActive || sphere.settling)
         onRunningChanged: if (!running) sphere.lastFrame = 0
