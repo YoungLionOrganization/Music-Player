@@ -6,6 +6,8 @@ Canvas {
     required property var player
     property bool bars: true
     property real waveformGain: 1
+    property double lastScopeUpdate: 0
+    property bool scopeDirty: false
     readonly property bool plotActive: visible && Window.window !== null
                                        && Window.window.visible && Window.window.visibility !== Window.Minimized
                                        && Qt.application.state !== Qt.ApplicationSuspended
@@ -18,12 +20,16 @@ Canvas {
 
     onBarsChanged: {
         waveformGain = 1
+        lastScopeUpdate = 0
+        scopeDirty = false
         updatePlot()
     }
     onWidthChanged: updatePlot()
     onHeightChanged: updatePlot()
     onPlotActiveChanged: {
         waveformGain = 1
+        lastScopeUpdate = 0
+        scopeDirty = false
         updatePlot()
     }
 
@@ -31,8 +37,28 @@ Canvas {
         target: canvas.player
         enabled: canvas.plotActive
         function onAudioChanged() {
-            if (!canvas.bars)
-                canvas.followWaveformLevel(canvas.player.waveform)
+            if (canvas.bars) {
+                canvas.updatePlot()
+            } else if (!canvas.player.scopeFrame.trace?.length) {
+                canvas.waveformGain = 1
+                canvas.lastScopeUpdate = 0
+                canvas.scopeDirty = false
+                canvas.updatePlot()
+            } else {
+                canvas.scopeDirty = true
+            }
+        }
+    }
+
+    // Coalesce fast audio-buffer notifications into at most one scope paint
+    // per interval. Idle, minimized and paused views need no repeating timer.
+    Timer {
+        interval: Constants.reduceMotion ? 50 : 33
+        repeat: false
+        running: canvas.plotActive && !canvas.bars && canvas.scopeDirty
+        onTriggered: {
+            canvas.scopeDirty = false
+            canvas.followWaveformLevel(canvas.player.scopeFrame)
             canvas.updatePlot()
         }
     }
@@ -68,74 +94,139 @@ Canvas {
         ctx.fill()
     }
 
-    function followWaveformLevel(samples) {
-        let peak = 0
-        for (let i = 0; i < samples.length; ++i)
-            peak = Math.max(peak, Math.abs(samples[i]))
-
-        // Leave near-silence at unity and reset the gain when the track changes.
-        if (peak < 0.002) {
+    function followWaveformLevel(frame) {
+        const peak = Number(frame.peak || 0)
+        const rms = Number(frame.rms || 0)
+        if (peak < 0.003 || rms < 0.001) {
             waveformGain = 1
+            lastScopeUpdate = 0
             return
         }
-
-        const desiredGain = Math.max(1, Math.min(4, 0.65 / peak))
-        // Back off quickly on loud passages without pumping when the music gets quieter.
-        const blend = desiredGain < waveformGain ? 0.38 : 0.14
-        waveformGain += (desiredGain - waveformGain) * blend
+        const now = Date.now()
+        const dt = lastScopeUpdate > 0
+                 ? Math.max(0.01, Math.min(0.12, (now - lastScopeUpdate) / 1000)) : 0.033
+        lastScopeUpdate = now
+        // Quiet passages may grow slowly, but a new transient must fit
+        // immediately. This is display gain only, not audio normalization.
+        const desired = Math.max(1, Math.min(3.5, 0.82 / peak, 0.36 / rms))
+        const tau = desired < waveformGain ? 0.045 : 0.55
+        waveformGain += (desired - waveformGain) * (1 - Math.exp(-dt / tau))
+        waveformGain = Math.min(waveformGain, Math.max(1, 0.90 / peak))
     }
 
     function waveformHeight(sample) {
-        const level = Math.abs(sample) * waveformGain
-        // Ease into the remaining headroom instead of flattening large peaks.
-        const knee = 0.7
-        const excess = Math.max(0, level - knee)
-        const headroom = 1 - knee
-        const height = Math.min(level, knee) + headroom * excess / (headroom + excess)
-        return sample < 0 ? -height : height
+        const value = Math.max(-1, Math.min(1, Number(sample) || 0))
+        return Math.max(-1, Math.min(1, value * waveformGain))
     }
 
-    function drawWaveform(ctx, samples, left, plotWidth, center, amplitude) {
-        if (samples.length < 2)
-            return
+    function scopeGradient(ctx, left, width, alpha) {
+        const gradient = ctx.createLinearGradient(left, 0, left + width, 0)
+        gradient.addColorStop(0, Constants.withAlpha(Constants.spectrumBase, alpha))
+        gradient.addColorStop(0.55, Constants.withAlpha(Constants.spectrumMiddle, alpha))
+        gradient.addColorStop(1, Constants.withAlpha(Constants.spectrumTip, alpha))
+        return gradient
+    }
 
-        const step = plotWidth / (samples.length - 1)
-        const yFor = sample => center - waveformHeight(sample) * amplitude
-        let x = left
-        let y = yFor(samples[0])
+    function drawScopeGrid(ctx, left, top, width, height) {
+        const center = top + height / 2
+        ctx.lineWidth = 1
+        ctx.strokeStyle = Constants.withAlpha(Constants.borderStrong, 0.18)
         ctx.beginPath()
-        ctx.moveTo(x, y)
-        for (let i = 1; i < samples.length; ++i) {
-            const nextX = left + i * step
-            const nextY = yFor(samples[i])
-            ctx.quadraticCurveTo(x, y, (x + nextX) / 2, (y + nextY) / 2)
-            x = nextX
-            y = nextY
+        for (let i = 0; i <= 8; ++i) {
+            const x = left + width * i / 8
+            ctx.moveTo(x, top)
+            ctx.lineTo(x, top + height)
         }
-        ctx.lineTo(x, y)
-
-        const lineGradient = ctx.createLinearGradient(left, 0, left + plotWidth, 0)
-        lineGradient.addColorStop(0, Constants.spectrumBase)
-        lineGradient.addColorStop(0.55, Constants.spectrumMiddle)
-        lineGradient.addColorStop(1, Constants.spectrumTip)
-        ctx.lineCap = "round"
-        ctx.lineJoin = "round"
-        ctx.lineWidth = 6
-        ctx.strokeStyle = Constants.withAlpha(Constants.spectrumMiddle, 0.18)
+        for (let i = 0; i <= 4; ++i) {
+            if (i === 2)
+                continue
+            const y = top + height * i / 4
+            ctx.moveTo(left, y)
+            ctx.lineTo(left + width, y)
+        }
         ctx.stroke()
-        ctx.lineWidth = 2
-        ctx.strokeStyle = lineGradient
+        ctx.strokeStyle = Constants.withAlpha(Constants.spectrumMiddle, 0.33)
+        ctx.beginPath()
+        ctx.moveTo(left, center)
+        ctx.lineTo(left + width, center)
         ctx.stroke()
+    }
 
-        ctx.lineTo(left + plotWidth, center)
-        ctx.lineTo(left, center)
+    function drawWaveform(ctx, frame, left, top, plotWidth, plotHeight) {
+        const showReadout = plotWidth >= 280 && plotHeight >= 110
+        const graphTop = top + (showReadout ? 20 : 0)
+        const graphHeight = Math.max(1, plotHeight - (showReadout ? 36 : 0))
+        const center = graphTop + graphHeight / 2
+        const amplitude = graphHeight * 0.46
+        drawScopeGrid(ctx, left, graphTop, plotWidth, graphHeight)
+
+        const trace = frame.trace || []
+        const lower = frame.minimum || []
+        const upper = frame.maximum || []
+        const count = Math.min(trace.length, lower.length, upper.length)
+        if (count < 2)
+            return
+        const step = plotWidth / (count - 1)
+        const xAt = i => left + i * step
+        const yAt = sample => center - waveformHeight(sample) * amplitude
+
+        // The outer envelope includes actual minimum/maximum PCM samples
+        // in each time bucket, so a narrow transient is never averaged away.
+        ctx.beginPath()
+        ctx.moveTo(xAt(0), yAt(upper[0]))
+        for (let i = 1; i < count; ++i)
+            ctx.lineTo(xAt(i), yAt(upper[i]))
+        for (let i = count - 1; i >= 0; --i)
+            ctx.lineTo(xAt(i), yAt(lower[i]))
         ctx.closePath()
-        const areaGradient = ctx.createLinearGradient(left, 0, left + plotWidth, 0)
-        areaGradient.addColorStop(0, Constants.withAlpha(Constants.spectrumBase, 0.12))
-        areaGradient.addColorStop(0.55, Constants.withAlpha(Constants.spectrumMiddle, 0.16))
-        areaGradient.addColorStop(1, Constants.withAlpha(Constants.spectrumTip, 0.12))
-        ctx.fillStyle = areaGradient
+        ctx.fillStyle = scopeGradient(ctx, left, plotWidth, 0.24)
         ctx.fill()
+
+        // A single batched min/max path makes narrow peaks visible even
+        // when a pixel covers multiple PCM samples.
+        ctx.beginPath()
+        for (let i = 0; i < count; ++i) {
+            ctx.moveTo(xAt(i), yAt(lower[i]))
+            ctx.lineTo(xAt(i), yAt(upper[i]))
+        }
+        ctx.lineWidth = Math.max(1, Math.min(2, step))
+        ctx.strokeStyle = scopeGradient(ctx, left, plotWidth, 0.52)
+        ctx.stroke()
+
+        // Linear interpolation between actual bucket means avoids creating
+        // fictitious peaks or overshoot with decorative spline curves.
+        ctx.beginPath()
+        ctx.moveTo(left, yAt(trace[0]))
+        for (let i = 1; i < count; ++i)
+            ctx.lineTo(xAt(i), yAt(trace[i]))
+        ctx.lineJoin = "round"
+        ctx.lineCap = "round"
+        if (!Constants.reduceMotion) {
+            ctx.lineWidth = 5
+            ctx.strokeStyle = scopeGradient(ctx, left, plotWidth, 0.12)
+            ctx.stroke()
+        }
+        ctx.lineWidth = 1.8
+        ctx.strokeStyle = scopeGradient(ctx, left, plotWidth, 1)
+        ctx.stroke()
+
+        if (showReadout) {
+            ctx.font = "11px sans-serif"
+            ctx.textBaseline = "middle"
+            ctx.fillStyle = Constants.textSecondary
+            ctx.textAlign = "left"
+            ctx.fillText(qsTr("LIVE WAVEFORM"), left, top + 7)
+            ctx.textAlign = "right"
+            ctx.fillText(Number(frame.milliseconds).toFixed(1) + " ms  •  "
+                         + qsTr("Gain") + " ×" + waveformGain.toFixed(1), left + plotWidth, top + 7)
+            ctx.textAlign = "left"
+            const db = value => value > 0.00001 ? (20 * Math.log10(value)).toFixed(1) + " dBFS" : "−∞ dBFS"
+            ctx.fillText(qsTr("Peak") + " " + db(Number(frame.peak))
+                         + "   " + qsTr("RMS") + " " + db(Number(frame.rms)), left, top + plotHeight - 6)
+            ctx.textAlign = "right"
+            if (plotWidth > 440)
+                ctx.fillText(frame.triggered ? qsTr("Triggered") : qsTr("Free running"), left + plotWidth, top + plotHeight - 6)
+        }
     }
 
     onPaint: {
@@ -152,6 +243,6 @@ Canvas {
         if (bars)
             drawSpectrum(ctx, player.spectrum, horizontalInset, verticalInset, plotWidth, plotHeight)
         else
-            drawWaveform(ctx, player.waveform, horizontalInset, plotWidth, height / 2, plotHeight / 2)
+            drawWaveform(ctx, player.scopeFrame, horizontalInset, verticalInset, plotWidth, plotHeight)
     }
 }
