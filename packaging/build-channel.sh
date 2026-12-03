@@ -102,7 +102,21 @@ case "$channel" in
     chmod +x debian/rules
     printf '%s (%s-1~%s1) %s; urgency=medium\n\n  * Upstream release %s.\n\n -- YoungLion <contact@younglion.xyz>  %s\n' "$name" "$version" "$PPA_SERIES" "$PPA_SERIES" "$version" "$(date -Ru)" > debian/changelog
     dpkg-buildpackage -S -sa -us -uc -d
-    cp ../*.dsc ../*.changes ../*.tar.* ../*.buildinfo ../../out/
+    shopt -s nullglob
+    changes=(../*_source.changes)
+    descriptors=(../*.dsc)
+    [[ "${#changes[@]}" == 1 && "${#descriptors[@]}" == 1 ]]
+    # Copy exactly the files referenced by the generated package manifests.
+    dcmd cp "${changes[0]}" ../../out/
+    dcmd cp "${descriptors[0]}" ../../out/
+    # Validate the complete source archive from the actual upload directory.
+    verify_dir=$(mktemp -d)
+    trap 'rm -rf "$verify_dir"' EXIT
+    dpkg-source -x "../../out/${descriptors[0]##*/}" "$verify_dir/source"
+    test -f "$verify_dir/source/debian/control"
+    test -f "$verify_dir/source/CMakeLists.txt"
+    rm -rf "$verify_dir"
+    trap - EXIT
     ;;
   *) exit 2 ;;
 esac
