@@ -15,6 +15,33 @@ Item {
     property bool settingsOpen: false
     readonly property int browserSection: section === 0 ? 2 : section
     readonly property bool showingQueue: section === 1 && !settingsOpen
+    readonly property bool showingPlaylists: section === 3 && !settingsOpen
+    property string selectedPlaylist: ""
+    readonly property var selectedPlaylistTracks: {
+        const lists = player.playlistSummaries
+        return lists.some(item => item.name === selectedPlaylist) ? player.playlistTracks(selectedPlaylist) : []
+    }
+    function openPlaylist(name) {
+        selectedPlaylist = name || ""
+        switchSection(3)
+    }
+    function playlistResult(ok, message) {
+        feedback = ok ? message : player.error
+        dismissFeedback.restart()
+    }
+    function playlistCreated(name) {
+        playlistResult(name.length > 0, qsTr("Playlist created"))
+        if (name.length > 0)
+            openPlaylist(name)
+    }
+    Connections {
+        target: shell.player
+        function onPlaylistsChanged() {
+            if (shell.selectedPlaylist.length && !shell.player.playlists.includes(shell.selectedPlaylist))
+                shell.selectedPlaylist = ""
+        }
+        function onFolderPlaylistCreated(name) { shell.playlistCreated(name) }
+    }
     readonly property bool compactBrowsing: compact && (section !== 0 || settingsOpen) && !expanded
 
     function switchSection(nextSection) {
@@ -68,8 +95,8 @@ Item {
     readonly property Item transportAction: compactBrowsing ? compactTitle
                                            : playPause.enabled ? playPause : playbackOptions
     readonly property Item browserAction: settingsOpen ? settingsButton
-                                         : desktopNav.visible ? (showingQueue ? queueTab : libraryTab)
-                                         : search.visible ? search : compactNav.currentItem
+                                         : desktopNav.visible ? (showingPlaylists ? playlistsTab : showingQueue ? queueTab : libraryTab)
+                                         : showingPlaylists ? newPlaylistButton : search.visible ? search : compactNav.currentItem
     property bool expanded: false
     property int priorVisibility: Window.Windowed
     property bool sceneControlsAwake: true
@@ -460,245 +487,130 @@ Item {
         nameFilters: [qsTr("Plugin library (*.so *.dll *.dylib)")]
         onAccepted: shell.plugins.loadNative(selectedFile)
     }
+    ThemeDialog {
+        id: createPlaylistDialog
+        property string mode: "empty"
+        anchors.centerIn: parent
+        width: Math.min(parent.width - 24, 400)
+        title: mode === "folder" ? qsTr("Playlist from folder") : mode === "import" ? qsTr("Import playlist") : qsTr("New playlist")
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        function begin(nextMode) {
+            mode = nextMode
+            newPlaylistName.clear()
+            open()
+        }
+        onOpened: newPlaylistName.forceActiveFocus()
+        contentItem: ColumnLayout {
+            ThemeTextField {
+                id: newPlaylistName
+                Layout.fillWidth: true
+                placeholderText: createPlaylistDialog.mode === "folder" || createPlaylistDialog.mode === "import"
+                                 ? qsTr("Name (optional)") : qsTr("Playlist name")
+                Accessible.name: qsTr("Playlist name")
+            }
+            CheckBox {
+                id: playlistRecursive
+                visible: createPlaylistDialog.mode === "folder"
+                text: qsTr("Include subfolders")
+                checked: true
+            }
+        }
+        onAccepted: {
+            const name = newPlaylistName.text.trim()
+            if (mode === "folder") {
+                folderPlaylistDialog.pendingName = name
+                folderPlaylistDialog.recursive = playlistRecursive.checked
+                folderPlaylistDialog.open()
+            } else if (mode === "import") {
+                importPlaylistDialog.pendingName = name
+                importPlaylistDialog.open()
+            } else {
+                const ok = mode === "queue" ? shell.player.savePlaylist(name) : shell.player.createPlaylist(name)
+                shell.playlistCreated(ok ? name : "")
+            }
+        }
+    }
     FolderDialog {
         id: folderPlaylistDialog
+        property string pendingName
+        property bool recursive: true
         title: qsTr("Choose a music folder")
-        onAccepted: {
-            shell.player.createFolderPlaylistAsync(playlistName.text, selectedFolder, playlistRecursive.checked)
-        }
+        onAccepted: shell.player.createFolderPlaylistAsync(pendingName, selectedFolder, recursive)
     }
     FileDialog {
         id: importPlaylistDialog
+        property string pendingName
         title: qsTr("Import playlist")
         fileMode: FileDialog.OpenFile
         nameFilters: Qt.platform.os === "android" ? [] : [qsTr("Playlists (*.m3u *.m3u8 *.pls)"), qsTr("All files (*)")]
-        onAccepted: playlistsDialog.created(shell.player.importPlaylist(playlistName.text, selectedFile))
+        onAccepted: shell.playlistCreated(shell.player.importPlaylist(pendingName, selectedFile))
+    }
+    FileDialog {
+        id: addPlaylistFiles
+        property string targetName
+        title: qsTr("Add tracks to playlist")
+        fileMode: FileDialog.OpenFiles
+        nameFilters: openTracks.nameFilters
+        onAccepted: shell.playlistResult(shell.player.addToPlaylist(targetName, selectedFiles), qsTr("Tracks added"))
     }
     FileDialog {
         id: exportPlaylistDialog
-        property string playlistNameToExport
+        property string targetName
         title: qsTr("Export playlist")
         fileMode: FileDialog.SaveFile
         defaultSuffix: "m3u8"
         nameFilters: [qsTr("UTF-8 playlist (*.m3u8)"), qsTr("M3U playlist (*.m3u)")]
-        onAccepted: playlistsDialog.report(shell.player.exportPlaylist(playlistNameToExport, selectedFile), qsTr("Playlist exported."))
+        onAccepted: shell.playlistResult(shell.player.exportPlaylist(targetName, selectedFile), qsTr("Playlist exported"))
+    }
+    ThemeDialog {
+        id: renamePlaylistDialog
+        property string targetName
+        anchors.centerIn: parent
+        width: Math.min(parent.width - 24, 380)
+        title: qsTr("Rename playlist")
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        onOpened: { renamePlaylistField.text = targetName; renamePlaylistField.selectAll(); renamePlaylistField.forceActiveFocus() }
+        ThemeTextField {
+            id: renamePlaylistField
+            width: parent.width
+            Accessible.name: qsTr("New playlist name")
+        }
+        onAccepted: {
+            const name = renamePlaylistField.text.trim()
+            const ok = shell.player.renamePlaylist(targetName, name)
+            shell.playlistResult(ok, qsTr("Playlist renamed"))
+            if (ok)
+                shell.openPlaylist(name)
+        }
+    }
+    ThemeDialog {
+        id: playlistPicker
+        property url trackUrl
+        anchors.centerIn: parent
+        width: Math.min(parent.width - 24, 380)
+        title: qsTr("Add to playlist")
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        ThemeComboBox {
+            id: playlistDestination
+            width: parent.width
+            model: shell.player.playlists
+            Accessible.name: qsTr("Choose playlist")
+        }
+        onAccepted: shell.playlistResult(shell.player.addToPlaylist(playlistDestination.currentText, [trackUrl]), qsTr("Track added to playlist"))
     }
     ThemeDialog {
         id: playlistConfirm
         anchors.centerIn: parent
         width: Math.min(parent.width - 24, 380)
-        property string actionName
         property string targetName
-        title: qsTr("Confirm playlist action")
+        title: qsTr("Delete playlist?")
         standardButtons: Dialog.Ok | Dialog.Cancel
         Label {
             width: parent.width
             wrapMode: Text.WordWrap
-            text: playlistConfirm.actionName === "remove" ? qsTr("Delete the saved playlist? Music files are not deleted.")
-                : playlistConfirm.actionName === "update" ? qsTr("Replace the saved playlist with the current queue?")
-                : qsTr("Replace the current queue with this playlist?")
+            text: qsTr("Delete this saved playlist? Your music files will not be deleted.")
         }
-        onAccepted: {
-            if (actionName === "remove")
-                playlistsDialog.report(shell.player.removePlaylist(targetName), qsTr("Playlist deleted."))
-            else if (actionName === "update")
-                playlistsDialog.report(shell.player.updatePlaylist(targetName), qsTr("Playlist updated."))
-            else
-                playlistsDialog.report(shell.player.loadPlaylist(targetName, actionName === "play"), qsTr("Playlist loaded."))
-        }
-    }
-    ThemeDialog {
-        id: playlistsDialog
-        anchors.centerIn: parent
-        width: Math.min(parent.width - 24, 520)
-        height: Math.min(parent.height - 24, 680)
-        title: qsTr("Playlists")
-        standardButtons: Dialog.Close
-        property string notice: ""
-        property bool failed: false
-        readonly property string selectedName: savedPlaylist.currentText
-        readonly property var selectedTracks: {
-            // Depend on the library notification, even if the playlist names are unchanged.
-            const names = shell.player.playlists
-            return names.includes(selectedName) ? shell.player.playlistTracks(selectedName) : []
-        }
-        function report(success, message) {
-            failed = !success
-            notice = success ? message : shell.player.error
-        }
-        function created(name) {
-            report(name.length > 0, qsTr("Playlist created."))
-            if (name.length > 0) {
-                playlistName.clear()
-                Qt.callLater(function() { savedPlaylist.currentIndex = savedPlaylist.find(name) })
-            }
-        }
-        function confirm(action) {
-            playlistConfirm.actionName = action
-            playlistConfirm.targetName = selectedName
-            playlistConfirm.open()
-        }
-        onOpened: { notice = ""; failed = false }
-        Connections {
-            target: shell.player
-            function onFolderPlaylistCreated(name) {
-                playlistsDialog.created(name)
-                if (!playlistsDialog.visible) {
-                    shell.feedback = name.length > 0 ? qsTr("Playlist created: %1").arg(name) : shell.player.error
-                    dismissFeedback.restart()
-                }
-            }
-        }
-        contentItem: ScrollView {
-            id: playlistScroll
-            clip: true
-            contentWidth: availableWidth
-            ColumnLayout {
-                width: playlistScroll.availableWidth
-                spacing: 6
-                Label { text: qsTr("Create a playlist"); font.bold: true }
-                ThemeTextField {
-                    id: playlistName
-                    Layout.fillWidth: true
-                    placeholderText: qsTr("Name (optional for folder or import)")
-                    Accessible.name: qsTr("New playlist name")
-                }
-                Button {
-                    Layout.fillWidth: true
-                    text: qsTr("Save current queue")
-                    enabled: playlistName.text.trim().length > 0 && shell.player.queue.length > 0
-                    onClicked: {
-                        const name = playlistName.text.trim()
-                        if (shell.player.savePlaylist(name))
-                            playlistsDialog.created(name)
-                        else
-                            playlistsDialog.report(false, "")
-                    }
-                }
-                CheckBox {
-                    id: playlistRecursive
-                    text: qsTr("Include subfolders")
-                    checked: true
-                }
-                Button {
-                    Layout.fillWidth: true
-                    text: shell.player.playlistBusy ? qsTr("Scanning folder…") : qsTr("Create from folder…")
-                    enabled: !shell.player.playlistBusy
-                    onClicked: folderPlaylistDialog.open()
-                }
-                ProgressBar {
-                    Layout.fillWidth: true
-                    visible: shell.player.playlistBusy
-                    indeterminate: true
-                }
-                Button {
-                    Layout.fillWidth: true
-                    text: qsTr("Import M3U / M3U8 / PLS…")
-                    onClicked: importPlaylistDialog.open()
-                }
-                Label { text: qsTr("Saved playlists"); font.bold: true }
-                ThemeComboBox {
-                    id: savedPlaylist
-                    model: shell.player.playlists
-                    Layout.fillWidth: true
-                    Accessible.name: qsTr("Saved playlists")
-                }
-                Label {
-                    Layout.fillWidth: true
-                    wrapMode: Text.WordWrap
-                    text: savedPlaylist.currentIndex < 0 ? qsTr("No saved playlists yet.")
-                        : qsTr("%n track(s)", "", playlistsDialog.selectedTracks.length)
-                }
-                ListView {
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 112
-                    visible: playlistsDialog.selectedTracks.length > 0
-                    clip: true
-                    model: playlistsDialog.selectedTracks
-                    ScrollBar.vertical: ScrollBar {}
-                    delegate: Label {
-                        required property var modelData
-                        required property int index
-                        width: ListView.view.width
-                        text: (index + 1) + ". " + modelData.title
-                        elide: Text.ElideRight
-                        padding: 4
-                    }
-                }
-                RowLayout {
-                    Layout.fillWidth: true
-                    Button {
-                        Layout.fillWidth: true
-                        text: qsTr("Play")
-                        enabled: savedPlaylist.currentIndex >= 0
-                        onClicked: playlistsDialog.confirm("play")
-                    }
-                    Button {
-                        Layout.fillWidth: true
-                        text: qsTr("Load queue")
-                        enabled: savedPlaylist.currentIndex >= 0
-                        onClicked: playlistsDialog.confirm("load")
-                    }
-                }
-                Button {
-                    Layout.fillWidth: true
-                    text: qsTr("Append to queue")
-                    enabled: savedPlaylist.currentIndex >= 0
-                    onClicked: playlistsDialog.report(shell.player.appendPlaylist(playlistsDialog.selectedName), qsTr("Tracks appended."))
-                }
-                ThemeTextField {
-                    id: renamePlaylistField
-                    Layout.fillWidth: true
-                    placeholderText: qsTr("New name for selected playlist")
-                    Accessible.name: qsTr("Rename playlist")
-                }
-                Button {
-                    Layout.fillWidth: true
-                    text: qsTr("Rename")
-                    enabled: savedPlaylist.currentIndex >= 0 && renamePlaylistField.text.trim().length > 0
-                    onClicked: {
-                        const name = renamePlaylistField.text.trim()
-                        const success = shell.player.renamePlaylist(playlistsDialog.selectedName, name)
-                        playlistsDialog.report(success, qsTr("Playlist renamed."))
-                        if (success) {
-                            renamePlaylistField.clear()
-                            Qt.callLater(function() { savedPlaylist.currentIndex = savedPlaylist.find(name) })
-                        }
-                    }
-                }
-                Button {
-                    Layout.fillWidth: true
-                    text: qsTr("Update from current queue")
-                    enabled: savedPlaylist.currentIndex >= 0 && shell.player.queue.length > 0
-                    onClicked: playlistsDialog.confirm("update")
-                }
-                RowLayout {
-                    Layout.fillWidth: true
-                    Button {
-                        Layout.fillWidth: true
-                        text: qsTr("Export…")
-                        enabled: savedPlaylist.currentIndex >= 0
-                        onClicked: {
-                            exportPlaylistDialog.playlistNameToExport = playlistsDialog.selectedName
-                            exportPlaylistDialog.open()
-                        }
-                    }
-                    Button {
-                        Layout.fillWidth: true
-                        text: qsTr("Delete")
-                        enabled: savedPlaylist.currentIndex >= 0
-                        onClicked: playlistsDialog.confirm("remove")
-                    }
-                }
-                Label {
-                    Layout.fillWidth: true
-                    visible: text.length > 0
-                    wrapMode: Text.WordWrap
-                    text: playlistsDialog.notice
-                    color: playlistsDialog.failed ? Material.color(Material.Red) : Constants.textPrimary
-                }
-            }
-        }
+        onAccepted: shell.playlistResult(shell.player.removePlaylist(targetName), qsTr("Playlist deleted"))
     }
     ThemeDialog {
         id: streamDialog
@@ -864,12 +776,12 @@ Item {
                     ThemeMenuItem { text: qsTr("Scan a folder…"); icon.source: shell.artwork("folder-open"); onTriggered: openFolder.open() }
                     ThemeMenuItem { text: qsTr("Add a stream…"); onTriggered: streamDialog.open() }
                     MenuSeparator {}
-                    ThemeMenuItem { text: qsTr("Playlists…"); icon.source: shell.artwork("playlist"); onTriggered: playlistsDialog.open() }
+                    ThemeMenuItem { text: qsTr("Playlists…"); icon.source: shell.artwork("playlist"); onTriggered: shell.openPlaylist("") }
                     ThemeMenuItem {
                         text: qsTr("Folder to playlist…")
                         enabled: !shell.player.playlistBusy
                         icon.source: shell.artwork("folder-open")
-                        onTriggered: { playlistName.clear(); playlistsDialog.open(); folderPlaylistDialog.open() }
+                        onTriggered: { shell.openPlaylist(""); createPlaylistDialog.begin("folder") }
                     }
                 }
             }
@@ -894,7 +806,7 @@ Item {
 
             Rectangle {
                 id: visualScene
-                visible: !shell.compactBrowsing
+                visible: !shell.compactBrowsing && !shell.showingPlaylists
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 radius: 18
@@ -1073,8 +985,8 @@ Item {
                 id: browser
                 visible: !shell.expanded && (!shell.compact || shell.compactBrowsing)
                 Layout.fillHeight: true
-                Layout.fillWidth: shell.compact
-                Layout.preferredWidth: shell.compact ? -1 : Math.min(shell.width * 0.43, 510)
+                Layout.fillWidth: shell.compact || shell.showingPlaylists
+                Layout.preferredWidth: shell.compact || shell.showingPlaylists ? -1 : Math.min(shell.width * 0.43, 510)
                 padding: shell.shortViewport ? 8 : 12
 
                 background: Rectangle {
@@ -1091,12 +1003,12 @@ Item {
                         id: desktopNav
                         visible: !shell.compact && !shell.settingsOpen
                         Layout.fillWidth: true
-                        currentIndex: shell.browserSection === 1 ? 1 : 0
+                        currentIndex: shell.browserSection === 3 ? 1 : shell.browserSection === 1 ? 2 : 0
                         background: Item {}
                         TabButton {
                             id: libraryTab
                             KeyNavigation.left: shell.stageAction
-                            KeyNavigation.right: queueTab
+                            KeyNavigation.right: playlistsTab
                             KeyNavigation.up: settingsButton
                             Keys.onDownPressed: {
                                 if (search.visible)
@@ -1110,8 +1022,17 @@ Item {
                             onClicked: shell.switchSection(2)
                         }
                         TabButton {
-                            id: queueTab
+                            id: playlistsTab
+                            text: qsTr("Playlists (%1)").arg(shell.player.playlists.length)
                             KeyNavigation.left: libraryTab
+                            KeyNavigation.right: queueTab
+                            KeyNavigation.up: settingsButton
+                            KeyNavigation.down: newPlaylistButton
+                            onClicked: shell.switchSection(3)
+                        }
+                        TabButton {
+                            id: queueTab
+                            KeyNavigation.left: playlistsTab
                             KeyNavigation.right: null
                             KeyNavigation.up: settingsButton
                             Keys.onDownPressed: {
@@ -1128,7 +1049,7 @@ Item {
                     }
 
                     RowLayout {
-                        visible: !shell.settingsOpen
+                        visible: !shell.settingsOpen && !shell.showingPlaylists
                         Layout.fillWidth: true
                         Label {
                             text: shell.browserSection === 1 ? qsTr("Play queue") : qsTr("Music library")
@@ -1171,7 +1092,7 @@ Item {
                     }
 
                     Item {
-                        visible: !shell.settingsOpen
+                        visible: !shell.settingsOpen && !shell.showingPlaylists
                         Layout.fillWidth: true
                         Layout.fillHeight: true
 
@@ -1215,8 +1136,7 @@ Item {
                                 readonly property bool currentTrack: !inLibrary && index === shell.player.index
                                 width: ListView.view.width
                                 implicitHeight: 48
-                                Accessible.name: inLibrary ? qsTr("Add %1 to queue").arg(modelData.title)
-                                              : qsTr("Play %1").arg(modelData.title)
+                                Accessible.name: qsTr("Play %1").arg(modelData.title)
                                 background: Rectangle {
                                     radius: 10
                                     color: track.currentTrack ? Constants.surfaceSelected
@@ -1253,9 +1173,18 @@ Item {
                                         id: addTrackAction
                                         KeyNavigation.left: track
                                         visible: track.inLibrary
-                                        icon.source: shell.artwork("plus")
-                                        Accessible.name: qsTr("Add %1 to queue").arg(track.modelData.title)
-                                        onClicked: shell.enqueueFromLibrary(track.modelData.url)
+                                        Accessible.name: qsTr("Actions for %1").arg(track.modelData.title)
+                                        onClicked: libraryTrackMenu.open()
+                                        icon.source: shell.artwork("more-horizontal")
+                                        ThemeMenu {
+                                            id: libraryTrackMenu
+                                            ThemeMenuItem { text: qsTr("Add to queue"); onTriggered: shell.enqueueFromLibrary(track.modelData.url) }
+                                            ThemeMenuItem {
+                                                text: qsTr("Add to playlist…")
+                                                enabled: shell.player.playlists.length > 0
+                                                onTriggered: { playlistPicker.trackUrl = track.modelData.url; playlistPicker.open() }
+                                            }
+                                        }
                                     }
                                     ArtworkButton {
                                         id: queueTrackAction
@@ -1276,11 +1205,16 @@ Item {
                                                 enabled: track.index + 1 < shell.player.queue.length
                                                 onTriggered: shell.player.move(track.index, track.index + 1)
                                             }
+                                            ThemeMenuItem {
+                                                text: qsTr("Add to playlist…")
+                                                enabled: shell.player.playlists.length > 0
+                                                onTriggered: { playlistPicker.trackUrl = track.modelData.url; playlistPicker.open() }
+                                            }
                                             ThemeMenuItem { text: qsTr("Remove from queue"); onTriggered: shell.player.remove(track.index) }
                                         }
                                     }
                                 }
-                                onClicked: inLibrary ? shell.enqueueFromLibrary(modelData.url) : shell.player.playAt(index)
+                                onClicked: inLibrary ? shell.player.playLibraryTrack(modelData.url) : shell.player.playAt(index)
                             }
                         }
 
@@ -1311,6 +1245,220 @@ Item {
                                         search.clear()
                                     else
                                         openFolder.open()
+                                }
+                            }
+                        }
+                    }
+
+                    Item {
+                        id: playlistPage
+                        visible: shell.showingPlaylists
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        readonly property bool split: width >= 680
+                        ColumnLayout {
+                            anchors.fill: parent
+                            spacing: 8
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Label {
+                                    text: qsTr("Your playlists")
+                                    font.pixelSize: 20
+                                    font.weight: Font.DemiBold
+                                    Layout.fillWidth: true
+                                    elide: Text.ElideRight
+                                }
+                                Button {
+                                    id: newPlaylistButton
+                                    text: qsTr("+ New")
+                                    Accessible.name: qsTr("Create playlist")
+                                    onClicked: newPlaylistMenu.open()
+                                    ThemeMenu {
+                                        id: newPlaylistMenu
+                                        ThemeMenuItem { text: qsTr("Empty playlist"); onTriggered: createPlaylistDialog.begin("empty") }
+                                        ThemeMenuItem { text: qsTr("From folder…"); enabled: !shell.player.playlistBusy; onTriggered: createPlaylistDialog.begin("folder") }
+                                        ThemeMenuItem { text: qsTr("Import playlist…"); onTriggered: createPlaylistDialog.begin("import") }
+                                        ThemeMenuItem { text: qsTr("Save current queue"); enabled: shell.player.queue.length > 0; onTriggered: createPlaylistDialog.begin("queue") }
+                                    }
+                                }
+                            }
+                            ProgressBar {
+                                visible: shell.player.playlistBusy
+                                indeterminate: true
+                                Layout.fillWidth: true
+                            }
+                            Label {
+                                visible: shell.player.playlistBusy
+                                text: qsTr("Scanning music folder…")
+                                color: Constants.textSecondary
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                spacing: 12
+                                ColumnLayout {
+                                    visible: playlistPage.split || !shell.selectedPlaylist.length
+                                    Layout.fillWidth: !playlistPage.split
+                                    Layout.preferredWidth: playlistPage.split ? Math.min(playlistPage.width * 0.34, 300) : -1
+                                    Layout.fillHeight: true
+                                    ThemeTextField {
+                                        id: playlistSearch
+                                        Layout.fillWidth: true
+                                        placeholderText: qsTr("Search playlists")
+                                        Accessible.name: qsTr("Search playlists")
+                                    }
+                                    ListView {
+                                        id: playlistList
+                                        objectName: "savedPlaylistsList"
+                                        Layout.fillWidth: true
+                                        Layout.fillHeight: true
+                                        clip: true
+                                        spacing: 4
+                                        model: shell.player.playlistSummaries.filter(item => item.name.toLowerCase().includes(playlistSearch.text.trim().toLowerCase()))
+                                        ScrollBar.vertical: ScrollBar {}
+                                        delegate: ItemDelegate {
+                                            id: playlistCard
+                                            required property var modelData
+                                            width: ListView.view.width
+                                            implicitHeight: 64
+                                            highlighted: shell.selectedPlaylist === modelData.name
+                                            Accessible.name: qsTr("%1, %2 tracks").arg(modelData.name).arg(modelData.count)
+                                            background: Rectangle {
+                                                radius: 10
+                                                color: playlistCard.highlighted ? Constants.surfaceSelected
+                                                     : playlistCard.hovered || playlistCard.visualFocus ? Constants.surfaceHover : "transparent"
+                                                border.color: playlistCard.visualFocus ? Constants.focusRing : "transparent"
+                                            }
+                                            contentItem: RowLayout {
+                                                Rectangle {
+                                                    Layout.preferredWidth: 40
+                                                    Layout.preferredHeight: 40
+                                                    radius: 8
+                                                    color: Constants.primarySoft
+                                                    Image { anchors.centerIn: parent; width: 24; height: 24; source: shell.artwork("playlist") }
+                                                }
+                                                ColumnLayout {
+                                                    Layout.fillWidth: true
+                                                    spacing: 2
+                                                    Label { Layout.fillWidth: true; text: playlistCard.modelData.name; font.weight: Font.DemiBold; elide: Text.ElideRight }
+                                                    Label { Layout.fillWidth: true; text: qsTr("%1 tracks").arg(playlistCard.modelData.count); color: Constants.textSecondary; elide: Text.ElideRight }
+                                                }
+                                                Label { text: "›"; color: Constants.accent; font.pixelSize: 22 }
+                                            }
+                                            onClicked: shell.openPlaylist(modelData.name)
+                                        }
+                                        Label {
+                                            anchors.centerIn: parent
+                                            width: parent.width
+                                            horizontalAlignment: Text.AlignHCenter
+                                            wrapMode: Text.WordWrap
+                                            visible: playlistList.count === 0
+                                            text: playlistSearch.text.length ? qsTr("No matching playlists") : qsTr("No playlists yet. Create one using + New.")
+                                            color: Constants.textSecondary
+                                        }
+                                    }
+                                }
+                                ColumnLayout {
+                                    visible: shell.selectedPlaylist.length > 0
+                                    Layout.fillWidth: true
+                                    Layout.fillHeight: true
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        Button {
+                                            visible: !playlistPage.split
+                                            text: qsTr("Back")
+                                            onClicked: shell.selectedPlaylist = ""
+                                        }
+                                        Label {
+                                            text: shell.selectedPlaylist
+                                            font.pixelSize: 22
+                                            font.weight: Font.DemiBold
+                                            Layout.fillWidth: true
+                                            elide: Text.ElideRight
+                                        }
+                                        ArtworkButton {
+                                            icon.source: shell.artwork("more-horizontal")
+                                            Accessible.name: qsTr("Playlist actions")
+                                            onClicked: playlistActions.open()
+                                            ThemeMenu {
+                                                id: playlistActions
+                                                ThemeMenuItem { text: qsTr("Rename…"); onTriggered: { renamePlaylistDialog.targetName = shell.selectedPlaylist; renamePlaylistDialog.open() } }
+                                                ThemeMenuItem { text: qsTr("Append to queue"); enabled: shell.selectedPlaylistTracks.length > 0; onTriggered: shell.playlistResult(shell.player.appendPlaylist(shell.selectedPlaylist), qsTr("Tracks appended")) }
+                                                ThemeMenuItem { text: qsTr("Export…"); enabled: shell.selectedPlaylistTracks.length > 0; onTriggered: { exportPlaylistDialog.targetName = shell.selectedPlaylist; exportPlaylistDialog.open() } }
+                                                ThemeMenuItem { text: qsTr("Delete…"); onTriggered: { playlistConfirm.targetName = shell.selectedPlaylist; playlistConfirm.open() } }
+                                            }
+                                        }
+                                    }
+                                    Label {
+                                        text: qsTr("%1 tracks").arg(shell.selectedPlaylistTracks.length)
+                                        color: Constants.textSecondary
+                                    }
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        AccentButton {
+                                            text: qsTr("Play")
+                                            Layout.fillWidth: true
+                                            enabled: shell.selectedPlaylistTracks.length > 0
+                                            icon.source: shell.accentArtwork("play")
+                                            onClicked: shell.playlistResult(shell.player.playPlaylistAt(shell.selectedPlaylist, 0), qsTr("Playing playlist"))
+                                        }
+                                        Button {
+                                            text: qsTr("Add tracks…")
+                                            Layout.fillWidth: true
+                                            onClicked: { addPlaylistFiles.targetName = shell.selectedPlaylist; addPlaylistFiles.open() }
+                                        }
+                                    }
+                                    ListView {
+                                        id: playlistTrackList
+                                        objectName: "playlistTracksList"
+                                        Layout.fillWidth: true
+                                        Layout.fillHeight: true
+                                        clip: true
+                                        model: shell.selectedPlaylistTracks
+                                        ScrollBar.vertical: ScrollBar {}
+                                        delegate: ItemDelegate {
+                                            id: savedTrack
+                                            required property var modelData
+                                            required property int index
+                                            width: ListView.view.width
+                                            implicitHeight: 52
+                                            Accessible.name: qsTr("Play %1").arg(modelData.title)
+                                            contentItem: RowLayout {
+                                                Label { text: String(savedTrack.index + 1); color: Constants.textSecondary; Layout.preferredWidth: 32 }
+                                                Label { text: savedTrack.modelData.title; Layout.fillWidth: true; elide: Text.ElideRight }
+                                                ArtworkButton {
+                                                    icon.source: shell.artwork("more-horizontal")
+                                                    Accessible.name: qsTr("Track actions")
+                                                    onClicked: savedTrackMenu.open()
+                                                    ThemeMenu {
+                                                        id: savedTrackMenu
+                                                        ThemeMenuItem { text: qsTr("Add to queue"); onTriggered: shell.enqueueFromLibrary(savedTrack.modelData.url) }
+                                                        ThemeMenuItem { text: qsTr("Move up"); enabled: savedTrack.index > 0; onTriggered: shell.player.movePlaylistTrack(shell.selectedPlaylist, savedTrack.index, savedTrack.index - 1) }
+                                                        ThemeMenuItem { text: qsTr("Move down"); enabled: savedTrack.index + 1 < shell.selectedPlaylistTracks.length; onTriggered: shell.player.movePlaylistTrack(shell.selectedPlaylist, savedTrack.index, savedTrack.index + 1) }
+                                                        ThemeMenuItem { text: qsTr("Remove from playlist"); onTriggered: shell.playlistResult(shell.player.removePlaylistTrack(shell.selectedPlaylist, savedTrack.index), qsTr("Track removed")) }
+                                                    }
+                                                }
+                                            }
+                                            onClicked: shell.playlistResult(shell.player.playPlaylistAt(shell.selectedPlaylist, index), qsTr("Playing playlist"))
+                                        }
+                                        Label {
+                                            anchors.centerIn: parent
+                                            width: parent.width
+                                            wrapMode: Text.WordWrap
+                                            horizontalAlignment: Text.AlignHCenter
+                                            visible: playlistTrackList.count === 0
+                                            text: qsTr("This playlist is empty. Add music to get started.")
+                                            color: Constants.textSecondary
+                                        }
+                                    }
+                                }
+                                Label {
+                                    visible: playlistPage.split && !shell.selectedPlaylist.length
+                                    Layout.fillWidth: true
+                                    horizontalAlignment: Text.AlignHCenter
+                                    wrapMode: Text.WordWrap
+                                    text: qsTr("Select a playlist to view and play its tracks.")
+                                    color: Constants.textSecondary
                                 }
                             }
                         }
@@ -1654,7 +1802,7 @@ Item {
             currentIndex: shell.section
             background: Item {}
             Repeater {
-                model: [qsTr("Playing"), qsTr("Queue"), qsTr("Library")]
+                model: [qsTr("Playing"), qsTr("Queue"), qsTr("Library"), qsTr("Lists")]
                 TabButton {
                     required property int index
                     required property string modelData
