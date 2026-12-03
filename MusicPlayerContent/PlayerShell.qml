@@ -613,12 +613,12 @@ Item {
         property string targetName
         anchors.centerIn: parent
         width: Math.min(parent.width - 24, 380)
+        contentWidth: Math.max(1, width - leftPadding - rightPadding)
         title: qsTr("Rename playlist")
         standardButtons: Dialog.Ok | Dialog.Cancel
         onOpened: { renamePlaylistField.text = targetName; renamePlaylistField.selectAll(); renamePlaylistField.forceActiveFocus() }
-        ThemeTextField {
+        contentItem: ThemeTextField {
             id: renamePlaylistField
-            width: parent.width
             Accessible.name: qsTr("New playlist name")
         }
         onAccepted: {
@@ -634,11 +634,11 @@ Item {
         property url trackUrl
         anchors.centerIn: parent
         width: Math.min(parent.width - 24, 380)
+        contentWidth: Math.max(1, width - leftPadding - rightPadding)
         title: qsTr("Add to playlist")
         standardButtons: Dialog.Ok | Dialog.Cancel
-        ThemeComboBox {
+        contentItem: ThemeComboBox {
             id: playlistDestination
-            width: parent.width
             model: shell.player.playlists
             Accessible.name: qsTr("Choose playlist")
         }
@@ -651,8 +651,8 @@ Item {
         property string targetName
         title: qsTr("Delete playlist?")
         standardButtons: Dialog.Ok | Dialog.Cancel
-        Label {
-            width: parent.width
+        contentWidth: Math.max(1, width - leftPadding - rightPadding)
+        contentItem: Label {
             wrapMode: Text.WordWrap
             text: qsTr("Delete this saved playlist? Your music files will not be deleted.")
         }
@@ -662,6 +662,7 @@ Item {
         id: streamDialog
         anchors.centerIn: parent
         width: Math.min(parent.width - 24, 440)
+        contentWidth: Math.max(1, width - leftPadding - rightPadding)
         title: qsTr("Add stream")
         standardButtons: Dialog.Ok | Dialog.Cancel
         onOpened: streamUrl.forceActiveFocus()
@@ -669,7 +670,7 @@ Item {
         onAccepted: {
             shell.player.enqueueStream(streamUrl.text)
         }
-        ThemeTextField { id: streamUrl; width: parent.width; placeholderText: "https://"; Accessible.name: qsTr("Stream URL"); inputMethodHints: Qt.ImhUrlCharactersOnly }
+        contentItem: ThemeTextField { id: streamUrl; placeholderText: "https://"; Accessible.name: qsTr("Stream URL"); inputMethodHints: Qt.ImhUrlCharactersOnly }
     }
     ThemeDialog {
         id: catalogDialog
