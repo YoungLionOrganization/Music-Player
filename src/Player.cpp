@@ -11,6 +11,10 @@
 #include <QStringDecoder>
 #include <QRegularExpression>
 #include <QMap>
+#include <QFutureWatcher>
+#include <QPromise>
+#include <QThreadPool>
+#include <memory>
 #include <algorithm>
 #include <QMediaMetaData>
 #include <QRandomGenerator>
@@ -343,6 +347,50 @@ QString Player::createFolderPlaylist(const QString &name, const QUrl &folder, bo
         title = tr("Music folder");
     return storePlaylist(title, folderTracks(folder, recursive), false) ? title : QString();
 }
+
+void Player::createFolderPlaylistAsync(const QString &name, const QUrl &folder, bool recursive)
+{
+    if (m_playlistBusy)
+        return;
+    if (!folder.isLocalFile() || !QFileInfo(folder.toLocalFile()).isDir()) {
+        playlistError(tr("Select an accessible local music folder."));
+        emit folderPlaylistCreated(QString());
+        return;
+    }
+    QString title = name.trimmed();
+    if (title.isEmpty())
+        title = QFileInfo(QDir::cleanPath(folder.toLocalFile())).fileName();
+    if (title.isEmpty())
+        title = tr("Music folder");
+    if (playlists().contains(title)) {
+        playlistError(tr("A playlist with this name already exists."));
+        emit folderPlaylistCreated(QString());
+        return;
+    }
+
+    m_playlistBusy = true;
+    emit playlistBusyChanged();
+    auto promise = std::make_shared<QPromise<QList<QUrl>>>();
+    auto *watcher = new QFutureWatcher<QList<QUrl>>(this);
+    connect(watcher, &QFutureWatcher<QList<QUrl>>::finished, this, [this, watcher, title] {
+        const auto future = watcher->future();
+        const auto tracks = future.resultCount() > 0 ? future.result() : QList<QUrl>();
+        watcher->deleteLater();
+        const bool saved = storePlaylist(title, tracks, false);
+        m_playlistBusy = false;
+        emit playlistBusyChanged();
+        emit folderPlaylistCreated(saved ? title : QString());
+    });
+    promise->start();
+    watcher->setFuture(promise->future());
+    // Only filesystem data crosses the thread boundary. QSettings and the
+    // playback queue are touched exclusively by the application thread.
+    QThreadPool::globalInstance()->start([promise, folder, recursive] {
+        promise->addResult(folderTracks(folder, recursive));
+        promise->finish();
+    });
+}
+
 
 QString Player::importPlaylist(const QString &name, const QUrl &file)
 {

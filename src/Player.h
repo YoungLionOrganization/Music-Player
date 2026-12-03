@@ -12,6 +12,7 @@ class Player final : public QObject
     Q_OBJECT
     Q_PROPERTY(QVariantList queue READ queue NOTIFY queueChanged)
     Q_PROPERTY(QStringList playlists READ playlists NOTIFY libraryChanged)
+    Q_PROPERTY(bool playlistBusy READ playlistBusy NOTIFY playlistBusyChanged)
     Q_PROPERTY(QVariantList library READ library NOTIFY libraryChanged)
     Q_PROPERTY(QString title READ title NOTIFY stateChanged)
     Q_PROPERTY(QString error READ error NOTIFY stateChanged)
@@ -30,6 +31,7 @@ public:
     explicit Player(QObject *parent = nullptr);
     QVariantList queue() const;
     QStringList playlists() const;
+    bool playlistBusy() const { return m_playlistBusy; }
     QVariantList library() const { return m_library; }
     QString title() const;
     QString error() const { return m_error; }
@@ -59,6 +61,7 @@ public:
     Q_INVOKABLE bool removePlaylist(const QString &name);
     Q_INVOKABLE QVariantList playlistTracks(const QString &name) const;
     Q_INVOKABLE QString createFolderPlaylist(const QString &name, const QUrl &folder, bool recursive);
+    Q_INVOKABLE void createFolderPlaylistAsync(const QString &name, const QUrl &folder, bool recursive);
     Q_INVOKABLE QString importPlaylist(const QString &name, const QUrl &file);
     Q_INVOKABLE bool exportPlaylist(const QString &name, const QUrl &file);
     Q_INVOKABLE void scanFolder(const QUrl &folder);
@@ -79,6 +82,8 @@ public:
 signals:
     void queueChanged();
     void libraryChanged();
+    void playlistBusyChanged();
+    void folderPlaylistCreated(const QString &name);
     void stateChanged();
     void positionChanged();
     void audioChanged();
@@ -105,4 +110,5 @@ private:
     int m_index = -1;
     int m_repeat = 0;
     bool m_shuffle = false;
+    bool m_playlistBusy = false;
 };

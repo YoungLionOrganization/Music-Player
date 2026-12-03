@@ -464,8 +464,7 @@ Item {
         id: folderPlaylistDialog
         title: qsTr("Choose a music folder")
         onAccepted: {
-            const name = shell.player.createFolderPlaylist(playlistName.text, selectedFolder, playlistRecursive.checked)
-            playlistsDialog.created(name)
+            shell.player.createFolderPlaylistAsync(playlistName.text, selectedFolder, playlistRecursive.checked)
         }
     }
     FileDialog {
@@ -540,6 +539,16 @@ Item {
             playlistConfirm.open()
         }
         onOpened: { notice = ""; failed = false }
+        Connections {
+            target: shell.player
+            function onFolderPlaylistCreated(name) {
+                playlistsDialog.created(name)
+                if (!playlistsDialog.visible) {
+                    shell.feedback = name.length > 0 ? qsTr("Playlist created: %1").arg(name) : shell.player.error
+                    dismissFeedback.restart()
+                }
+            }
+        }
         contentItem: ScrollView {
             id: playlistScroll
             clip: true
@@ -573,8 +582,14 @@ Item {
                 }
                 Button {
                     Layout.fillWidth: true
-                    text: qsTr("Create from folder…")
+                    text: shell.player.playlistBusy ? qsTr("Scanning folder…") : qsTr("Create from folder…")
+                    enabled: !shell.player.playlistBusy
                     onClicked: folderPlaylistDialog.open()
+                }
+                ProgressBar {
+                    Layout.fillWidth: true
+                    visible: shell.player.playlistBusy
+                    indeterminate: true
                 }
                 Button {
                     Layout.fillWidth: true
@@ -852,6 +867,7 @@ Item {
                     ThemeMenuItem { text: qsTr("Playlists…"); icon.source: shell.artwork("playlist"); onTriggered: playlistsDialog.open() }
                     ThemeMenuItem {
                         text: qsTr("Folder to playlist…")
+                        enabled: !shell.player.playlistBusy
                         icon.source: shell.artwork("folder-open")
                         onTriggered: { playlistName.clear(); playlistsDialog.open(); folderPlaylistDialog.open() }
                     }
