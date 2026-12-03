@@ -7,20 +7,35 @@ Canvas {
     required property string mode
     property color logoColor: Constants.accent
     readonly property real orbitSize: Math.min(width, height)
-    readonly property var orbitDirections: Array.from({ length: 32 }, (_, band) => {
-        const angle = (band + 0.5) * Math.PI / 32
-        return { x: Math.sin(angle), y: Math.cos(angle) }
+    readonly property int orbitBarCount: 64
+    readonly property var orbitDirections: Array.from({ length: orbitBarCount }, (_, band) => {
+        const angle = -Math.PI / 2 + band * Math.PI * 2 / orbitBarCount
+        return { x: Math.cos(angle), y: Math.sin(angle) }
     })
-    readonly property var orbitColors: [Constants.orbitQuiet, Constants.orbitLow,
-                                         Constants.visualizerPrimary, Constants.spectrumTip]
-    property var orbitLevels: []
+    property var orbitLevels: Array(orbitBarCount).fill(0)
+    property var orbitPeaks: Array(orbitBarCount).fill(0)
+    property var latestBands: []
+    property real bassPulse: 0
+    property bool orbitSettling: false
+    property double lastFrame: 0
+    readonly property real centerScale: Constants.reduceMotion ? 1 : 1 + bassPulse * 0.065
+    function resetOrbit() {
+        orbitLevels = Array(orbitBarCount).fill(0)
+        orbitPeaks = Array(orbitBarCount).fill(0)
+        latestBands = []
+        bassPulse = 0
+        orbitSettling = false
+        lastFrame = 0
+    }
     readonly property int bandCount: 32
     readonly property int historyLimit: 48
     readonly property int waterfallLevels: 12
     readonly property real waterfallInset: Math.min(12, Math.min(width, height) * 0.06)
     readonly property var waterfallPalette: Array.from({ length: waterfallLevels + 1 }, (_, level) => {
         const strength = level / waterfallLevels
-        return Constants.mix(Constants.surfaceSunken, Constants.accent, Math.pow(strength, 0.85))
+        if (strength <= 0.25)
+            return Constants.mix(Constants.surfaceSunken, Constants.spectrumBase, strength / 0.25)
+        return Constants.visualizerGradient((strength - 0.25) / 0.75)
     })
     property var history: []
     property int historyHead: 0
@@ -32,7 +47,7 @@ Canvas {
                                        && Qt.application.state !== Qt.ApplicationHidden
 
     onModeChanged: {
-        orbitLevels = []
+        resetOrbit()
         clearHistory()
         pendingAudio = true
         requestPaint()
@@ -44,12 +59,16 @@ Canvas {
     Rectangle {
         anchors.centerIn: parent
         visible: effect.mode === "orbit" && effect.orbitSize >= 40
-        width: effect.orbitSize * 0.49
+        width: effect.orbitSize * 0.38 * effect.centerScale
         height: width
         radius: width / 2
         color: Constants.surfaceRaised
         border.width: 1
-        border.color: Constants.borderSubtle
+        border.color: Constants.withAlpha(Constants.spectrumMiddle, 0.45 + effect.bassPulse * 0.35)
+        gradient: Gradient {
+            GradientStop { position: 0; color: Constants.mix(Constants.surfaceRaised, Constants.spectrumMiddle, 0.12) }
+            GradientStop { position: 1; color: Constants.surfaceSunken }
+        }
 
         Image {
             objectName: "orbitLogo"
@@ -73,79 +92,153 @@ Canvas {
 
     onPlotActiveChanged: {
         if (plotActive) {
+            latestBands = player.playing ? player.spectrum : []
             pendingAudio = true
             requestPaint()
+        } else {
+            lastFrame = 0
         }
     }
 
     Connections {
         target: effect.player
-
         function onAudioChanged() {
-            if (effect.player.spectrum.length === 0) {
+            const bands = effect.player.spectrum
+            if (!bands.length) {
                 effect.clearHistory()
-                effect.orbitLevels = []
-                if (effect.plotActive)
-                    effect.requestPaint()
+                effect.resetOrbit()
+            } else {
+                effect.latestBands = bands
             }
-            if (effect.plotActive)
+            if (effect.plotActive) {
                 effect.pendingAudio = true
+                effect.requestPaint()
+            }
+        }
+        function onStateChanged() {
+            if (!effect.player.playing) {
+                effect.latestBands = []
+                effect.lastFrame = 0
+                effect.orbitSettling = true
+            }
         }
     }
 
     Connections {
         target: Constants
         function onPaletteRevisionChanged() { if (effect.plotActive) effect.requestPaint() }
+        function onReduceMotionChanged() { if (effect.plotActive) effect.requestPaint() }
     }
 
     Timer {
-        interval: 50
+        interval: Constants.reduceMotion ? 50 : 33
         repeat: true
-        running: effect.plotActive && effect.pendingAudio
+        running: effect.plotActive && (effect.pendingAudio || (effect.mode === "orbit" && effect.orbitSettling))
+        onRunningChanged: if (!running) effect.lastFrame = 0
 
         onTriggered: {
             effect.pendingAudio = false
-            const bands = effect.player.spectrum
-            if (effect.mode === "orbit") {
-                effect.updateOrbit(bands)
-            } else if (bands.length > 0) {
-                effect.recordWaterfall(bands)
-            }
+            if (effect.mode === "orbit")
+                effect.updateOrbit(effect.latestBands)
+            else if (effect.latestBands.length > 0)
+                effect.recordWaterfall(effect.latestBands)
             effect.requestPaint()
         }
     }
 
     function updateOrbit(bands) {
-        for (let band = 0; band < orbitDirections.length; ++band) {
-            const level = Math.sqrt(Math.min(1, Math.max(0, bands[band] || 0)))
-            const old = orbitLevels[band] || 0
-            orbitLevels[band] = old + (level - old) * (level > old ? 0.72 : 0.34)
+        const now = Date.now()
+        const dt = lastFrame > 0 ? Math.min(0.10, Math.max(0.01, (now - lastFrame) / 1000)) : 0.033
+        lastFrame = now
+        const attack = 1 - Math.exp(-dt / 0.045)
+        const release = 1 - Math.exp(-dt / 0.22)
+        let bass = 0
+        for (let i = 0; i < Math.min(5, bands.length); ++i)
+            bass += Math.sqrt(Math.max(0, Math.min(1, bands[i] || 0)))
+        bass /= Math.max(1, Math.min(5, bands.length))
+        bassPulse += (bass - bassPulse) * (bass > bassPulse ? attack : release)
+        let moving = Math.abs(bass - bassPulse) > 0.003
+        for (let i = 0; i < orbitBarCount; ++i) {
+            // Reflect the mono spectrum on the two halves of the circle.
+            // Adjacent bars interpolate real bands rather than inventing new FFT data.
+            const position = Math.min(i, orbitBarCount - i) / (orbitBarCount / 2) * 31
+            const lo = Math.floor(position)
+            const hi = Math.min(31, lo + 1)
+            const fraction = position - lo
+            const a = Math.max(0, Math.min(1, bands[lo] || 0))
+            const b = Math.max(0, Math.min(1, bands[hi] || 0))
+            const target = Math.sqrt(a + (b - a) * fraction)
+            let level = orbitLevels[i] || 0
+            level += (target - level) * (target > level ? attack : release)
+            if (target === 0 && level < 0.002)
+                level = 0
+            orbitLevels[i] = level
+            orbitPeaks[i] = Math.max(level, (orbitPeaks[i] || 0) - dt * 0.85)
+            moving = moving || Math.abs(target - level) > 0.003 || orbitPeaks[i] > level + 0.003
         }
+        orbitSettling = moving
     }
 
     function drawOrbit(ctx) {
-        const radius = orbitSize * 0.27
-        const reach = orbitSize * 0.18
+        const size = orbitSize
+        const radius = size * 0.235
+        const reach = size * 0.20
         ctx.translate(width / 2, height / 2)
         ctx.lineCap = "round"
-        ctx.lineWidth = Math.max(1, Math.min(4, orbitSize / 80))
 
-        for (let group = 0; group < orbitColors.length; ++group) {
-            ctx.strokeStyle = orbitColors[group]
+        // Subtle concentric guides and an audio-reactive halo.
+        ctx.lineWidth = 1
+        ctx.strokeStyle = Constants.withAlpha(Constants.spectrumMiddle, 0.16)
+        for (const ring of [radius, radius + reach * 0.52, radius + reach]) {
             ctx.beginPath()
-            for (let band = 0; band < orbitDirections.length; ++band) {
-                const level = orbitLevels[band] || 0
-                if (Math.min(3, Math.floor(level * 6)) !== group)
-                    continue
-                const { x, y } = orbitDirections[band]
-                const end = radius + 1 + level * reach
-                ctx.moveTo(x * radius, y * radius)
-                ctx.lineTo(x * end, y * end)
-                ctx.moveTo(-x * radius, y * radius)
-                ctx.lineTo(-x * end, y * end)
-            }
+            ctx.arc(0, 0, ring, 0, Math.PI * 2)
             ctx.stroke()
         }
+        const halo = ctx.createRadialGradient(0, 0, radius * 0.75, 0, 0, radius + reach)
+        halo.addColorStop(0, Constants.withAlpha(Constants.spectrumBase, 0))
+        halo.addColorStop(0.48, Constants.withAlpha(Constants.spectrumMiddle, 0.08 + bassPulse * 0.14))
+        halo.addColorStop(1, Constants.withAlpha(Constants.spectrumTip, 0))
+        ctx.fillStyle = halo
+        ctx.beginPath()
+        ctx.arc(0, 0, radius + reach, 0, Math.PI * 2)
+        ctx.fill()
+
+        const gradient = ctx.createRadialGradient(0, 0, radius, 0, 0, radius + reach)
+        gradient.addColorStop(0, Constants.spectrumBase)
+        gradient.addColorStop(0.55, Constants.spectrumMiddle)
+        gradient.addColorStop(1, Constants.spectrumTip)
+        ctx.strokeStyle = gradient
+        ctx.lineWidth = Math.max(1.5, Math.min(7, size * 0.010))
+        ctx.beginPath()
+        for (let i = 0; i < orbitBarCount; ++i) {
+            const d = orbitDirections[i]
+            const end = radius + Math.max(1.5, reach * (orbitLevels[i] || 0))
+            ctx.moveTo(d.x * radius, d.y * radius)
+            ctx.lineTo(d.x * end, d.y * end)
+        }
+        ctx.stroke()
+
+        // Peak caps decay separately from the bars, making transients visible.
+        ctx.strokeStyle = Constants.withAlpha(Constants.spectrumTip, 0.85)
+        ctx.lineWidth = Math.max(1, Math.min(3, size * 0.004))
+        ctx.beginPath()
+        for (let i = 0; i < orbitBarCount; ++i) {
+            const peak = orbitPeaks[i] || 0
+            if (peak < 0.035)
+                continue
+            const d = orbitDirections[i]
+            const r = radius + reach * peak + 3
+            const half = Math.max(1, size * 0.004)
+            ctx.moveTo(d.x * r - d.y * half, d.y * r + d.x * half)
+            ctx.lineTo(d.x * r + d.y * half, d.y * r - d.x * half)
+        }
+        ctx.stroke()
+
+        ctx.strokeStyle = Constants.withAlpha(Constants.spectrumMiddle, 0.35 + bassPulse * 0.45)
+        ctx.lineWidth = Math.max(1, size * 0.004)
+        ctx.beginPath()
+        ctx.arc(0, 0, radius * (0.87 + (Constants.reduceMotion ? 0 : bassPulse * 0.045)), 0, Math.PI * 2)
+        ctx.stroke()
     }
 
     function clearHistory() {
