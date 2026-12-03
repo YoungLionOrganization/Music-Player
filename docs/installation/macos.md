@@ -8,10 +8,9 @@ Use the ARM64 build on Apple Silicon and x64 on Intel. The binaries use ad-hoc s
 
 **Terminal (automatically download and install for the current user):**
 ```bash
-(
-  set -e
+bash -euo pipefail -c '
   arch=x64; [ "$(uname -m)" != arm64 ] || arch=arm64
-  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  tmp=$(mktemp -d); trap "rm -rf \"\$tmp\"" EXIT
   curl -fL "https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-macos-$arch.zip" -o "$tmp/player.zip"
   ditto -x -k "$tmp/player.zip" "$tmp/extracted"
   app=$(find "$tmp/extracted" -type d -name MusicPlayerApp.app -print -quit)
@@ -19,7 +18,7 @@ Use the ARM64 build on Apple Silicon and x64 on Intel. The binaries use ad-hoc s
   mkdir -p "$HOME/Applications"
   ditto "$app" "$HOME/Applications/MusicPlayerApp.app"
   open "$HOME/Applications/MusicPlayerApp.app"
-)
+'
 ```
 
 The macOS build is ad-hoc signed, not Apple-notarized. Review any Gatekeeper warning rather than disabling system-wide security.
