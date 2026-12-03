@@ -347,6 +347,12 @@ int main(int argc, char **argv)
             qCritical() << "Nebula Sphere failed to load";
             return 1;
         }
+        bool projectionOk = false;
+        if (!QMetaObject::invokeMethod(sphere, "verifyProjection", Q_RETURN_ARG(bool, projectionOk))
+            || !projectionOk) {
+            qCritical() << "Nebula projection or draw bucket validation failed";
+            ok = false;
+        }
         const int detail = sphere->property("detailLevel").toInt();
         const int faces = 20 * (1 << (2 * detail));
         if (detail < 2 || detail > 4

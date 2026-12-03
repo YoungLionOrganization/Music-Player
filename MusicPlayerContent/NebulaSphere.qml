@@ -323,6 +323,32 @@ Canvas {
         return m
     }
 
+    // Called by the QML smoke test only. Check projected geometry and
+    // linked draw buckets without adding work to the normal paint loop.
+    function verifyProjection(): bool {
+        const m=project(100,0,0)
+        prepareDust(0,0,100)
+        function complete(head,next,count) {
+            const seen=new Uint8Array(count)
+            let visited=0
+            for (const first of head) {
+                for (let i=first;i>=0;i=next[i]) {
+                    if (i>=count || seen[i]) return false
+                    seen[i]=1
+                    ++visited
+                }
+            }
+            return visited===count
+        }
+        for (let i=0;i<m.vertices.length;++i) {
+            const z=m.z[i], perspective=5.2/(5.2-z)
+            const r=Math.hypot(m.x[i]/(100*perspective),m.y[i]/(100*perspective),z)
+            if (!Number.isFinite(r) || r<0.76 || r>1.34) return false
+        }
+        return complete(m.edgeHead,m.edgeNext,m.edges.length)
+            && complete(dust.head,dust.next,dust.particles.length)
+    }
+
     function drawMesh(ctx, m, front) {
         const offset = front ? lightBuckets : 0
         const dense = detailLevel === 4
