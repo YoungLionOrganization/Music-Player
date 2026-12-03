@@ -138,8 +138,16 @@ int main(int argc, char **argv)
     QTimer::singleShot(5000, &waitForLibrary, &QEventLoop::quit);
     waitForLibrary.exec();
     QObject::disconnect(libraryConnection);
-    ok &= check(libraryScanSucceeded && !player.libraryBusy()
-        && player.library().size() == 2, "Asynchronous library scan failed");
+    // The Qt test-mode data path may contain tracks from a previous local
+    // run. Check the two unique fixture paths, not the total row count.
+    bool foundA = false, foundB = false;
+    for (const auto &entry : player.library()) {
+        const auto url = entry.toMap().value("url").toUrl();
+        foundA |= url == QUrl::fromLocalFile(QFileInfo(songA).canonicalFilePath());
+        foundB |= url == QUrl::fromLocalFile(QFileInfo(songB).canonicalFilePath());
+    }
+    ok &= check(libraryScanSucceeded && !player.libraryBusy() && foundA && foundB,
+        "Asynchronous library scan failed");
     // Import relative paths, UTF-8, duplicate entries, and remote streams.
     QFile m3u(data.filePath("sample.m3u8"));
     if (!m3u.open(QIODevice::WriteOnly))
