@@ -287,6 +287,56 @@ int main(int argc, char **argv)
             qCritical() << "Workspace did not expand after entering playlists";
             ok = false;
         }
+        // Verify the actual singleton's persistent motion properties and
+        // the QML loader endpoints, including the instant-motion override.
+        QMetaObject::invokeMethod(theme, "resetVisualMotion");
+        if (!theme->property("visualSmoothing").toBool()
+            || theme->property("visualAttackMs").toInt() != 65
+            || theme->property("visualReleaseMs").toInt() != 280
+            || theme->property("visualFadeDuration").toInt() != 320) {
+            qCritical() << "Default motion settings failed";
+            ok = false;
+        }
+        theme->setProperty("visualTransitionMs", 400);
+        theme->setProperty("reduceMotion", true);
+        if (theme->property("smoothVisuals").toBool() || theme->property("visualFadeDuration").toInt() != 0)
+            ok = false;
+        theme->setProperty("reduceMotion", false);
+        theme->setProperty("visualSmoothing", false);
+        if (theme->property("smoothVisuals").toBool() || theme->property("visualFadeDuration").toInt() != 0)
+            ok = false;
+        shell->setProperty("section", 2);
+        shell->setProperty("visualizationId", "builtin:spectrum");
+        player.enqueue(QUrl::fromLocalFile(testSettings->filePath("visualizer-test.wav")));
+        settle(100);
+        const auto layer = [shell](const QString &name) {
+            return shell->findChild<QObject *>(QStringLiteral("visualLayer:builtin:") + name);
+        };
+        auto *spectrum = layer("spectrum");
+        auto *waveform = layer("waveform");
+        if (!spectrum || !waveform)
+            return 1;
+        if (!spectrum->property("active").toBool() || waveform->property("active").toBool())
+            ok = false;
+        theme->setProperty("visualSmoothing", true);
+        shell->setProperty("visualizationId", "builtin:waveform");
+        settle(100);
+        if (!spectrum->property("active").toBool() || !waveform->property("active").toBool()
+            || spectrum->property("opacity").toDouble() <= 0 || waveform->property("opacity").toDouble() >= 1) {
+            qCritical() << "Visualizer crossfade did not retain both layers";
+            ok = false;
+        }
+        settle(450);
+        if (spectrum->property("active").toBool() || !waveform->property("active").toBool()
+            || std::abs(waveform->property("opacity").toDouble() - 1) > 0.001)
+            ok = false;
+        theme->setProperty("visualSmoothing", false);
+        shell->setProperty("visualizationId", "builtin:orbit");
+        settle(50);
+        auto *orbit = layer("orbit");
+        if (!orbit || !orbit->property("active").toBool() || waveform->property("active").toBool())
+            ok = false;
+        QMetaObject::invokeMethod(theme, "resetVisualMotion");
         return ok ? 0 : 1;
     }
     if (verifyPlaylistUi) {
