@@ -95,7 +95,8 @@ Player::Player(QObject *parent) : QObject(parent)
     m_deckB.setAudioOutput(&m_outputB);
     m_deckA.setAudioBufferOutput(&m_tapA);
     m_deckB.setAudioBufferOutput(&m_tapB);
-    m_masterVolume = qBound(0.0,m_settings.value("volume",0.7).toDouble(),1.0);
+    const double storedVolume=m_settings.value("volume",0.7).toDouble();
+    m_masterVolume=std::isfinite(storedVolume) ? qBound(0.0,storedVolume,1.0) : 0.7;
     m_outputA.setVolume(m_masterVolume);
     m_outputB.setVolume(0);
     m_shuffle = m_settings.value("shuffle",false).toBool();
@@ -340,8 +341,11 @@ void Player::fallbackTransition()
 void Player::maybeTransition()
 {
     if (!m_transitionMode || !m_autoTransitions || transitioning() || m_autoAttempted || !playing()
-        || m_repeat==2 || !seekable() || duration()<=m_transitionDuration*2
-        || duration()-position()>m_transitionDuration) return;
+        || m_repeat==2 || !seekable() || duration()<1000 || !source().isLocalFile()) return;
+    // Short tracks get a shorter transition instead of losing the feature.
+    const qint64 window=qMin(qint64(m_transitionDuration),duration()/2);
+    if (duration()-position()>window) return;
+    m_autoAttempted=true;
     const int index=nextIndex();
     if (index>=0) beginTransition(index,true);
 }
