@@ -15,6 +15,25 @@ case "$1" in
       mkdir -p ~/.config
       printf "%s\n" "$COPR_CONFIG" > ~/.config/copr
       chmod 600 ~/.config/copr
+      python3 - << "PY"
+import os
+from copr.v3 import Client
+from copr.exceptions import CoprNoResultException
+
+owner, project = os.environ["COPR_PROJECT"].split("/", 1)
+client = Client.create_from_config_file()
+try:
+    client.project_proxy.get(ownername=owner, projectname=project)
+except CoprNoResultException:
+    print(f"Creating missing COPR project {owner}/{project}")
+    client.project_proxy.add(
+        ownername=owner, projectname=project,
+        chroots=["fedora-43-x86_64", "fedora-43-aarch64"],
+        description="Stable YoungLion application releases",
+        homepage="https://younglion.xyz",
+        exist_ok=True,
+    )
+PY
       copr-cli build "$COPR_PROJECT" /out/*.src.rpm
     '
     echo "COPR build command completed; verify the public project package list." >> "$GITHUB_STEP_SUMMARY"
