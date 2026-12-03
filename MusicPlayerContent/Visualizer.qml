@@ -39,7 +39,7 @@ Canvas {
 
     Connections {
         target: Constants
-        function onIsDarkChanged() { canvas.updatePlot() }
+        function onPaletteRevisionChanged() { canvas.updatePlot() }
     }
 
     function drawSpectrum(ctx, samples, left, top, plotWidth, plotHeight) {
@@ -50,8 +50,8 @@ Canvas {
         const step = plotWidth / samples.length
         const barWidth = step * 0.66
         const gradient = ctx.createLinearGradient(0, bottom, 0, top)
-        gradient.addColorStop(0, Constants.tone(Constants.gold700, Constants.gold600))
-        gradient.addColorStop(1, Constants.accent)
+        gradient.addColorStop(0, Constants.spectrumBase)
+        gradient.addColorStop(1, Constants.spectrumTip)
         ctx.fillStyle = gradient
 
         ctx.beginPath()
