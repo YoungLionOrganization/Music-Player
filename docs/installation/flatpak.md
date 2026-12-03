@@ -14,14 +14,14 @@ Install Flatpak on your distribution first. The application is not yet confirmed
 ```bash
 (
   set -e
-  repo='https://packages.younglion.xyz/younglion-music-player/releases/v0.2.0/extended/47043892917-1/flatpak'
+  repo='https://packages.younglion.xyz/flatpak/stable'
   tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
   curl -fsSL "$repo/younglion.gpg" -o "$tmp/key.gpg"
   fpr=$(gpg --batch --show-keys --with-colons "$tmp/key.gpg" | awk -F: '$1=="fpr" {print $10; exit}')
   test "$fpr" = D1747A3E4949B763D7012C3C480B2C5A038020D8
   flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
-  flatpak remote-add --user --if-not-exists --gpg-import="$tmp/key.gpg" younglion-music-player-v020 "$repo"
-  flatpak install --user younglion-music-player-v020 xyz.younglion.musicplayer
+  flatpak remote-add --user --if-not-exists --gpg-import="$tmp/key.gpg" younglion "$repo"
+  flatpak install --user younglion xyz.younglion.musicplayer
 )
 ```
 ```bash
@@ -39,7 +39,7 @@ flatpak update --user xyz.younglion.musicplayer
 flatpak uninstall --user xyz.younglion.musicplayer
 ```
 
-The remote is pinned to v0.2.0; for a later release follow its new remote instructions. After uninstalling, remove the exact app remote with `flatpak remote-delete --user younglion-music-player-v020` if it is unused. Leave shared runtimes and Flathub alone unless you intentionally want to remove them. Do not pass `--delete-data` unless you intend to erase application data.
+The shared remote currently serves the signed v0.2.0 snapshot; future multi-app index publication is not yet automated. After uninstalling, remove the exact app remote with `flatpak remote-delete --user younglion` if it is unused. Leave shared runtimes and Flathub alone unless you intentionally want to remove them. Do not pass `--delete-data` unless you intend to erase application data.
 
 
 See [verification](verification.md) and [troubleshooting](troubleshooting.md) for integrity and common installation errors.
