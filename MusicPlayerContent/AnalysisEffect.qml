@@ -81,7 +81,12 @@ Item {
             }
             lastSequence = sequence
         } else {
-            stereo = player.stereoFrame
+            const frame = player.stereoFrame
+            if (frame.generation === undefined || Number(frame.generation) !== generation) {
+                stereoFrames = []
+                generation = frame.generation === undefined ? -1 : Number(frame.generation)
+            }
+            stereo = frame
             if (!stereo.hasSignal) {
                 stereoFrames = []
             } else {
@@ -265,9 +270,7 @@ Item {
         gradient.addColorStop(0, Constants.spectrumTip)
         gradient.addColorStop(0.55, Constants.spectrumMiddle)
         gradient.addColorStop(1, Constants.spectrumBase)
-        ctx.strokeStyle = gradient
-        ctx.lineCap = "round"
-        ctx.lineJoin = "round"
+        ctx.fillStyle = gradient
         const frames = Constants.reduceMotion ? stereoFrames.slice(-1) : stereoFrames
         for (let i = 0; i < frames.length; ++i) {
             const frame = frames[i], side = frame.side || [], mid = frame.mid || []
@@ -275,12 +278,13 @@ Item {
             if (count < 2)
                 continue
             ctx.globalAlpha = (i + 1) / frames.length * 0.86
-            ctx.lineWidth = i === frames.length - 1 ? 1.6 : 1
+            const dot = i === frames.length - 1 ? 1.8 : 1.2
             ctx.beginPath()
-            ctx.moveTo(cx + side[0] * radius, cy - mid[0] * radius)
-            for (let j = 1; j < count; ++j)
-                ctx.lineTo(cx + side[j] * radius, cy - mid[j] * radius)
-            ctx.stroke()
+            // Plot real paired samples, not invented lines between decimated
+            // samples. Four short-lived frames simulate phosphor persistence.
+            for (let j = 0; j < count; ++j)
+                ctx.rect(cx + side[j] * radius - dot / 2, cy - mid[j] * radius - dot / 2, dot, dot)
+            ctx.fill()
         }
         ctx.globalAlpha = 1
         if (!labels)

@@ -970,7 +970,7 @@ void Player::analyze(const QAudioBuffer &buffer)
             m_stereoFrame = {{"side", sides}, {"mid", mids}, {"correlation", stereo.correlation},
                             {"leftPeak", stereo.leftPeak}, {"rightPeak", stereo.rightPeak},
                             {"balance", stereo.balance}, {"hasSignal", stereo.hasSignal},
-                            {"correlationValid", stereo.correlationValid},
+                            {"correlationValid", stereo.correlationValid}, {"generation", m_analysisGeneration},
                             {"mono", channels == 1}};
         }
     }
