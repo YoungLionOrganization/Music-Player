@@ -4,7 +4,7 @@
 
 ## Linux
 
-- **Command not found:** install the relevant package manager or command prerequisites. For multi-line Bash commands in Fish, run `bash` first. Alpine may use `doas` instead of sudo.
+- **Command not found:** install the relevant package manager or command prerequisites. Paste the entire `bash -euo pipefail -c '…'` block including the closing quote. Do not paste just its inner commands into Fish. The explicit Bash wrapper also works in Bash and Zsh. If you see `fish: command substitutions not allowed in command position`, you are using an old unwrapped command; fetch the latest guide. Alpine may use `doas` instead of sudo.
 - **Wrong architecture:** run `uname -m`. x86_64 maps to x64/amd64; aarch64 maps to arm64. Android ABI names are different.
 - **Unmet dependencies:** compare the distribution and version with the corresponding guide. Native Debian 13, Fedora 43, Arch and Alpine 3.23 builds are not universal binaries. Prefer a compatible Snap/Flatpak instead of forcing incompatible packages.
 - **Signature or checksum failure:** stop, verify the source, key fingerprint and exact release version; download again from official links. Do not disable signature checks.
