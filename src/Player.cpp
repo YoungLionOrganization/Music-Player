@@ -56,7 +56,11 @@ Player::Player(QObject *parent) : QObject(parent)
     m_repeat = qBound(0, m_settings.value("repeat", 0).toInt(), 2);
 
     connect(&m_media, &QMediaPlayer::positionChanged, this, &Player::positionChanged);
-    connect(&m_media, &QMediaPlayer::durationChanged, this, &Player::positionChanged);
+    connect(&m_media, &QMediaPlayer::durationChanged, this, [this] {
+        emit positionChanged();
+        // Desktop media integrations also publish track duration as metadata.
+        emit stateChanged();
+    });
     connect(&m_media, &QMediaPlayer::seekableChanged, this, [this](bool seekable) {
         if (seekable && m_resume >= 0) {
             seek(m_resume);
@@ -338,12 +342,16 @@ void Player::previous()
 
 void Player::seek(qint64 position)
 {
-    if (seekable())
+    if (seekable()) {
+        m_resume = -1;
         m_media.setPosition(qBound(qint64(0), position, duration()));
+    }
 }
 
 void Player::setVolume(qreal volume)
 {
+    if (!std::isfinite(volume))
+        return;
     m_audio.setVolume(qBound(0.0, volume, 1.0));
     emit stateChanged();
     save();
