@@ -59,6 +59,11 @@ EOF
     changes=(out/*_source.changes)
     test "${#changes[@]}" -eq 1
     debsign -k"$LAUNCHPAD_GPG_FINGERPRINT" -p"$GNUPGHOME/gpg-wrapper" "${changes[0]}"
+    # Verify the generated signatures directly before attempting remote upload.
+    gpg --batch --verify "${changes[0]}"
+    descriptors=(out/*.dsc)
+    [[ "${#descriptors[@]}" == 1 ]]
+    gpg --batch --verify "${descriptors[0]}"
     dput "ppa:$target" "${changes[0]}"
     echo "Launchpad upload submitted; source acceptance and binary publication are asynchronous: https://launchpad.net/~${target%/*}/+archive/ubuntu/${target#*/}" >> "$GITHUB_STEP_SUMMARY"
     ;;
