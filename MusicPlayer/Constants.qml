@@ -3,6 +3,7 @@
 // Palette -> semantic tokens -> component aliases. All colors are sRGB.
 pragma Singleton
 import QtQuick
+import QtCore
 
 QtObject {
     id: root
@@ -38,6 +39,36 @@ QtObject {
     property alias brand: root.brandName
 
     // ---- Theme configuration ----
+    property string customAccent: ""
+    property Settings themeColorSettings: Settings {
+        category: "ThemeColors"
+        property alias accent: root.customAccent
+    }
+    readonly property bool hasCustomAccent: /^#[0-9a-fA-F]{6}$/.test(customAccent)
+    readonly property color chosenAccent: hasCustomAccent ? customAccent : "#D4AF37"
+    function luminance(c) {
+        function linear(v) { return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4) }
+        return 0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b)
+    }
+    function contrast(a, b) {
+        const x = luminance(a), y = luminance(b)
+        return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05)
+    }
+    function readableAccent(c, surfaceColor) {
+        const target = luminance(surfaceColor) < 0.18 ? white : black
+        for (let i = 0; i <= 20; ++i) {
+            const candidate = mix(c, target, i / 20)
+            if (contrast(candidate, surfaceColor) >= 4.5)
+                return candidate
+        }
+        return target
+    }
+    function themedColor(fallback, amount) {
+        return hasCustomAccent ? mix(accent, isDark ? white : black, amount || 0) : fallback
+    }
+    function themedSurface(fallback, amount) {
+        return hasCustomAccent ? mix(surface, chosenAccent, amount) : fallback
+    }
     property string themeMode: defaultTheme
     readonly property bool systemDark: Qt.styleHints.colorScheme === Qt.ColorScheme.Dark
     readonly property bool isDark: themeMode === "dark" || (themeMode !== "light" && systemDark)
@@ -337,9 +368,9 @@ QtObject {
     readonly property color lionGoldMuted: "#AA8541"
 
     // ---- Canonical semantic colors (live light/dark bindings) ----
-    readonly property color brandPrimary: tone(gold700, lionGold)
+    readonly property color brandPrimary: hasCustomAccent ? primary : tone(gold700, lionGold)
     readonly property color brandSecondary: tone(brass700, brass300)
-    readonly property color brandHighlight: tone(gold800, lionGoldBright)
+    readonly property color brandHighlight: hasCustomAccent ? accent : tone(gold800, lionGoldBright)
     readonly property color background: tone(lionCream, lionBlack)
     readonly property color backgroundAlt: tone(ivory100, lionObsidian)
     readonly property color surface: tone(lionWhite, lionPanel)
@@ -348,8 +379,8 @@ QtObject {
     readonly property color surfaceSunken: tone(sand100, black)
     readonly property color surfaceHover: tone(ivory100, charcoal800)
     readonly property color surfacePressed: tone(ivory200, charcoal700)
-    readonly property color surfaceSelected: tone(gold100, lionSelection)
-    readonly property color surfaceActive: tone(gold50, lionSelection)
+    readonly property color surfaceSelected: themedSurface(tone(gold100, lionSelection), 0.20)
+    readonly property color surfaceActive: themedSurface(tone(gold50, lionSelection), 0.13)
     readonly property color surfaceDisabled: tone(charcoal100, lionObsidian)
     readonly property color surfaceInverted: tone(lionObsidian, lionCream)
     readonly property color textPrimary: tone(charcoal950, ivory50)
@@ -358,31 +389,31 @@ QtObject {
     readonly property color textMuted: tone(charcoal600, charcoal400)
     readonly property color textDisabled: tone(charcoal500, charcoal500)
     readonly property color textInverted: tone(ivory50, charcoal950)
-    readonly property color textOnPrimary: tone(white, lionBlack)
+    readonly property color textOnPrimary: hasCustomAccent ? (contrast(accent, white) >= contrast(accent, black) ? white : black) : tone(white, lionBlack)
     readonly property color textOnSecondary: tone(white, lionBlack)
-    readonly property color textLink: tone(gold700, gold300)
-    readonly property color textLinkHover: tone(gold800, gold200)
+    readonly property color textLink: themedColor(tone(gold700, gold300), 0)
+    readonly property color textLinkHover: themedColor(tone(gold800, gold200), 0.10)
     readonly property color textPlaceholder: tone(charcoal600, charcoal400)
-    readonly property color primary: tone(gold700, lionGold)
-    readonly property color primaryHover: tone(gold800, gold300)
-    readonly property color primaryPressed: tone(gold900, gold200)
-    readonly property color primarySoft: tone(gold50, lionSelection)
-    readonly property color primaryBorder: tone(gold600, gold500)
+    readonly property color primary: hasCustomAccent ? readableAccent(chosenAccent, surface) : tone(gold700, lionGold)
+    readonly property color primaryHover: themedColor(tone(gold800, gold300), 0.10)
+    readonly property color primaryPressed: themedColor(tone(gold900, gold200), 0.18)
+    readonly property color primarySoft: themedSurface(tone(gold50, lionSelection), 0.16)
+    readonly property color primaryBorder: themedColor(tone(gold600, gold500), 0)
     readonly property color secondary: tone(brass700, brass300)
     readonly property color secondaryHover: tone(brass800, brass200)
     readonly property color secondaryPressed: tone(brass900, brass100)
     readonly property color secondarySoft: tone(brass50, brass950)
-    readonly property color accent: tone(gold800, lionGoldBright)
-    readonly property color accentHover: tone(gold900, gold200)
-    readonly property color accentPressed: tone(gold950, gold100)
-    readonly property color accentSoft: tone(gold100, gold950)
+    readonly property color accent: hasCustomAccent ? readableAccent(chosenAccent, surface) : tone(gold800, lionGoldBright)
+    readonly property color accentHover: hasCustomAccent ? mix(accent, luminance(textOnPrimary) > 0.5 ? black : white, 0.10) : tone(gold900, gold200)
+    readonly property color accentPressed: hasCustomAccent ? mix(accent, textOnPrimary === white ? black : white, 0.18) : tone(gold950, gold100)
+    readonly property color accentSoft: themedSurface(tone(gold100, gold950), 0.18)
     readonly property color border: tone(sand300, lionOutline)
     readonly property color borderStrong: tone(charcoal500, charcoal500)
     readonly property color borderSubtle: tone(sand200, charcoal800)
     readonly property color divider: tone(sand200, lionOutline)
-    readonly property color focusRing: tone(gold700, gold300)
-    readonly property color selectionBackground: tone(gold100, lionSelection)
-    readonly property color selectionText: tone(gold900, gold200)
+    readonly property color focusRing: themedColor(tone(gold700, gold300), 0)
+    readonly property color selectionBackground: themedSurface(tone(gold100, lionSelection), 0.20)
+    readonly property color selectionText: hasCustomAccent ? textPrimary : tone(gold900, gold200)
     readonly property color success: tone(green700, green300)
     readonly property color successHover: tone(green800, green200)
     readonly property color successSoft: tone(green50, green950)
@@ -403,18 +434,18 @@ QtObject {
     readonly property color iconSecondary: tone(charcoal700, charcoal300)
     readonly property color iconMuted: tone(charcoal600, charcoal400)
     readonly property color iconDisabled: tone(charcoal400, charcoal600)
-    readonly property color iconActive: tone(gold700, gold300)
+    readonly property color iconActive: themedColor(tone(gold700, gold300), 0)
     readonly property color iconOnPrimary: textOnPrimary
-    readonly property color favorite: tone(gold700, lionGoldBright)
-    readonly property color favoriteSoft: tone(gold100, lionSelection)
-    readonly property color rating: tone(gold700, lionGoldBright)
+    readonly property color favorite: themedColor(tone(gold700, lionGoldBright), 0)
+    readonly property color favoriteSoft: themedSurface(tone(gold100, lionSelection), 0.18)
+    readonly property color rating: themedColor(tone(gold700, lionGoldBright), 0)
     readonly property color ratingInactive: tone(charcoal400, charcoal600)
-    readonly property color trackPlaying: tone(gold700, gold300)
-    readonly property color trackPlayingBackground: tone(gold50, lionSelection)
+    readonly property color trackPlaying: themedColor(tone(gold700, gold300), 0)
+    readonly property color trackPlayingBackground: themedSurface(tone(gold50, lionSelection), 0.16)
     readonly property color trackUnavailable: tone(charcoal600, charcoal500)
     readonly property color progressTrack: tone(sand300, lionOutline)
     readonly property color progressFill: primary
-    readonly property color progressBuffer: tone(gold200, brass800)
+    readonly property color progressBuffer: themedSurface(tone(gold200, brass800), 0.45)
     readonly property color sliderHandle: primary
     readonly property color sliderHandleHover: primaryHover
     readonly property color scrollHandle: tone(charcoal400, charcoal500)
@@ -423,26 +454,26 @@ QtObject {
     readonly property color skeletonBase: tone(charcoal200, charcoal800)
     readonly property color skeletonHighlight: tone(charcoal100, charcoal700)
     readonly property color shimmer: tone(charcoal50, charcoal600)
-    readonly property color visualizerPrimary: tone(gold700, lionGold)
-    readonly property color visualizerSecondary: tone(brass700, brass300)
-    readonly property color visualizerPeak: tone(gold800, lionGoldBright)
-    readonly property color visualizerLow: tone(brass700, brass400)
-    readonly property color visualizerMid: tone(gold700, gold400)
-    readonly property color visualizerHigh: tone(orange700, orange400)
+    readonly property color visualizerPrimary: hasCustomAccent ? primary : tone(gold700, lionGold)
+    readonly property color visualizerSecondary: themedColor(tone(brass700, brass300), 0.18)
+    readonly property color visualizerPeak: themedColor(tone(gold800, lionGoldBright), 0.12)
+    readonly property color visualizerLow: themedColor(tone(brass700, brass400), 0.20)
+    readonly property color visualizerMid: themedColor(tone(gold700, gold400), 0)
+    readonly property color visualizerHigh: themedColor(tone(orange700, orange400), 0.30)
     readonly property color waveformInactive: tone(charcoal300, charcoal600)
     readonly property color waveformActive: primary
-    readonly property color waveformPeak: tone(gold800, lionGoldBright)
-    readonly property color lyricsCurrent: tone(gold700, gold200)
+    readonly property color waveformPeak: themedColor(tone(gold800, lionGoldBright), 0.12)
+    readonly property color lyricsCurrent: themedColor(tone(gold700, gold200), 0)
     readonly property color lyricsPast: tone(charcoal700, charcoal300)
     readonly property color lyricsFuture: tone(charcoal600, charcoal400)
     readonly property color lyricsTranslation: tone(charcoal600, charcoal400)
-    readonly property color lyricsKaraoke: tone(gold800, lionGoldBright)
-    readonly property color artworkPlaceholderStart: tone(gold100, lionSelection)
+    readonly property color lyricsKaraoke: themedColor(tone(gold800, lionGoldBright), 0)
+    readonly property color artworkPlaceholderStart: themedSurface(tone(gold100, lionSelection), 0.18)
     readonly property color artworkPlaceholderEnd: tone(ivory200, lionBlack)
-    readonly property color artworkPlaceholderIcon: tone(gold700, gold300)
+    readonly property color artworkPlaceholderIcon: themedColor(tone(gold700, gold300), 0)
     readonly property color chartGrid: tone(charcoal200, charcoal700)
     readonly property color chartLabel: tone(charcoal700, charcoal300)
-    readonly property color chart1: tone(gold700, lionGold)
+    readonly property color chart1: hasCustomAccent ? primary : tone(gold700, lionGold)
     readonly property color chart2: tone(violet600, violet400)
     readonly property color chart3: tone(cyan700, cyan400)
     readonly property color chart4: tone(emerald700, emerald400)
@@ -460,7 +491,7 @@ QtObject {
     readonly property color onlineIndicator: tone(green700, green300)
     readonly property color networkActivity: tone(brass700, brass300)
     readonly property color queueDropIndicator: focusRing
-    readonly property color albumGradientStart: tone(gold100, lionSelection)
+    readonly property color albumGradientStart: themedSurface(tone(gold100, lionSelection), 0.18)
     readonly property color albumGradientEnd: background
     readonly property color artistGradientStart: tone(brass100, brass950)
     readonly property color artistGradientEnd: background
@@ -486,7 +517,7 @@ QtObject {
     readonly property color activeArtworkAccent: artworkAccentEnabled ? artworkAccentColor : primary
     readonly property color accessibleText: highContrast ? tone(black, white) : textPrimary
     readonly property color accessibleBorder: highContrast ? borderStrong : border
-    readonly property color accessibleFocus: highContrast ? tone(gold900, gold100) : focusRing
+    readonly property color accessibleFocus: highContrast ? (hasCustomAccent ? accent : tone(gold900, gold100)) : focusRing
     readonly property color ripple: withAlpha(primary, 0.15)
     readonly property color clearColor: transparent
     readonly property color playerHighlight: withAlpha(primary, 0.12)
