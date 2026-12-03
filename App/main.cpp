@@ -7,6 +7,7 @@
 #include <cmath>
 #include <QPainter>
 #include <QQuickImageProvider>
+#include <QQuickItem>
 #include <QSvgRenderer>
 #include <QEvent>
 #include <QEventLoop>
@@ -41,6 +42,18 @@
 #endif
 
 namespace {
+// Repeater delegates are visual children, not necessarily QObject children.
+QObject *findVisual(QObject *root, const QString &name)
+{
+    if (!root) return nullptr;
+    if (root->objectName()==name) return root;
+    if (auto *item=qobject_cast<QQuickItem *>(root)) {
+        for (auto *child:item->childItems())
+            if (auto *found=findVisual(child,name)) return found;
+    }
+    return root->findChild<QObject *>(name);
+}
+
 constexpr auto logoResource = ":/qt/qml/MusicPlayer/images/musicplayer.svg";
 
 class LogoImageProvider final : public QQuickImageProvider
@@ -342,12 +355,14 @@ int main(int argc, char **argv)
         player.enqueue(QUrl::fromLocalFile(testSettings->filePath("visualizer-test.wav")));
         settle(100);
         const auto layer = [shell](const QString &name) {
-            return shell->findChild<QObject *>(QStringLiteral("visualLayer:builtin:") + name);
+            return findVisual(shell,QStringLiteral("visualLayer:builtin:") + name);
         };
         auto *spectrum = layer("spectrum");
         auto *waveform = layer("waveform");
-        if (!spectrum || !waveform)
+        if (!spectrum || !waveform) {
+            qCritical() << "Visualizer layers missing" << spectrum << waveform;
             return 1;
+        }
         if (!spectrum->property("active").toBool() || waveform->property("active").toBool())
             ok = false;
         theme->setProperty("visualSmoothing", true);
@@ -362,7 +377,7 @@ int main(int argc, char **argv)
         if (spectrum->property("active").toBool() || !waveform->property("active").toBool()
             || std::abs(waveform->property("opacity").toDouble() - 1) > 0.001)
             ok = false;
-        auto *scopeView = shell->findChild<QObject *>("waveformVisualizer");
+        auto *scopeView = findVisual(shell,QStringLiteral("waveformVisualizer"));
         if (!scopeView || scopeView->property("scopeFrameInterval").toInt() != 33) {
             qCritical() << "Waveform rendering budget failed";
             ok = false;
@@ -374,7 +389,7 @@ int main(int argc, char **argv)
         theme->setProperty("visualSmoothing", false);
         shell->setProperty("visualizationId", "builtin:nebula");
         settle(80);
-        auto *sphere = shell->findChild<QObject *>("nebulaSphere");
+        auto *sphere = findVisual(shell,QStringLiteral("nebulaSphere"));
         if (!sphere) {
             qCritical() << "Nebula Sphere failed to load";
             return 1;
@@ -508,7 +523,7 @@ int main(int argc, char **argv)
                 });
                 return;
             }
-            auto *nebula = shell->findChild<QObject *>("nebulaSphere");
+            auto *nebula = findVisual(shell,QStringLiteral("nebulaSphere"));
             if (!nebula || player.liveAnalysisMode() != 0
                 || !nebula->property("plotActive").toBool()
                 || nebula->property("vertexCount").toInt() < 162
@@ -517,7 +532,7 @@ int main(int argc, char **argv)
             if (*stage == 3) {
                 *stage = 4;
                 QTimer::singleShot(0, &app, [&, shell] {
-                    auto *before = shell->findChild<QObject *>("nebulaSphere");
+                    auto *before = findVisual(shell,QStringLiteral("nebulaSphere"));
                     if (!before || before->property("audioEnergy").toDouble() <= 0.01) {
                         app.exit(1);
                         return;
@@ -535,7 +550,7 @@ int main(int argc, char **argv)
                         app.exit(1);
                         return;
                     }
-                    auto *after = shell->findChild<QObject *>("nebulaSphere");
+                    auto *after = findVisual(shell,QStringLiteral("nebulaSphere"));
                     if (before != after || !after || after->property("audioEnergy").toDouble() < energy * 0.8) {
                         qCritical() << "Track change abruptly reset visualizer state";
                         app.exit(1);
@@ -560,7 +575,13 @@ int main(int argc, char **argv)
             player.enqueue(QUrl::fromLocalFile(args.at(2)));
             player.play();
         });
-        QTimer::singleShot(10000, &app, [&] { app.exit(1); });
+        QTimer::singleShot(15000, &app, [&, stage] {
+            qCritical() << "Playback verification timed out at stage" << *stage
+                        << "mode" << player.liveAnalysisMode() << "index" << player.index()
+                        << "position" << player.position() << "transition" << player.transitioning()
+                        << "error" << player.error();
+            app.exit(1);
+        });
     }
     if (verify) {
         if (!engine.rootObjects().constFirst()->property("shellReady").toBool())
