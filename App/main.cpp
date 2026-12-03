@@ -349,7 +349,9 @@ int main(int argc, char **argv)
         }
         const int detail = sphere->property("detailLevel").toInt();
         const int faces = 20 * (1 << (2 * detail));
-        if (sphere->property("vertexCount").toInt() != faces / 2 + 2
+        if (detail < 2 || detail > 4
+            || sphere->property("faceCount").toInt() != faces
+            || sphere->property("vertexCount").toInt() != faces / 2 + 2
             || sphere->property("edgeCount").toInt() != faces * 3 / 2
             || sphere->property("particleCount").toInt() != (detail == 4 ? 192 : detail == 3 ? 96 : 32)
             || sphere->property("renderInterval").toInt() != 33) {
@@ -358,7 +360,10 @@ int main(int argc, char **argv)
         }
         theme->setProperty("reduceMotion", true);
         settle(50);
-        if (sphere->property("vertexCount").toInt() != 162
+        if (sphere->property("detailLevel").toInt() != 2
+            || sphere->property("vertexCount").toInt() != 162
+            || sphere->property("edgeCount").toInt() != 480
+            || sphere->property("faceCount").toInt() != 320
             || sphere->property("particleCount").toInt() != 32
             || sphere->property("renderInterval").toInt() != 50) {
             qCritical() << "Nebula reduced motion budget failed";
