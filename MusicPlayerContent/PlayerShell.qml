@@ -1004,57 +1004,89 @@ Item {
                             }
                         }
 
-                        Visualizer {
+                        Item {
+                            id: visualStack
+                            objectName: "visualizerStack"
                             anchors.fill: parent
-                            visible: shell.player.index >= 0 && !shell.visualEffect.mode
-                                     && visualPlugin.status !== Loader.Ready
-                            player: shell.player
-                            bars: shell.visualEffect.key !== "builtin:waveform"
-                        }
-                        Loader {
-                            anchors.fill: parent
-                            active: visualScene.visible && shell.player.index >= 0 && !!shell.visualEffect.mode
-                            sourceComponent: shell.visualEffect.mode === "orbit" ? orbitEffect
-                                           : shell.visualEffect.mode === "nebula" ? nebulaEffect : analysisEffect
+                            readonly property bool stageActive: visible && visualScene.visible && shell.player.index >= 0
+                            readonly property bool analysisActive: stageActive && Window.window !== null
+                                && Window.window.visible && Window.window.visibility !== Window.Minimized
+                                && Qt.application.state !== Qt.ApplicationSuspended
+                                && Qt.application.state !== Qt.ApplicationHidden
+                            // Exactly one analysis mode is allowed, including during fades.
+                            Binding {
+                                target: shell.player
+                                property: "liveAnalysisMode"
+                                value: !visualStack.analysisActive ? 0
+                                    : shell.visualEffect.mode === "waterfall" ? 1
+                                    : shell.visualEffect.mode === "vectorscope" ? 2 : 0
+                                restoreMode: Binding.RestoreBindingOrValue
+                            }
+                            Component {
+                                id: spectrumEffect
+                                Visualizer { player: shell.player; bars: true }
+                            }
+                            Component {
+                                id: waveformEffect
+                                Visualizer { player: shell.player; bars: false }
+                            }
                             Component {
                                 id: orbitEffect
-                                IntegratedEffect {
-                                    player: shell.player
-                                    mode: "orbit"
-                                    logoColor: shell.logoColor
-                                }
+                                IntegratedEffect { player: shell.player; mode: "orbit"; logoColor: shell.logoColor }
+                            }
+                            Component {
+                                id: waterfallEffect
+                                AnalysisEffect { player: shell.player; mode: "waterfall" }
+                            }
+                            Component {
+                                id: vectorscopeEffect
+                                AnalysisEffect { player: shell.player; mode: "vectorscope" }
                             }
                             Component {
                                 id: nebulaEffect
                                 NebulaSphere { player: shell.player }
                             }
-                            Component {
-                                id: analysisEffect
-                                AnalysisEffect {
-                                    player: shell.player
-                                    mode: shell.visualEffect.mode || "waterfall"
-                                }
-                            }
-                        }
-                        Loader {
-                            id: visualPlugin
-                            anchors.fill: parent
-                            active: visualScene.visible && shell.player.index >= 0
-                            readonly property url entry: shell.visualEffect.entry || ""
-
-                            function reload() {
-                                if (entry.toString() !== source.toString())
-                                    setSource(entry, { player: shell.player })
-                            }
-
-                            onEntryChanged: reload()
-                            Component.onCompleted: reload()
-                            onStatusChanged: {
-                                if (status === Loader.Error) {
-                                    Qt.callLater(function() {
-                                        if (visualPlugin.status === Loader.Error)
-                                            preferences.visualizationId = "builtin:spectrum"
-                                    })
+                            Repeater {
+                                // Each mode has its own instance while transitioning.
+                                // Outgoing built-ins freeze their final painted frame.
+                                model: shell.visualizations
+                                delegate: Loader {
+                                    id: visualLayer
+                                    required property var modelData
+                                    readonly property bool selected: visualStack.stageActive && shell.visualEffect.key === modelData.key
+                                    readonly property bool builtin: modelData.key.indexOf("builtin:") === 0
+                                    objectName: "visualLayer:" + modelData.key
+                                    anchors.fill: parent
+                                    z: selected ? 1 : 0
+                                    opacity: selected ? 1 : 0
+                                    Behavior on opacity {
+                                        enabled: Constants.smoothVisuals && visualStack.stageActive
+                                        NumberAnimation { duration: Constants.visualFadeDuration; easing.type: Easing.InOutCubic }
+                                    }
+                                    active: visualStack.stageActive && (selected || opacity > 0.001)
+                                    visible: active
+                                    sourceComponent: !builtin ? null
+                                        : modelData.key === "builtin:spectrum" ? spectrumEffect
+                                        : modelData.key === "builtin:waveform" ? waveformEffect
+                                        : modelData.key === "builtin:orbit" ? orbitEffect
+                                        : modelData.key === "builtin:waterfall" ? waterfallEffect
+                                        : modelData.key === "builtin:vectorscope" ? vectorscopeEffect : nebulaEffect
+                                    onActiveChanged: if (active && !builtin && !source.toString())
+                                        setSource(modelData.entry, {player: shell.player})
+                                    Binding {
+                                        target: visualLayer.item
+                                        property: "inputActive"
+                                        value: visualLayer.selected
+                                        when: visualLayer.builtin && visualLayer.item !== null
+                                        restoreMode: Binding.RestoreNone
+                                    }
+                                    onStatusChanged: {
+                                        if (status === Loader.Error && selected)
+                                            Qt.callLater(function() {
+                                                if (visualLayer.status === Loader.Error && visualLayer.selected)
+                                                    preferences.visualizationId = "builtin:spectrum"
+                                            })
+                                    }
                                 }
                             }
                         }
@@ -1590,6 +1622,69 @@ Item {
                             }
                             Switch { text: qsTr("Light theme"); checked: !Constants.isDark; onToggled: preferences.lightTheme = checked }
                             Switch { text: qsTr("Reduce motion"); checked: preferences.reduceMotion; onToggled: preferences.reduceMotion = checked }
+                            Label {
+                                text: qsTr("Visualizer motion")
+                                font.weight: Font.DemiBold
+                                Layout.topMargin: 8
+                            }
+                            Switch {
+                                text: qsTr("Smooth visualizers")
+                                checked: Constants.visualSmoothing
+                                onToggled: Constants.visualSmoothing = checked
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                wrapMode: Text.WordWrap
+                                color: Constants.textSecondary
+                                text: Constants.reduceMotion ? qsTr("Reduce motion overrides visual smoothing.")
+                                    : qsTr("Smooth audio response and crossfade visualizer changes. Does not affect sound.")
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                enabled: Constants.smoothVisuals
+                                Label { text: qsTr("Attack"); Layout.fillWidth: true }
+                                Label { text: Constants.visualAttackMs + " ms"; color: Constants.textSecondary }
+                            }
+                            Slider {
+                                Layout.fillWidth: true
+                                enabled: Constants.smoothVisuals
+                                from: 15; to: 300; stepSize: 5
+                                value: Constants.visualAttackMs
+                                Accessible.name: qsTr("Visualizer rise time")
+                                onMoved: Constants.visualAttackMs = Math.round(value)
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                enabled: Constants.smoothVisuals
+                                Label { text: qsTr("Release"); Layout.fillWidth: true }
+                                Label { text: Constants.visualReleaseMs + " ms"; color: Constants.textSecondary }
+                            }
+                            Slider {
+                                Layout.fillWidth: true
+                                enabled: Constants.smoothVisuals
+                                from: 50; to: 1200; stepSize: 10
+                                value: Constants.visualReleaseMs
+                                Accessible.name: qsTr("Visualizer fall time")
+                                onMoved: Constants.visualReleaseMs = Math.round(value)
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                enabled: Constants.smoothVisuals
+                                Label { text: qsTr("Mode crossfade"); Layout.fillWidth: true }
+                                Label { text: Constants.visualTransitionMs + " ms"; color: Constants.textSecondary }
+                            }
+                            Slider {
+                                Layout.fillWidth: true
+                                enabled: Constants.smoothVisuals
+                                from: 0; to: 1200; stepSize: 20
+                                value: Constants.visualTransitionMs
+                                Accessible.name: qsTr("Visualizer transition duration")
+                                onMoved: Constants.visualTransitionMs = Math.round(value)
+                            }
+                            ThemeButton {
+                                text: qsTr("Reset motion settings")
+                                onClicked: Constants.resetVisualMotion()
+                            }
                             Label {
                                 text: qsTr("Theme color")
                                 font.weight: Font.DemiBold
