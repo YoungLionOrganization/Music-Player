@@ -13,7 +13,9 @@ Canvas {
     readonly property int longitudeCount: highDetail ? 48 : 28
     readonly property var mesh: createMesh(latitudeCount, longitudeCount)
     readonly property int vertexCount: mesh.vertices.length
-    readonly property var dust: createDust(highDetail ? 144 : 48)
+    readonly property int particleCount: highDetail ? 144 : 48
+    readonly property int edgeCount: mesh.edges.length
+    readonly property var dust: createDust(particleCount)
     readonly property int renderInterval: Constants.reduceMotion ? 50 : 33
     readonly property bool plotActive: inputActive && visible && Window.window !== null
         && Window.window.visible && Window.window.visibility !== Window.Minimized

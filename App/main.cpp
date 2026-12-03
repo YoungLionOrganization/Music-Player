@@ -330,7 +330,40 @@ int main(int argc, char **argv)
         if (spectrum->property("active").toBool() || !waveform->property("active").toBool()
             || std::abs(waveform->property("opacity").toDouble() - 1) > 0.001)
             ok = false;
+        auto *scopeView = shell->findChild<QObject *>("waveformVisualizer");
+        if (!scopeView || scopeView->property("scopeFrameInterval").toInt() != 33) {
+            qCritical() << "Waveform rendering budget failed";
+            ok = false;
+        }
+        theme->setProperty("reduceMotion", true);
+        if (scopeView && scopeView->property("scopeFrameInterval").toInt() != 50)
+            ok = false;
+        theme->setProperty("reduceMotion", false);
         theme->setProperty("visualSmoothing", false);
+        shell->setProperty("visualizationId", "builtin:nebula");
+        settle(80);
+        auto *sphere = shell->findChild<QObject *>("nebulaSphere");
+        if (!sphere) {
+            qCritical() << "Nebula Sphere failed to load";
+            return 1;
+        }
+        const bool detailed = sphere->property("highDetail").toBool();
+        if (sphere->property("vertexCount").toInt() != (detailed ? 914 : 310)
+            || sphere->property("edgeCount").toInt() != (detailed ? 2736 : 784)
+            || sphere->property("particleCount").toInt() != (detailed ? 144 : 48)
+            || sphere->property("renderInterval").toInt() != 33) {
+            qCritical() << "Nebula geometry or frame budget failed";
+            ok = false;
+        }
+        theme->setProperty("reduceMotion", true);
+        settle(50);
+        if (sphere->property("vertexCount").toInt() != 310
+            || sphere->property("particleCount").toInt() != 48
+            || sphere->property("renderInterval").toInt() != 50) {
+            qCritical() << "Nebula reduced motion budget failed";
+            ok = false;
+        }
+        theme->setProperty("reduceMotion", false);
         shell->setProperty("visualizationId", "builtin:orbit");
         settle(50);
         auto *orbit = layer("orbit");

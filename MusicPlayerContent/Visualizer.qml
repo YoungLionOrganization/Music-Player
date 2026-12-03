@@ -3,6 +3,7 @@ import MusicPlayer
 
 Canvas {
     id: canvas
+    objectName: bars ? "spectrumVisualizer" : "waveformVisualizer"
     required property var player
     property bool bars: true
     property real waveformGain: 1
