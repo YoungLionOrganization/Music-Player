@@ -9,6 +9,8 @@
 #include <QSettings>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QEventLoop>
+#include <QTimer>
 
 namespace {
 bool check(bool condition, const char *message)
@@ -91,6 +93,21 @@ int main(int argc, char **argv)
         && !player.playing(), "Load playlist failed");
     ok &= check(player.appendPlaylist("top only") && player.queueSize() == 3, "Append playlist failed");
     ok &= check(player.updatePlaylist("Album") && player.playlistTracks("Album").size() == 3, "Update playlist failed");
+
+    QEventLoop waitForScan;
+    QString asyncName;
+    const auto connection = QObject::connect(&player, &Player::folderPlaylistCreated, &waitForScan,
+        [&](const QString &name) {
+            asyncName = name;
+            waitForScan.quit();
+        });
+    player.createFolderPlaylistAsync("Background folder", folder, true);
+    ok &= check(player.playlistBusy(), "Background scan did not publish busy state");
+    QTimer::singleShot(5000, &waitForScan, &QEventLoop::quit);
+    waitForScan.exec();
+    QObject::disconnect(connection);
+    ok &= check(!player.playlistBusy() && asyncName == "Background folder"
+        && player.playlistTracks(asyncName) == folderItems, "Background folder scan failed");
 
     // Import relative paths, UTF-8, duplicate entries, and remote streams.
     QFile m3u(data.filePath("sample.m3u8"));
