@@ -14,7 +14,7 @@
 [![CMake](https://img.shields.io/badge/build-CMake-064F8C?logo=cmake&logoColor=white)](https://cmake.org/)
 [![Open issues](https://img.shields.io/github/issues/YoungLionOrganization/Music-Player)](https://github.com/YoungLionOrganization/Music-Player/issues)
 
-Play local audio files and direct HTTP(S) streams in a Qt Quick Material player. Organize your music in a searchable folder library, save queues as playlists, and choose from four built-in visualizers driven by the playing audio.
+Play local audio files and direct HTTP(S) streams in a Qt Quick Material player. Organize your music in a searchable folder library, save queues or entire folders as playlists, import M3U/M3U8/PLS files, and choose from four built-in visualizers driven by the playing audio.
 
 ## Installation
 
@@ -379,7 +379,7 @@ OBS, AUR, AppImage, public Flathub and the mobile/desktop app stores are not cur
 ## Play music and try extensions
 
 - Open **Add music** to select files, scan a folder, or enter a stream URL. Select an item in the queue to play it.
-- Save the active queue from **Add music → Playlists**, then append it in a later session.
+- Open **Add music → Playlists** to create a playlist from the current queue or an entire local folder, import M3U/M3U8/PLS files, preview tracks, play or append a playlist, rename, update, export or delete it. Folder scans include subfolders by default. See [playlist guide](docs/playlists.md).
 - Under **Settings → Appearance**, choose a custom logo color or use the active theme color.
 - Open **Settings**, load `examples/compact/manifest.json` from a release archive or `plugins/compact/manifest.json` from a source checkout, and choose **Compact** while music plays. Use **Return to YoungLion** or **Ctrl+Shift+R** to switch back.
 - Open the visualizer selector beside **Now playing** to choose **Spectrum**, **Waveform**, **Orbit**, or **Waterfall**. Orbit arranges the frequency bands around a circle. Waterfall shows recent frequency activity over time.
