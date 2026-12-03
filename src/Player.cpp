@@ -425,8 +425,19 @@ QString Player::importPlaylist(const QString &name, const QUrl &file)
         } else if (scheme.match(entry).hasMatch()) {
             url = QUrl(entry, QUrl::StrictMode);
         } else {
-            const QString path = QDir::fromNativeSeparators(entry);
+            QString path = QDir::fromNativeSeparators(entry);
+#ifndef Q_OS_WIN
+            // Preserve real Unix filenames containing backslashes. For moved
+            // playlists, also understand Windows-style relative separators.
+            if (!QFileInfo::exists(base.absoluteFilePath(path)) && path.contains('\\'))
+                path.replace('\\', '/');
+#endif
             url = QUrl::fromLocalFile(QDir::cleanPath(base.absoluteFilePath(path)));
+        }
+        if (url.isLocalFile()) {
+            const QString canonical = QFileInfo(url.toLocalFile()).canonicalFilePath();
+            if (!canonical.isEmpty())
+                url = QUrl::fromLocalFile(canonical);
         }
         if (supported(url))
             tracks.append(url);
@@ -455,7 +466,8 @@ bool Player::exportPlaylist(const QString &name, const QUrl &file)
         QString line = url.toString(QUrl::FullyEncoded);
         if (url.isLocalFile()) {
             QString relative = base.relativeFilePath(url.toLocalFile());
-            if (relative.startsWith('#'))
+            if (relative.startsWith('#')
+                || QRegularExpression(QStringLiteral("^[A-Za-z][A-Za-z0-9+.-]*:")).match(relative).hasMatch())
                 relative.prepend("./");
             // A URL escapes newlines and other characters that cannot occur in a line-based path.
             if (!relative.contains('\n') && !relative.contains('\r') && relative == relative.trimmed()
