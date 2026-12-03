@@ -1,4 +1,5 @@
 import QtQuick
+import MusicPlayer
 
 Canvas {
     id: canvas
@@ -7,6 +8,10 @@ Canvas {
     Connections {
         target: canvas.player
         function onAudioChanged() { if (canvas.visible) canvas.requestPaint() }
+    }
+    Connections {
+        target: Constants
+        function onPaletteRevisionChanged() { if (canvas.visible) canvas.requestPaint() }
     }
     onVisibleChanged: if (visible) requestPaint()
     onWidthChanged: requestPaint()
@@ -24,7 +29,7 @@ Canvas {
             const angle = i * Math.PI / 16
             const amplitude = Math.sqrt(samples[i] || 0)
             const end = radius * (1.1 + amplitude)
-            ctx.strokeStyle = Qt.hsla(0.08 + 0.07 * amplitude, 0.8, 0.48 + 0.15 * amplitude, 1)
+            ctx.strokeStyle = Constants.mix(Constants.spectrumBase, Constants.spectrumTip, Math.min(1, amplitude))
             ctx.beginPath()
             ctx.moveTo(Math.cos(angle) * radius, Math.sin(angle) * radius)
             ctx.lineTo(Math.cos(angle) * end, Math.sin(angle) * end)
