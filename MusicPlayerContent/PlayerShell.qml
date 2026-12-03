@@ -44,6 +44,7 @@ Item {
                 shell.selectedPlaylist = ""
         }
         function onFolderPlaylistCreated(name) { shell.playlistCreated(name) }
+        function onLibraryScanFinished(success) { shell.playlistResult(success, qsTr("Music library updated")) }
     }
     readonly property bool compactBrowsing: compact && (section !== 0 || settingsOpen) && !expanded
 
@@ -822,7 +823,7 @@ Item {
                     y: addMusic.height
                     ThemeMenuItem { text: qsTr("Add files to queue…"); icon.source: shell.artwork("file-audio"); onTriggered: openTracks.open() }
                     ThemeMenuItem { text: qsTr("Add files to library…"); icon.source: shell.artwork("music"); onTriggered: addLibraryFiles.open() }
-                    ThemeMenuItem { text: qsTr("Scan a folder…"); icon.source: shell.artwork("folder-open"); onTriggered: openFolder.open() }
+                    ThemeMenuItem { text: qsTr("Scan a folder…"); enabled: !shell.player.libraryBusy; icon.source: shell.artwork("folder-open"); onTriggered: openFolder.open() }
                     ThemeMenuItem { text: qsTr("Add a stream…"); onTriggered: streamDialog.open() }
                     MenuSeparator {}
                     ThemeMenuItem { text: qsTr("Playlists…"); icon.source: shell.artwork("playlist"); onTriggered: shell.openPlaylist("") }
@@ -1210,10 +1211,18 @@ Item {
                         ArtworkButton {
                             display: AbstractButton.IconOnly
                             text: qsTr("Scan folder")
+                            enabled: !shell.player.libraryBusy
                             icon.source: shell.artwork("folder-open")
                             Accessible.name: text
                             onClicked: openFolder.open()
                         }
+                    }
+
+                    ProgressBar {
+                        visible: shell.browserSection === 2 && !shell.settingsOpen && shell.player.libraryBusy
+                        indeterminate: true
+                        Layout.fillWidth: true
+                        Accessible.name: qsTr("Scanning music library")
                     }
 
                     Item {
@@ -1352,6 +1361,7 @@ Item {
                                 Layout.fillWidth: true
                                 horizontalAlignment: Text.AlignHCenter
                                 text: shell.browserSection === 1 ? qsTr("Your queue is empty")
+                                    : shell.player.libraryBusy ? qsTr("Scanning music library…")
                                     : search.text.trim() ? qsTr("No matching tracks") : qsTr("Your library is empty")
                                 font.weight: Font.DemiBold
                                 wrapMode: Text.WordWrap
@@ -1361,6 +1371,7 @@ Item {
                                 KeyNavigation.up: search.visible ? search : (queueTab.visible ? queueTab : addMusic)
                                 KeyNavigation.down: shell.transportAction
                                 Layout.alignment: Qt.AlignHCenter
+                                enabled: shell.browserSection === 1 || search.text.trim().length > 0 || !shell.player.libraryBusy
                                 text: shell.browserSection === 1 ? qsTr("Open audio files")
                                     : search.text.trim() ? qsTr("Clear search") : qsTr("Scan a folder")
                                 onClicked: {

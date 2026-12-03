@@ -873,6 +873,15 @@ bool Player::addLibraryTracks(const QVariantList &urls)
     }
     if (tracks.isEmpty())
         return playlistError(tr("Select accessible local music files."));
+    return storeLibraryTracks(tracks);
+}
+
+bool Player::storeLibraryTracks(const QList<QUrl> &tracks)
+{
+    if (!m_libraryDb.isOpen())
+        return playlistError(tr("The music library is unavailable."));
+    if (tracks.isEmpty())
+        return playlistError(tr("No supported audio files were found."));
     if (!m_libraryDb.transaction())
         return playlistError(m_libraryDb.lastError().text());
     QSqlQuery insert(m_libraryDb);
@@ -900,27 +909,35 @@ bool Player::addLibraryTracks(const QVariantList &urls)
 
 void Player::scanFolder(const QUrl &folder)
 {
-    if (!folder.isLocalFile() || !m_libraryDb.isOpen())
+    if (m_libraryBusy)
         return;
-
-    if (!m_libraryDb.transaction())
+    if (!m_libraryDb.isOpen() || !folder.isLocalFile() || !QFileInfo(folder.toLocalFile()).isDir()) {
+        playlistError(tr("Select an accessible local music folder and ensure the library is available."));
+        emit libraryScanFinished(false);
         return;
-    QSqlQuery insert(m_libraryDb);
-    insert.prepare("INSERT OR IGNORE INTO tracks (url, title) VALUES (?, ?)");
-    for (const auto &url : folderTracks(folder, true)) {
-        insert.bindValue(0, url.toString(QUrl::FullyEncoded));
-        insert.bindValue(1, labelFor(url));
-        if (!insert.exec()) {
-            m_libraryDb.rollback();
-            m_error = insert.lastError().text();
-            emit stateChanged();
-            return;
-        }
     }
-    if (m_libraryDb.commit())
-        refreshLibrary();
-    else
-        m_libraryDb.rollback();
+
+    m_libraryBusy = true;
+    emit libraryBusyChanged();
+    auto promise = std::make_shared<QPromise<QList<QUrl>>>();
+    auto *watcher = new QFutureWatcher<QList<QUrl>>(this);
+    connect(watcher, &QFutureWatcher<QList<QUrl>>::finished, this, [this, watcher] {
+        const auto future = watcher->future();
+        const auto tracks = future.resultCount() > 0 ? future.result() : QList<QUrl>();
+        watcher->deleteLater();
+        // Keep SQLite access on its owning thread. Only enumeration and
+        // path resolution run in the worker.
+        const bool success = storeLibraryTracks(tracks);
+        m_libraryBusy = false;
+        emit libraryBusyChanged();
+        emit libraryScanFinished(success);
+    });
+    promise->start();
+    watcher->setFuture(promise->future());
+    QThreadPool::globalInstance()->start([promise, folder] {
+        promise->addResult(folderTracks(folder, true));
+        promise->finish();
+    });
 }
 
 void Player::refreshLibrary()

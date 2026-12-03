@@ -126,6 +126,20 @@ int main(int argc, char **argv)
     ok &= check(!player.playlistBusy() && asyncName == "Background folder"
         && player.playlistTracks(asyncName) == folderItems, "Background folder scan failed");
 
+    QEventLoop waitForLibrary;
+    bool libraryScanSucceeded = false;
+    const auto libraryConnection = QObject::connect(&player, &Player::libraryScanFinished, &waitForLibrary,
+        [&](bool success) {
+            libraryScanSucceeded = success;
+            waitForLibrary.quit();
+        });
+    player.scanFolder(folder);
+    ok &= check(player.libraryBusy(), "Library scan did not publish busy state");
+    QTimer::singleShot(5000, &waitForLibrary, &QEventLoop::quit);
+    waitForLibrary.exec();
+    QObject::disconnect(libraryConnection);
+    ok &= check(libraryScanSucceeded && !player.libraryBusy()
+        && player.library().size() == 2, "Asynchronous library scan failed");
     // Import relative paths, UTF-8, duplicate entries, and remote streams.
     QFile m3u(data.filePath("sample.m3u8"));
     if (!m3u.open(QIODevice::WriteOnly))

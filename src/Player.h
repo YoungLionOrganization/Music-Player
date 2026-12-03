@@ -21,6 +21,7 @@ class Player final : public QObject
     Q_PROPERTY(QVariantList playlistSummaries READ playlistSummaries NOTIFY playlistsChanged)
     Q_PROPERTY(bool playlistBusy READ playlistBusy NOTIFY playlistBusyChanged)
     Q_PROPERTY(QVariantList library READ library NOTIFY libraryChanged)
+    Q_PROPERTY(bool libraryBusy READ libraryBusy NOTIFY libraryBusyChanged)
     Q_PROPERTY(QString title READ title NOTIFY stateChanged)
     Q_PROPERTY(QString error READ error NOTIFY stateChanged)
     Q_PROPERTY(int index READ index NOTIFY stateChanged)
@@ -53,6 +54,7 @@ public:
     QVariantList playlistSummaries() const;
     bool playlistBusy() const { return m_playlistBusy; }
     QVariantList library() const { return m_library; }
+    bool libraryBusy() const { return m_libraryBusy; }
     QString title() const;
     QString error() const { return m_error; }
     int index() const { return m_index; }
@@ -125,6 +127,8 @@ public:
 signals:
     void queueChanged();
     void libraryChanged();
+    void libraryBusyChanged();
+    void libraryScanFinished(bool success);
     void playlistsChanged();
     void playlistBusyChanged();
     void folderPlaylistCreated(const QString &name);
@@ -137,6 +141,7 @@ signals:
 private:
     void select(int index);
     void refreshLibrary();
+    bool storeLibraryTracks(const QList<QUrl> &tracks);
     bool playlistError(const QString &message);
     bool storePlaylist(const QString &name, const QList<QUrl> &tracks, bool overwrite, bool allowEmpty = false);
     QList<QUrl> readPlaylist(const QString &name) const;
@@ -196,4 +201,5 @@ private:
     int m_repeat = 0;
     bool m_shuffle = false;
     bool m_playlistBusy = false;
+    bool m_libraryBusy = false;
 };
