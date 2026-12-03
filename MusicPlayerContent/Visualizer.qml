@@ -51,6 +51,7 @@ Canvas {
         const barWidth = step * 0.66
         const gradient = ctx.createLinearGradient(0, bottom, 0, top)
         gradient.addColorStop(0, Constants.spectrumBase)
+        gradient.addColorStop(0.55, Constants.spectrumMiddle)
         gradient.addColorStop(1, Constants.spectrumTip)
         ctx.fillStyle = gradient
 
@@ -113,19 +114,27 @@ Canvas {
         }
         ctx.lineTo(x, y)
 
+        const lineGradient = ctx.createLinearGradient(left, 0, left + plotWidth, 0)
+        lineGradient.addColorStop(0, Constants.spectrumBase)
+        lineGradient.addColorStop(0.55, Constants.spectrumMiddle)
+        lineGradient.addColorStop(1, Constants.spectrumTip)
         ctx.lineCap = "round"
         ctx.lineJoin = "round"
         ctx.lineWidth = 6
-        ctx.strokeStyle = Constants.withAlpha(Constants.accent, 0.16)
+        ctx.strokeStyle = Constants.withAlpha(Constants.spectrumMiddle, 0.18)
         ctx.stroke()
         ctx.lineWidth = 2
-        ctx.strokeStyle = Constants.accent
+        ctx.strokeStyle = lineGradient
         ctx.stroke()
 
         ctx.lineTo(left + plotWidth, center)
         ctx.lineTo(left, center)
         ctx.closePath()
-        ctx.fillStyle = Constants.withAlpha(Constants.accent, 0.13)
+        const areaGradient = ctx.createLinearGradient(left, 0, left + plotWidth, 0)
+        areaGradient.addColorStop(0, Constants.withAlpha(Constants.spectrumBase, 0.12))
+        areaGradient.addColorStop(0.55, Constants.withAlpha(Constants.spectrumMiddle, 0.16))
+        areaGradient.addColorStop(1, Constants.withAlpha(Constants.spectrumTip, 0.12))
+        ctx.fillStyle = areaGradient
         ctx.fill()
     }
 
