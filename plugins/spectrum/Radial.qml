@@ -29,7 +29,7 @@ Canvas {
             const angle = i * Math.PI / 16
             const amplitude = Math.sqrt(samples[i] || 0)
             const end = radius * (1.1 + amplitude)
-            ctx.strokeStyle = Constants.mix(Constants.spectrumBase, Constants.spectrumTip, Math.min(1, amplitude))
+            ctx.strokeStyle = Constants.visualizerGradient(amplitude)
             ctx.beginPath()
             ctx.moveTo(Math.cos(angle) * radius, Math.sin(angle) * radius)
             ctx.lineTo(Math.cos(angle) * end, Math.sin(angle) * end)
