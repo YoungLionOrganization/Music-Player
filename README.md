@@ -35,6 +35,7 @@ sudo snap install younglion-music-player
 **Fedora 43 — COPR:**
 
 ```bash
+sudo dnf install -y dnf5-plugins
 sudo dnf copr enable younglion/stable
 sudo dnf install younglion-music-player
 ```
@@ -44,6 +45,7 @@ sudo dnf install younglion-music-player
 **Ubuntu 26.04 — Launchpad PPA:** source version `0.2.0-1~resolute1` accepted. Check the [PPA package list](https://launchpad.net/~younglion/+archive/ubuntu/stable/+packages) for published binaries for your architecture before using these commands:
 
 ```bash
+sudo apt install -y software-properties-common
 sudo add-apt-repository ppa:younglion/stable
 sudo apt update
 sudo apt install younglion-music-player
@@ -70,7 +72,7 @@ Replace `FILE` with the downloaded filename. Verify release files using the [SHA
 
 ### Other installation methods — automatic downloads and signed repositories
 
-Expand the relevant section for copy-and-paste commands. These commands download required files automatically. The private repositories are pinned to v0.2.0, not rolling repositories. Linux command blocks use Bash; Fish users can enter `bash` first. Install the needed tools (`curl`, `gpg`, `jq`, `openssl` and the relevant package manager) before use.
+Expand the relevant section for copy-and-paste commands. These commands download required files automatically. The shared repository URLs currently route to signed v0.2.0 snapshots; merging future applications into shared indexes is not yet automated. Linux command blocks use Bash; Fish users can enter `bash` first. Install the needed tools (`curl`, `gpg`, `jq`, `openssl` and the relevant package manager) before use.
 
 <details>
 <summary>Arch / CachyOS / EndeavourOS — signed Pacman package and repository</summary>
@@ -92,7 +94,7 @@ Expand the relevant section for copy-and-paste commands. These commands download
   sudo pacman-key --lsign-key "$fpr"
   curl -fsSLO "$repo/$pkg"
   curl -fsSLO "$repo/$pkg.sig"
-  sudo pacman-key --verify "$pkg.sig" "$pkg"
+  sudo pacman-key --verify "$pkg.sig"
   sudo pacman -U "$pkg"
 )
 ```
@@ -101,7 +103,7 @@ Expand the relevant section for copy-and-paste commands. These commands download
 ```ini
 [younglion]
 SigLevel = Required DatabaseRequired
-Server = https://packages.younglion.xyz/younglion-music-player/releases/v0.2.0/extended/47043892917-1/arch/$arch
+Server = https://packages.younglion.xyz/pacman/stable/$arch
 ```
 ```bash
 sudo pacman -Syu younglion-music-player
@@ -133,6 +135,8 @@ The native DEB targets Debian 13. Ubuntu/Mint users should prefer Snap or Flatpa
   curl -fsSLO "$base/younglion-music-player-v0.2.0-SHA256SUMS.txt"
   grep -F "  $pkg" younglion-music-player-v0.2.0-SHA256SUMS.txt | sha256sum -c -
   chmod 755 "$tmp"
+  chmod 644 "$pkg"
+  sudo apt update
   sudo apt install "./$pkg"
 )
 ```
@@ -141,15 +145,15 @@ The native DEB targets Debian 13. Ubuntu/Mint users should prefer Snap or Flatpa
 ```bash
 (
   set -e
-  repo=$(curl -fsSL 'https://packages.younglion.xyz/younglion-music-player/releases/v0.2.0/distribution.json' | jq -er .apt)
+  repo='https://packages.younglion.xyz/apt/stable'
   tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
   curl -fsSL "$repo/signing-key.asc" -o "$tmp/key.asc"
   fpr=$(gpg --batch --show-keys --with-colons "$tmp/key.asc" | awk -F: '$1=="fpr" {print $10; exit}')
   test "$fpr" = B7069B53B4EE2F34A4CBBD656BAF75861AD05483
   sudo install -d -m 755 /etc/apt/keyrings
-  gpg --batch --dearmor < "$tmp/key.asc" | sudo tee /etc/apt/keyrings/younglion-music-player.gpg >/dev/null
-  sudo chmod 644 /etc/apt/keyrings/younglion-music-player.gpg
-  printf 'deb [signed-by=/etc/apt/keyrings/younglion-music-player.gpg] %s stable main\n' "$repo" | sudo tee /etc/apt/sources.list.d/younglion-music-player.list
+  gpg --batch --dearmor < "$tmp/key.asc" | sudo tee /etc/apt/keyrings/younglion.gpg >/dev/null
+  sudo chmod 644 /etc/apt/keyrings/younglion.gpg
+  printf 'deb [signed-by=/etc/apt/keyrings/younglion.gpg] %s stable main\n' "$repo" | sudo tee /etc/apt/sources.list.d/younglion.list
   sudo apt update
   sudo apt install younglion-music-player
 )
@@ -186,13 +190,13 @@ The native DEB targets Debian 13. Ubuntu/Mint users should prefer Snap or Flatpa
 (
   set -e
   case "$(uname -m)" in x86_64|aarch64) arch=$(uname -m);; *) echo 'Unsupported architecture'; exit 1;; esac
-  repo=$(curl -fsSL 'https://packages.younglion.xyz/younglion-music-player/releases/v0.2.0/distribution.json' | jq -er .rpm)
+  repo='https://packages.younglion.xyz/rpm/stable'
   tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
   curl -fsSL "$repo/signing-key.asc" -o "$tmp/key.asc"
   fpr=$(gpg --batch --show-keys --with-colons "$tmp/key.asc" | awk -F: '$1=="fpr" {print $10; exit}')
   test "$fpr" = 5F05EB6B428FE767F420FBD7D288F06305DA19D0
-  sudo install -D -m 644 "$tmp/key.asc" /etc/pki/rpm-gpg/RPM-GPG-KEY-younglion-music-player
-  printf '[younglion-music-player]\nname=YoungLion Music Player\nbaseurl=%s/%s/\nenabled=1\ngpgcheck=1\nrepo_gpgcheck=1\ngpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-younglion-music-player\n' "${repo%/}" "$arch" | sudo tee /etc/yum.repos.d/younglion-music-player.repo
+  sudo install -D -m 644 "$tmp/key.asc" /etc/pki/rpm-gpg/RPM-GPG-KEY-younglion
+  printf '[younglion]\nname=YoungLion\nbaseurl=%s/%s/\nenabled=1\ngpgcheck=1\nrepo_gpgcheck=1\ngpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-younglion\n' "${repo%/}" "$arch" | sudo tee /etc/yum.repos.d/younglion.repo
   sudo dnf install younglion-music-player
 )
 ```
@@ -230,7 +234,7 @@ Fedora 43 is the native build target; compatibility with other RPM distributions
 
 **Repository (optional):** after importing the trusted RSA key above:
 ```bash
-repo='https://packages.younglion.xyz/younglion-music-player/releases/v0.2.0/extended/47043892917-1/alpine'
+repo='https://packages.younglion.xyz/apk/stable'
 grep -Fxq "$repo" /etc/apk/repositories || printf '%s\n' "$repo" | sudo tee -a /etc/apk/repositories
 sudo apk update
 sudo apk add younglion-music-player
@@ -249,14 +253,14 @@ Install Flatpak on your distribution first. The application is not yet confirmed
 ```bash
 (
   set -e
-  repo='https://packages.younglion.xyz/younglion-music-player/releases/v0.2.0/extended/47043892917-1/flatpak'
+  repo='https://packages.younglion.xyz/flatpak/stable'
   tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
   curl -fsSL "$repo/younglion.gpg" -o "$tmp/key.gpg"
   fpr=$(gpg --batch --show-keys --with-colons "$tmp/key.gpg" | awk -F: '$1=="fpr" {print $10; exit}')
   test "$fpr" = D1747A3E4949B763D7012C3C480B2C5A038020D8
   flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
-  flatpak remote-add --user --if-not-exists --gpg-import="$tmp/key.gpg" younglion-music-player-v020 "$repo"
-  flatpak install --user younglion-music-player-v020 xyz.younglion.musicplayer
+  flatpak remote-add --user --if-not-exists --gpg-import="$tmp/key.gpg" younglion "$repo"
+  flatpak install --user younglion xyz.younglion.musicplayer
 )
 ```
 ```bash
