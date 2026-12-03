@@ -844,14 +844,27 @@ Item {
         }
 
         RowLayout {
+            id: workspace
             Layout.fillWidth: true
             Layout.fillHeight: true
-            spacing: 16
+            readonly property bool splitWorkspace: !shell.compact && !shell.expanded
+            property real sceneReveal: splitWorkspace && shell.showingPlaylists ? 0 : 1
+            readonly property real normalBrowserWidth: Math.min(shell.width * 0.43, 510)
+            readonly property real desktopBrowserWidth: Math.max(0, width - sceneReveal * Math.max(0, width - normalBrowserWidth))
+            spacing: splitWorkspace ? 16 * sceneReveal : 0
+            Behavior on sceneReveal {
+                enabled: workspace.splitWorkspace && !Constants.reduceMotion
+                NumberAnimation { duration: 320; easing.type: Easing.InOutCubic }
+            }
 
             Rectangle {
                 id: visualScene
                 objectName: "visualSceneSurface"
-                visible: !shell.compactBrowsing && !shell.showingPlaylists
+                visible: workspace.splitWorkspace ? workspace.sceneReveal > 0.001 : !shell.compactBrowsing
+                enabled: !shell.showingPlaylists || shell.expanded
+                opacity: workspace.splitWorkspace ? workspace.sceneReveal : 1
+                clip: true
+                Layout.minimumWidth: 0
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 radius: 18
@@ -862,6 +875,9 @@ Item {
                     anchors.fill: parent
                     anchors.margins: shell.shortViewport ? 10 : shell.compact ? 14 : 24
                     spacing: 8
+                    // Keep the contents readable as the clipped scene contracts.
+                    anchors.rightMargin: Math.min(shell.shortViewport ? 10 : shell.compact ? 14 : 24, Math.max(0, visualScene.width / 4))
+                    anchors.leftMargin: anchors.rightMargin
 
                     RowLayout {
                         Layout.fillWidth: true
@@ -1031,8 +1047,10 @@ Item {
                 objectName: "libraryBrowser"
                 visible: !shell.expanded && (!shell.compact || shell.compactBrowsing)
                 Layout.fillHeight: true
-                Layout.fillWidth: shell.compact || shell.showingPlaylists
-                Layout.preferredWidth: shell.compact || shell.showingPlaylists ? -1 : Math.min(shell.width * 0.43, 510)
+                Layout.fillWidth: !workspace.splitWorkspace
+                Layout.minimumWidth: workspace.splitWorkspace ? workspace.desktopBrowserWidth : 0
+                Layout.maximumWidth: workspace.splitWorkspace ? workspace.desktopBrowserWidth : Infinity
+                Layout.preferredWidth: workspace.splitWorkspace ? workspace.desktopBrowserWidth : -1
                 padding: shell.shortViewport ? 8 : 12
 
                 background: Rectangle {
@@ -1304,6 +1322,7 @@ Item {
                     Item {
                         id: playlistPage
                         visible: shell.showingPlaylists
+                        opacity: workspace.splitWorkspace ? 1 - workspace.sceneReveal * 0.35 : 1
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         readonly property bool split: width >= 680
