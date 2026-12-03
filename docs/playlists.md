@@ -13,7 +13,7 @@ Open **Add music → Playlists** in the default player shell. The playlist manag
 
 The scan includes common audio extensions such as MP3, FLAC, OGG/OGA, Opus, WAV, M4A, AAC, WMA, AIFF, ALAC, MKA, AC3, APE and WavPack. Extensions are matched case-insensitively. Tracks are ordered by path; symbolic links are not followed and duplicate canonical paths are excluded. Actual playback depends on the installed multimedia backend and codecs.
 
-A folder playlist is a snapshot, not a live synchronized folder. Creating it does not replace the active queue, copy music, or delete files. Android document-provider folders and playlist files represented by content URIs are not currently supported by the playlist manager; it requires accessible local paths. Large folders may take time to enumerate.
+A folder playlist is a snapshot, not a live synchronized folder. Creating it does not replace the active queue, copy music, or delete files. Android document-provider folders and playlist files represented by content URIs are not currently supported by the playlist manager; it requires accessible local paths. Folder creation scans in the background with an indeterminate progress indicator. Large folders may take time to enumerate, but playback and the interface remain available.
 
 ## Manage saved playlists
 
