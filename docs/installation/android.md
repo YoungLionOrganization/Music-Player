@@ -6,11 +6,13 @@ The release contains four signed APK variants for Android. No Google Play public
 
 **File:** Download the signed APK matching your device: [ARM64 (most modern phones and tablets)](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-android-arm64-v8a.apk), [ARM32](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-android-armeabi-v7a.apk), [x86](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-android-x86.apk), or [x86_64](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-android-x86_64.apk). Open it using Android's package installer and authorize installation from that source if prompted.
 
-**ADB (automatic download from a computer):** Install Android platform-tools, enable USB debugging on your own device, connect it and authorize the computer. Run in Bash on Linux/macOS (or WSL with working ADB device access):
+**ADB (automatic download from a computer):** Install Android platform-tools, enable USB debugging on your own device, connect it and authorize the computer. Paste the complete block into Fish, Bash or Zsh on Linux/macOS (or WSL with working ADB device access):
 ```bash
-abi=$(adb shell getprop ro.product.cpu.abi | tr -d '\r')
-case "$abi" in arm64-v8a|armeabi-v7a|x86|x86_64) ;; *) echo "Unsupported ABI: $abi"; exit 1;; esac
-curl -fL "https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-android-$abi.apk" -o /tmp/younglion-music-player.apk && adb install -r /tmp/younglion-music-player.apk
+bash -euo pipefail -c '
+  abi=$(adb shell getprop ro.product.cpu.abi | tr -d "\r")
+  case "$abi" in arm64-v8a|armeabi-v7a|x86|x86_64) ;; *) echo "Unsupported ABI: $abi"; exit 1;; esac
+  curl -fL "https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-android-$abi.apk" -o /tmp/younglion-music-player.apk && adb install -r /tmp/younglion-music-player.apk
+'
 ```
 
 Google Play, Microsoft Store and the Apple App Store are not currently confirmed distribution channels. iOS/iPadOS is not supported by this release.
