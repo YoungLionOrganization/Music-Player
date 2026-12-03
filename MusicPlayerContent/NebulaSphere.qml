@@ -119,7 +119,7 @@ Canvas {
         settling = moving || audioEnergy !== targetEnergy
         if (signalActive && !Constants.reduceMotion) {
             angle = (angle + dt * (0.22 + bass * 0.48)) % (2 * Math.PI)
-            phase = (phase + dt * (0.9 + treble * 1.7)) % (2 * Math.PI)
+            phase = (phase + dt * (0.9 + treble * 1.7)) % (20 * Math.PI)
         }
         requestPaint()
     }
@@ -177,8 +177,9 @@ Canvas {
             const band = (1 - p.v) * 31
             const first = Math.floor(band), fraction = band - first
             const level = levels[first] * (1 - fraction) + levels[Math.min(31, first + 1)] * fraction
-            const wave = 0.5 + 0.5 * Math.sin(4 * p.u + p.v * 10 - time)
-            const ripple = Math.sin(p.u * 7 - p.v * 13 + time * 1.6) * treble * 0.035
+            const poleFade = Math.sin(Math.PI * p.v)
+            const wave = 0.5 + 0.5 * Math.sin(4 * p.u + p.v * 10 - time) * poleFade
+            const ripple = Math.sin(p.u * 7 - p.v * 13 + time * 1.6) * treble * 0.035 * poleFade
             const deform = 1 + motion * (bass * 0.11 + level * (0.035 + wave * 0.15) + ripple)
             const x = p.x * deform, y = p.y * deform, z = p.z * deform
             const rx = x * c + z * s, rz = z * c - x * s
