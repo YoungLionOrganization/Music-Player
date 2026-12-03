@@ -1,0 +1,310 @@
+import QtQuick
+import MusicPlayer
+
+Item {
+    id: view
+    required property var player
+    required property string mode
+    readonly property bool waterfall: mode === "waterfall"
+    readonly property int bandCount: 96
+    readonly property int historyLimit: 128
+    readonly property int paletteLevels: 64
+    readonly property bool activePlot: visible && Window.window !== null
+        && Window.window.visible && Window.window.visibility !== Window.Minimized
+        && Qt.application.state !== Qt.ApplicationSuspended
+        && Qt.application.state !== Qt.ApplicationHidden
+    property var history: []
+    property int historyHead: 0
+    property int historyCount: 0
+    property double lastSequence: -1
+    property double generation: -1
+    property real maximumHz: 16000
+    property real intervalSeconds: 0.04
+    property var stereoFrames: []
+    property var stereo: ({})
+    property bool dirty: false
+    readonly property bool showLabels: width >= 280 && height >= 140
+    readonly property real leftInset: showLabels ? 48 : 4
+    readonly property real topInset: showLabels ? 23 : 4
+    readonly property real rightInset: showLabels ? 38 : 4
+    readonly property real bottomInset: showLabels ? 23 : 4
+    readonly property real plotWidth: Math.max(1, width - leftInset - rightInset)
+    readonly property real plotHeight: Math.max(1, height - topInset - bottomInset)
+    readonly property var heatPalette: Array.from({length: paletteLevels + 1}, (_, i) => {
+        const t = i / paletteLevels
+        return t < 0.25 ? Constants.mix(Constants.surfaceSunken, Constants.spectrumBase, t / 0.25)
+                        : Constants.visualizerGradient((t - 0.25) / 0.75)
+    })
+
+    function reset() {
+        history = []
+        historyHead = historyCount = 0
+        lastSequence = generation = -1
+        stereoFrames = []
+        stereo = ({})
+        dirty = true
+    }
+
+    function collect() {
+        if (!activePlot)
+            return
+        if (waterfall) {
+            const frame = player.spectrogramFrame
+            if (frame.generation === undefined) {
+                reset()
+                return
+            }
+            if (generation !== Number(frame.generation)) {
+                reset()
+                generation = Number(frame.generation)
+            }
+            maximumHz = Number(frame.maximumHz) || 16000
+            intervalSeconds = Number(frame.interval) || 0.04
+            const rows = frame.rows || []
+            const sequence = Number(frame.sequence)
+            if (!rows.length || sequence === lastSequence)
+                return
+            if (lastSequence >= 0 && sequence - lastSequence !== rows.length) {
+                // Do not join data across a skipped or hidden interval.
+                history = []
+                historyHead = historyCount = 0
+            }
+            for (const row of rows) {
+                if (row.length !== bandCount)
+                    continue
+                const levels = new Uint8Array(bandCount)
+                for (let i = 0; i < bandCount; ++i)
+                    levels[i] = Math.round(Math.max(0, Math.min(1, (Number(row[i]) + 80) / 80)) * paletteLevels)
+                history[historyHead] = levels
+                historyHead = (historyHead + 1) % historyLimit
+                historyCount = Math.min(historyLimit, historyCount + 1)
+            }
+            lastSequence = sequence
+        } else {
+            stereo = player.stereoFrame
+            if (!stereo.hasSignal) {
+                stereoFrames = []
+            } else {
+                stereoFrames.push(stereo)
+                if (stereoFrames.length > 4)
+                    stereoFrames.shift()
+            }
+        }
+        dirty = true
+    }
+
+    onModeChanged: { reset(); collect() }
+    onActivePlotChanged: {
+        if (activePlot) {
+            reset()
+            collect()
+        }
+    }
+    Component.onCompleted: collect()
+
+    Connections {
+        target: view.player
+        function onAudioChanged() { view.collect() }
+    }
+    Connections {
+        target: Constants
+        function onPaletteRevisionChanged() {
+            heat.requestPaint()
+            overlay.requestPaint()
+        }
+        function onReduceMotionChanged() {
+            if (Constants.reduceMotion && view.stereoFrames.length > 1)
+                view.stereoFrames = [view.stereoFrames[view.stereoFrames.length - 1]]
+            overlay.requestPaint()
+        }
+    }
+    Timer {
+        interval: Constants.reduceMotion ? 50 : 40
+        repeat: false
+        running: view.activePlot && view.dirty
+        onTriggered: {
+            view.dirty = false
+            if (view.waterfall)
+                heat.requestPaint()
+            overlay.requestPaint()
+        }
+    }
+
+    // Render the heatmap at its data resolution, not the screen resolution.
+    // Scaling the resulting texture avoids thousands of large fill operations.
+    Canvas {
+        id: heat
+        visible: view.waterfall
+        x: view.leftInset
+        y: view.topInset
+        width: view.historyLimit
+        height: view.bandCount
+        smooth: false
+        transform: Scale {
+            origin.x: 0
+            origin.y: 0
+            xScale: view.plotWidth / heat.width
+            yScale: view.plotHeight / heat.height
+        }
+        onPaint: {
+            const ctx = getContext("2d")
+            ctx.reset()
+            ctx.fillStyle = Constants.surfaceSunken
+            ctx.fillRect(0, 0, width, height)
+            const oldest = (view.historyHead + view.historyLimit - view.historyCount) % view.historyLimit
+            for (let column = 0; column < view.historyCount; ++column) {
+                const row = view.history[(oldest + column) % view.historyLimit]
+                const x = view.historyLimit - view.historyCount + column
+                let first = 0
+                while (first < view.bandCount) {
+                    const level = row[first]
+                    let end = first + 1
+                    while (end < view.bandCount && row[end] === level)
+                        ++end
+                    if (level > 0) {
+                        ctx.fillStyle = view.heatPalette[level]
+                        ctx.fillRect(x, view.bandCount - end, 1, end - first)
+                    }
+                    first = end
+                }
+            }
+        }
+    }
+
+    Canvas {
+        id: overlay
+        anchors.fill: parent
+        onWidthChanged: requestPaint()
+        onHeightChanged: requestPaint()
+        onPaint: {
+            const ctx = getContext("2d")
+            ctx.reset()
+            ctx.clearRect(0, 0, width, height)
+            if (width < 20 || height < 20)
+                return
+            if (view.waterfall)
+                view.drawWaterfallAxes(ctx)
+            else
+                view.drawStereo(ctx)
+        }
+    }
+
+    function drawWaterfallAxes(ctx) {
+        const x = leftInset, y = topInset, w = plotWidth, h = plotHeight
+        ctx.strokeStyle = Constants.borderSubtle
+        ctx.lineWidth = 1
+        ctx.strokeRect(x, y, w, h)
+        if (!showLabels)
+            return
+        ctx.font = "11px sans-serif"
+        ctx.textBaseline = "middle"
+        ctx.textAlign = "left"
+        ctx.fillStyle = Constants.textSecondary
+        ctx.fillText(qsTr("WATERFALL · LOG FFT"), x, 10)
+        ctx.textAlign = "right"
+        const frequencies = h < 190 ? [40, 200, 1000, 5000, 16000] : [40, 100, 250, 500, 1000, 2000, 5000, 10000, 16000]
+        for (const frequency of frequencies) {
+            if (frequency > maximumHz)
+                continue
+            const fy = y + h * (1 - Math.log(frequency / 40) / Math.log(maximumHz / 40))
+            ctx.fillStyle = Constants.textSecondary
+            ctx.fillText(frequency >= 1000 ? (frequency / 1000) + "k" : String(frequency), x - 5, fy)
+            ctx.strokeStyle = Constants.withAlpha(Constants.textPrimary, 0.10)
+            ctx.beginPath(); ctx.moveTo(x, fy); ctx.lineTo(x + w, fy); ctx.stroke()
+        }
+        ctx.textBaseline = "top"
+        ctx.textAlign = "left"
+        ctx.fillText("−" + (historyLimit * intervalSeconds).toFixed(1) + " s", x, y + h + 4)
+        ctx.textAlign = "center"
+        ctx.fillText("−" + (historyLimit * intervalSeconds / 2).toFixed(1), x + w / 2, y + h + 4)
+        ctx.textAlign = "right"
+        ctx.fillText(qsTr("Now"), x + w, y + h + 4)
+        const legendX = x + w + 7
+        const legend = ctx.createLinearGradient(0, y + h, 0, y)
+        legend.addColorStop(0, Constants.surfaceSunken)
+        legend.addColorStop(0.25, Constants.spectrumBase)
+        legend.addColorStop(0.6625, Constants.spectrumMiddle)
+        legend.addColorStop(1, Constants.spectrumTip)
+        ctx.fillStyle = legend
+        ctx.fillRect(legendX, y, 7, h)
+        ctx.fillStyle = Constants.textSecondary
+        ctx.textAlign = "left"
+        ctx.textBaseline = "middle"
+        ctx.fillText("0", legendX + 10, y + 5)
+        ctx.fillText("−40", legendX + 10, y + h / 2)
+        ctx.fillText("−80", legendX + 10, y + h - 5)
+        ctx.textAlign = "right"
+        ctx.fillText("dBFS", width - 3, 10)
+    }
+
+    function drawStereo(ctx) {
+        const labels = showLabels
+        const size = Math.max(1, Math.min(width - (labels ? 44 : 8), height - (labels ? 66 : 8)))
+        const radius = size * 0.46
+        const cx = width / 2, cy = labels ? (height - 24) / 2 : height / 2
+        ctx.lineWidth = 1
+        ctx.strokeStyle = Constants.withAlpha(Constants.borderStrong, 0.55)
+        for (const r of [radius * 0.5, radius]) {
+            ctx.beginPath(); ctx.arc(cx, cy, r, 0, 2 * Math.PI); ctx.stroke()
+        }
+        ctx.beginPath()
+        ctx.moveTo(cx - radius, cy); ctx.lineTo(cx + radius, cy)
+        ctx.moveTo(cx, cy - radius); ctx.lineTo(cx, cy + radius)
+        const d = radius / Math.sqrt(2)
+        ctx.moveTo(cx - d, cy - d); ctx.lineTo(cx + d, cy + d)
+        ctx.moveTo(cx - d, cy + d); ctx.lineTo(cx + d, cy - d)
+        ctx.stroke()
+        const gradient = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius)
+        gradient.addColorStop(0, Constants.spectrumTip)
+        gradient.addColorStop(0.55, Constants.spectrumMiddle)
+        gradient.addColorStop(1, Constants.spectrumBase)
+        ctx.strokeStyle = gradient
+        ctx.lineCap = "round"
+        ctx.lineJoin = "round"
+        const frames = Constants.reduceMotion ? stereoFrames.slice(-1) : stereoFrames
+        for (let i = 0; i < frames.length; ++i) {
+            const frame = frames[i], side = frame.side || [], mid = frame.mid || []
+            const count = Math.min(side.length, mid.length)
+            if (count < 2)
+                continue
+            ctx.globalAlpha = (i + 1) / frames.length * 0.86
+            ctx.lineWidth = i === frames.length - 1 ? 1.6 : 1
+            ctx.beginPath()
+            ctx.moveTo(cx + side[0] * radius, cy - mid[0] * radius)
+            for (let j = 1; j < count; ++j)
+                ctx.lineTo(cx + side[j] * radius, cy - mid[j] * radius)
+            ctx.stroke()
+        }
+        ctx.globalAlpha = 1
+        if (!labels)
+            return
+        ctx.font = "11px sans-serif"
+        ctx.textBaseline = "middle"
+        ctx.fillStyle = Constants.textSecondary
+        ctx.textAlign = "center"
+        ctx.fillText(qsTr("MONO / MID"), cx, cy - radius - 10)
+        ctx.fillText(qsTr("SIDE"), cx - radius - 12, cy)
+        ctx.fillText(qsTr("SIDE"), cx + radius + 12, cy)
+        ctx.textAlign = "left"
+        ctx.fillText(qsTr("VECTORSCOPE") + (stereo.mono ? " · " + qsTr("Mono input") : ""), 8, 10)
+        const barX = 18, barY = height - 21, barW = width - 36
+        const correlation = Number(stereo.correlation) || 0
+        ctx.fillStyle = Constants.surfaceRaised
+        ctx.fillRect(barX, barY, barW, 4)
+        ctx.fillStyle = Constants.borderStrong
+        ctx.fillRect(barX + barW / 2, barY - 2, 1, 8)
+        if (stereo.correlationValid) {
+            ctx.fillStyle = correlation < 0 ? Constants.warning : Constants.spectrumMiddle
+            ctx.fillRect(barX + (correlation + 1) * barW / 2 - 2, barY - 3, 4, 10)
+        }
+        ctx.fillStyle = Constants.textSecondary
+        ctx.textAlign = "left"; ctx.fillText("−1", barX, height - 7)
+        ctx.textAlign = "center"; ctx.fillText(qsTr("Correlation") + " " + (stereo.correlationValid ? correlation.toFixed(2) : "—"), width / 2, height - 7)
+        ctx.textAlign = "right"; ctx.fillText("+1", width - barX, height - 7)
+        if (width >= 430) {
+            const db = v => Number(v) > 0.0001 ? (20 * Math.log10(Number(v))).toFixed(1) : "−∞"
+            ctx.textAlign = "right"
+            ctx.fillText("L " + db(stereo.leftPeak) + " / R " + db(stereo.rightPeak) + " dBFS", width - 8, 10)
+        }
+    }
+}

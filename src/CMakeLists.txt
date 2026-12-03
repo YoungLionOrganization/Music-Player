@@ -29,7 +29,7 @@ target_link_libraries(MusicPlayerApp PRIVATE Qt6::Quick Qt6::QuickControls2 Qt6:
 set(branding "${app_root}/MusicPlayer/Constants.qml")
 set_source_files_properties("${branding}" PROPERTIES QT_QML_SINGLETON_TYPE TRUE QT_RESOURCE_ALIAS Constants.qml)
 set(qml_files "${branding}")
-foreach(component App PlayerShell Visualizer IntegratedEffect)
+foreach(component App PlayerShell Visualizer IntegratedEffect AnalysisEffect)
     set(file "${app_root}/MusicPlayerContent/${component}.qml")
     set_source_files_properties("${file}" PROPERTIES QT_RESOURCE_ALIAS "${component}.qml")
     list(APPEND qml_files "${file}")

@@ -112,7 +112,8 @@ Item {
         { key: "builtin:spectrum", name: qsTr("Spectrum") },
         { key: "builtin:waveform", name: qsTr("Waveform") },
         { key: "builtin:orbit", name: qsTr("Orbit"), mode: "orbit" },
-        { key: "builtin:waterfall", name: qsTr("Waterfall"), mode: "waterfall" }
+        { key: "builtin:waterfall", name: qsTr("Waterfall"), mode: "waterfall" },
+        { key: "builtin:vectorscope", name: qsTr("Vectorscope"), mode: "vectorscope" }
     ].concat(plugins.items.filter(item => item.kind === "visualizer").map(item => ({
         key: "plugin:" + item.id,
         name: item.name,
@@ -1011,10 +1012,21 @@ Item {
                         Loader {
                             anchors.fill: parent
                             active: visualScene.visible && shell.player.index >= 0 && !!shell.visualEffect.mode
-                            sourceComponent: IntegratedEffect {
-                                player: shell.player
-                                mode: shell.visualEffect.mode || ""
-                                logoColor: shell.logoColor
+                            sourceComponent: shell.visualEffect.mode === "orbit" ? orbitEffect : analysisEffect
+                            Component {
+                                id: orbitEffect
+                                IntegratedEffect {
+                                    player: shell.player
+                                    mode: "orbit"
+                                    logoColor: shell.logoColor
+                                }
+                            }
+                            Component {
+                                id: analysisEffect
+                                AnalysisEffect {
+                                    player: shell.player
+                                    mode: shell.visualEffect.mode || "waterfall"
+                                }
                             }
                         }
                         Loader {
