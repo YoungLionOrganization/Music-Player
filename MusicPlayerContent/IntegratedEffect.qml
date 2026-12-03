@@ -11,8 +11,8 @@ Canvas {
         const angle = (band + 0.5) * Math.PI / 32
         return { x: Math.sin(angle), y: Math.cos(angle) }
     })
-    readonly property var orbitColors: [Constants.borderStrong, Constants.gold600,
-                                         Constants.brandPrimary, Constants.accent]
+    readonly property var orbitColors: [Constants.orbitQuiet, Constants.orbitLow,
+                                         Constants.visualizerPrimary, Constants.spectrumTip]
     property var orbitLevels: []
     readonly property int bandCount: 32
     readonly property int historyLimit: 48
@@ -95,7 +95,7 @@ Canvas {
 
     Connections {
         target: Constants
-        function onIsDarkChanged() { if (effect.plotActive) effect.requestPaint() }
+        function onPaletteRevisionChanged() { if (effect.plotActive) effect.requestPaint() }
     }
 
     Timer {
