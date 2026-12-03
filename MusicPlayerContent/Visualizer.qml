@@ -12,6 +12,8 @@ Canvas {
     property var spectrumTarget: Array(32).fill(0)
     property var scopeDisplay: ({})
     property var scopeTarget: ({})
+    property int targetRevision: 0
+    property int displayRevision: -1
     property real scopeOpacity: 0
     property real targetOpacity: 0
     property bool moving: false
@@ -26,19 +28,31 @@ Canvas {
             requestPaint()
     }
 
-    function collect() {
+    Timer {
+        id: gapHold
+        interval: Constants.visualHoldMs
+        onTriggered: canvas.collect(true)
+    }
+    function collect(force) {
         if (!plotActive)
             return
+        const valid = player.playing && (bars ? player.spectrum.length > 0
+            : player.scopeFrame.trace && player.scopeFrame.trace.length >= 2)
+        if (!valid && !force && Constants.smoothVisuals) {
+            if (!gapHold.running) gapHold.start()
+            return
+        }
+        gapHold.stop()
         if (bars) {
             const bands = player.playing ? player.spectrum : []
             spectrumTarget = Array.from({length: 32}, (_, i) =>
                 Math.sqrt(Math.max(0, Math.min(1, Number(bands[i]) || 0))))
         } else {
             const frame = player.scopeFrame
-            const valid = player.playing && frame.trace && frame.trace.length >= 2
             targetOpacity = valid ? 1 : 0
             if (valid) {
                 scopeTarget = frame
+                ++targetRevision
                 followWaveformLevel(frame)
             }
         }
@@ -64,19 +78,22 @@ Canvas {
             // Crossfade measured scope traces, not averaged PCM samples.
             // The old trace is retained through decoder gaps and gently fades.
             scopeOpacity = Constants.visualStep(scopeOpacity, targetOpacity, dt)
-            if (scopeTarget.trace && scopeTarget !== scopeDisplay) {
+            if (scopeTarget.trace && targetRevision !== displayRevision
+                    && (!Constants.smoothVisuals || scopeMix >= 1 || !scopeDisplay.trace)) {
+                displayRevision = targetRevision;
                 if (!Constants.smoothVisuals || !scopeDisplay.trace || scopeOpacity <= 0.001) {
                     scopeDisplay = scopeTarget
+                    scopeMix = 1
                 } else {
                     previousScope = scopeDisplay
                     scopeDisplay = scopeTarget
                     scopeMix = 0
                 }
             }
-            scopeMix = Constants.visualStep(scopeMix, 1, dt)
+            scopeMix = Constants.smoothVisuals ? Math.min(1, scopeMix + dt / Math.max(0.016, Constants.visualAttackMs / 1000)) : 1
             if (scopeMix === 1)
                 previousScope = ({})
-            pending = scopeOpacity !== targetOpacity || scopeMix !== 1
+            pending = scopeOpacity !== targetOpacity || scopeMix !== 1 || targetRevision !== displayRevision && !!scopeTarget.trace
         }
         moving = pending
         updatePlot()
@@ -89,6 +106,7 @@ Canvas {
     onHeightChanged: updatePlot()
     onPlotActiveChanged: {
         lastTick = 0
+        gapHold.stop()
         if (plotActive) {
             collect()
             updatePlot()
@@ -111,7 +129,7 @@ Canvas {
     Connections {
         target: Constants
         function onPaletteRevisionChanged() { canvas.updatePlot() }
-        function onSmoothVisualsChanged() { canvas.collect() }
+        function onSmoothVisualsChanged() { canvas.collect(!Constants.smoothVisuals) }
     }
 
     function drawSpectrum(ctx, samples, left, top, plotWidth, plotHeight) {
