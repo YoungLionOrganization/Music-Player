@@ -27,4 +27,4 @@ Keep package-manager signature checks enabled. Snap Store, COPR and Launchpad us
 
 ## Release-specific repositories
 
-The [distribution index](https://packages.younglion.xyz/younglion-music-player/releases/v0.2.0/distribution.json) points to immutable APT/RPM snapshots. Arch, Alpine and Flatpak use [verified extended distribution run 47043892917](https://github.com/YoungLionOrganization/Music-Player/actions/runs/47043892917). They are pinned to a release, not rolling repositories. Consult the installation instructions for a newer release before changing repository URLs.
+Use the shared YoungLion repository URLs: `https://packages.younglion.xyz/apt/stable/`, `https://packages.younglion.xyz/rpm/stable/`, `https://packages.younglion.xyz/pacman/stable/`, `https://packages.younglion.xyz/apk/stable/` and `https://packages.younglion.xyz/flatpak/stable/`. These currently route to signed release snapshots. Do not configure an application-specific or workflow-run-specific repository address. The shared indexes are not yet automatically merged for multiple applications.
