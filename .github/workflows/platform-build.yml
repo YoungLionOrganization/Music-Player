@@ -41,8 +41,16 @@ jobs:
           persist-credentials: false
       - if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libarchive-dev libssl-dev libgl-dev libxkbcommon-dev libxcb-cursor0 ffmpeg pulseaudio
+          # A mirror may replace its index while a runner is downloading it.
+          for attempt in 1 2 3 4 5; do
+            if sudo apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update; then
+              break
+            fi
+            if [[ "$attempt" == 5 ]]; then exit 1; fi
+            sudo rm -rf /var/lib/apt/lists/partial/*
+            sleep "$((attempt * 15))"
+          done
+          sudo apt-get -o Acquire::Retries=3 install -y libarchive-dev libssl-dev libgl-dev libxkbcommon-dev libxcb-cursor0 ffmpeg pulseaudio
           pulseaudio --start --exit-idle-time=-1
           pactl load-module module-null-sink sink_name=younglion_ci
           pactl set-default-sink younglion_ci
