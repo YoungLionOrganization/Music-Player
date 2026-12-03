@@ -124,18 +124,32 @@ Player::Player(QObject *parent) : QObject(parent)
         schema.exec("CREATE TABLE IF NOT EXISTS tracks (url TEXT PRIMARY KEY, title TEXT NOT NULL)");
         refreshLibrary();
     }
-    for (const auto &stored : m_settings.value("queue").toStringList()) {
-        QUrl url(stored);
-        if (supported(url))
-            m_queue.append(url);
+    const auto storedQueue = m_settings.value("queue").toStringList();
+    const int storedIndex = m_settings.value("index", -1).toInt();
+    int restoredIndex = -1;
+    int nextAvailable = -1;
+    for (qsizetype i = 0; i < storedQueue.size(); ++i) {
+        const QUrl url(storedQueue.at(i), QUrl::StrictMode);
+        if (!supported(url))
+            continue;
+        if (i == storedIndex)
+            restoredIndex = int(m_queue.size());
+        if (nextAvailable < 0 && i >= storedIndex)
+            nextAvailable = int(m_queue.size());
+        m_queue.append(url);
     }
-    const int track = m_settings.value("index", -1).toInt();
-    if (track >= 0 && track < m_queue.size()) {
+    if (!m_queue.isEmpty()) {
+        // Filtering unsupported entries must not shift the saved selection
+        // to a different song or apply its saved seek offset to that song.
+        const int track = restoredIndex >= 0 ? restoredIndex
+            : (nextAvailable >= 0 ? nextAvailable : int(m_queue.size()) - 1);
         select(track);
-        m_resume = m_settings.value("position", 0).toLongLong();
-        if (seekable()) {
-            seek(m_resume);
-            m_resume = -1;
+        if (restoredIndex >= 0) {
+            m_resume = qMax(qint64(0), m_settings.value("position", 0).toLongLong());
+            if (seekable()) {
+                seek(m_resume);
+                m_resume = -1;
+            }
         }
     }
 }
