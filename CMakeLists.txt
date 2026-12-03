@@ -37,6 +37,15 @@ if(NOT ANDROID AND NOT IOS)
 endif()
 
 include(CTest)
+if(BUILD_TESTING AND NOT ANDROID AND NOT IOS)
+    qt_add_executable(PlayerQueueTest tests/player-queue.cpp src/Player.cpp src/Player.h)
+    target_include_directories(PlayerQueueTest PRIVATE src)
+    target_link_libraries(PlayerQueueTest PRIVATE Qt6::Gui Qt6::Multimedia Qt6::Sql)
+    add_test(NAME player-queue COMMAND PlayerQueueTest)
+    set_tests_properties(player-queue PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+        TIMEOUT 20)
+endif()
 if(BUILD_TESTING AND TARGET SpectrumExample)
     add_test(NAME plugin-startup COMMAND ${CMAKE_COMMAND}
         -DAPP=$<TARGET_FILE:MusicPlayerApp> -DNATIVE=$<TARGET_FILE:SpectrumExample>
