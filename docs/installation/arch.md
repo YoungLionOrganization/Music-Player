@@ -6,7 +6,7 @@ Native Pacman installation for x86_64. AUR publication is not confirmed. On comp
 
 ## Before installing
 
-Check `uname -m` (must be x86_64). Install tools with `sudo pacman -Syu --needed curl gnupg`. Arch is a rolling distribution; avoid partial upgrades. In Fish, enter `bash` before the multi-line command blocks.
+Check `uname -m` (must be x86_64). Install tools with `sudo pacman -Syu --needed curl gnupg`. Arch is a rolling distribution; avoid partial upgrades. Paste the entire command block directly into Fish, Bash or Zsh; it explicitly launches Bash.
 
 ## Native package and automatic download
 
@@ -14,14 +14,13 @@ Check `uname -m` (must be x86_64). Install tools with `sudo pacman -Syu --needed
 
 **Terminal (automatic download and install, no repository configuration):**
 ```bash
-(
-  set -e
-  repo='https://packages.younglion.xyz/pacman/stable/x86_64'
+bash -euo pipefail -c '
+  repo="https://packages.younglion.xyz/pacman/stable/x86_64"
   pkg=younglion-music-player-0.2.0-1-x86_64.pkg.tar.zst
-  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  tmp=$(mktemp -d); trap "rm -rf \"\$tmp\"" EXIT
   cd "$tmp"
   curl -fsSLO "$repo/pacman.asc"
-  fpr=$(gpg --batch --show-keys --with-colons pacman.asc | awk -F: '$1=="fpr" {print $10; exit}')
+  fpr=$(gpg --batch --show-keys --with-colons pacman.asc | awk -F: "\$1==\"fpr\" {print \$10; exit}")
   test "$fpr" = A005A750E87B568B0E2C04C248841845CE281138
   sudo pacman-key --add pacman.asc
   sudo pacman-key --lsign-key "$fpr"
@@ -29,7 +28,7 @@ Check `uname -m` (must be x86_64). Install tools with `sudo pacman -Syu --needed
   curl -fsSLO "$repo/$pkg.sig"
   sudo pacman-key --verify "$pkg.sig"
   sudo pacman -U "$pkg"
-)
+'
 ```
 
 **Repository (optional):** after importing the verified key, add the following section to `/etc/pacman.conf` if `[younglion]` is not already defined:
