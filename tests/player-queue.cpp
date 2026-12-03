@@ -4,6 +4,7 @@
 #include <QDebug>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QSettings>
 #include <QStandardPaths>
@@ -77,8 +78,8 @@ int main(int argc, char **argv)
     const QUrl folder = QUrl::fromLocalFile(data.filePath("music"));
     ok &= check(player.createFolderPlaylist("", folder, true) == "music", "Folder playlist default name failed");
     const auto folderItems = player.playlistTracks("music");
-    ok &= check(folderItems.size() == 2 && folderItems.value(0).toMap().value("url").toUrl() == QUrl::fromLocalFile(songA)
-        && folderItems.value(1).toMap().value("url").toUrl() == QUrl::fromLocalFile(songB), "Folder playlist ordering or filtering failed");
+    ok &= check(folderItems.size() == 2 && folderItems.value(0).toMap().value("url").toUrl() == QUrl::fromLocalFile(QFileInfo(songA).canonicalFilePath())
+        && folderItems.value(1).toMap().value("url").toUrl() == QUrl::fromLocalFile(QFileInfo(songB).canonicalFilePath()), "Folder playlist ordering or filtering failed");
     ok &= check(player.queueSize() == 0, "Folder creation modified active queue");
     ok &= check(player.createFolderPlaylist("top only", folder, false) == "top only"
         && player.playlistTracks("top only").size() == 1, "Nonrecursive folder scan failed");
@@ -100,9 +101,9 @@ int main(int argc, char **argv)
     m3u.close();
     ok &= check(player.importPlaylist("", QUrl::fromLocalFile(m3u.fileName())) == "sample", "M3U8 import failed");
     const auto imported = player.playlistTracks("sample");
-    ok &= check(imported.size() == 4 && imported.value(0).toMap().value("url").toUrl() == QUrl::fromLocalFile(songA)
+    ok &= check(imported.size() == 4 && imported.value(0).toMap().value("url").toUrl() == QUrl::fromLocalFile(QFileInfo(songA).canonicalFilePath())
         && imported.value(2).toMap().value("url").toUrl() == QUrl("https://example.org/live.mp3")
-        && imported.value(3).toMap().value("url").toUrl() == QUrl::fromLocalFile(songA), "Imported playlist entries differ");
+        && imported.value(3).toMap().value("url").toUrl() == QUrl::fromLocalFile(QFileInfo(songA).canonicalFilePath()), "Imported playlist entries differ");
     const QUrl exported = QUrl::fromLocalFile(data.filePath("exported.m3u8"));
     ok &= check(player.exportPlaylist("sample", exported), "M3U8 export failed");
     ok &= check(player.importPlaylist("roundtrip", exported) == "roundtrip"
