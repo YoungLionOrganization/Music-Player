@@ -23,7 +23,8 @@ Item {
     property int historyCount: 0
     property double lastSequence: -1
     property double generation: -1
-    property real maximumHz: 16000
+    readonly property real maximumHz: 16000
+    property real inputMaximumHz: 16000
     property real intervalSeconds: 0.04
     property var stereoFrames: []
     property var stereo: ({})
@@ -89,17 +90,16 @@ Item {
             const nextGeneration = Number(frame.generation)
             const sequence = Number(frame.sequence)
             if (generation !== nextGeneration) {
-                // A new track is a new FFT stream. Keep prior measured history
-                // only if the axes still describe it correctly; mark the break.
-                if (!Constants.smoothVisuals || Math.abs(nextHz - maximumHz) > 0.01
-                        || Math.abs(nextInterval - intervalSeconds) > 0.00001)
+                // A new track is a new FFT stream. Rows are mapped to a common
+                // frequency axis, so even a sample-rate change keeps history.
+                if (!Constants.smoothVisuals)
                     reset()
                 else
                     pendingBreak = true
                 generation = nextGeneration
                 lastSequence = -1
             }
-            maximumHz = nextHz
+            inputMaximumHz = Math.min(maximumHz, nextHz)
             intervalSeconds = nextInterval
             if (sequence === lastSequence)
                 return
@@ -114,7 +114,11 @@ Item {
                     continue
                 const levels = new Uint8Array(bandCount)
                 for (let i = 0; i < bandCount; ++i) {
-                    const level = Math.max(0, Math.min(1, (Number(row[i]) + 80) / 80))
+                    const frequency = 40 * Math.pow(maximumHz / 40, (i + 0.5) / bandCount)
+                    if (frequency > inputMaximumHz) continue
+                    const sourceBand = Math.max(0, Math.min(bandCount - 1,
+                        Math.floor(Math.log(frequency / 40) / Math.log(inputMaximumHz / 40) * bandCount)))
+                    const level = Math.max(0, Math.min(1, (Number(row[sourceBand]) + 80) / 80))
                     // Smooth color display only; never fabricate extra time slices.
                     levels[i] = Math.round(level * paletteLevels)
                 }
@@ -149,6 +153,7 @@ Item {
     onActivePlotChanged: {
         lastTick = 0
         if (activePlot) collect()
+        else scrollAnimation.stop()
     }
     Component.onCompleted: collect()
 
@@ -297,6 +302,10 @@ Item {
         ctx.textAlign = "left"
         ctx.fillStyle = Constants.textSecondary
         ctx.fillText(qsTr("WATERFALL · LOG FFT"), x, 10)
+        if (inputMaximumHz < maximumHz && w >= 260) {
+            ctx.textAlign = "center"
+            ctx.fillText(qsTr("Input limit: %1 kHz").arg((inputMaximumHz / 1000).toFixed(1)), x + w / 2, 10)
+        }
         ctx.textAlign = "right"
         const frequencies = h < 190 ? [40, 200, 1000, 5000, 16000] : [40, 100, 250, 500, 1000, 2000, 5000, 10000, 16000]
         for (const frequency of frequencies) {
