@@ -79,10 +79,31 @@ QtObject {
     function spectrumShade(fallback, amount) {
         return hasCustomAccent ? mix(accent, surface, amount) : fallback
     }
-    readonly property color spectrumBase: spectrumShade(tone(gold700, gold600), 0.32)
-    readonly property color spectrumTip: accent
-    readonly property color orbitQuiet: spectrumShade(borderStrong, 0.60)
-    readonly property color orbitLow: spectrumShade(tone(gold700, gold600), 0.30)
+    // A coordinated three-stop visualizer palette. Rotate the selected hue
+    // in opposite directions for richer gradients, without leaking Gold into
+    // a custom theme. Achromatic custom colors remain achromatic.
+    function visualHue(shift: real, lightness: real, saturationScale: real): color {
+        const hue = chosenAccent.hslHue
+        const saturation = Math.min(1, chosenAccent.hslSaturation * saturationScale)
+        return Qt.hsla(hue < 0 ? 0 : (hue + shift + 1) % 1,
+                       saturation, lightness, 1)
+    }
+    readonly property color spectrumBase: hasCustomAccent
+        ? visualHue(-0.045, isDark ? 0.40 : 0.27, 0.90)
+        : tone(gold700, gold600)
+    readonly property color spectrumMiddle: hasCustomAccent
+        ? visualHue(0, isDark ? 0.56 : 0.39, 1.05)
+        : tone(gold600, lionGold)
+    readonly property color spectrumTip: hasCustomAccent
+        ? visualHue(0.075, isDark ? 0.76 : 0.47, 0.90)
+        : tone(gold500, lionGoldBright)
+    function visualizerGradient(level: real): color {
+        const t = Math.max(0, Math.min(1, level))
+        return t <= 0.55 ? mix(spectrumBase, spectrumMiddle, t / 0.55)
+                         : mix(spectrumMiddle, spectrumTip, (t - 0.55) / 0.45)
+    }
+    readonly property color orbitQuiet: mix(surface, spectrumBase, 0.45)
+    readonly property color orbitLow: spectrumBase
     // Canvas surfaces are imperative. A single revision signal invalidates
     // every gradient and cached drawing even while playback is paused.
     readonly property string paletteRevision: effectiveTheme + ":" + customAccent
@@ -475,15 +496,15 @@ QtObject {
     readonly property color skeletonBase: paletteTone(charcoal200, charcoal800, "#E5E5E5", "#303030", 0.05, 0.05)
     readonly property color skeletonHighlight: paletteTone(charcoal100, charcoal700, "#F3F3F3", "#404040", 0.05, 0.05)
     readonly property color shimmer: paletteTone(charcoal50, charcoal600, "#FAFAFA", "#505050", 0.04, 0.04)
-    readonly property color visualizerPrimary: hasCustomAccent ? primary : tone(gold700, lionGold)
-    readonly property color visualizerSecondary: themedColor(tone(brass700, brass300), 0.18)
-    readonly property color visualizerPeak: themedColor(tone(gold800, lionGoldBright), 0.12)
-    readonly property color visualizerLow: themedColor(tone(brass700, brass400), 0.20)
-    readonly property color visualizerMid: themedColor(tone(gold700, gold400), 0)
-    readonly property color visualizerHigh: themedColor(tone(orange700, orange400), 0.30)
+    readonly property color visualizerPrimary: spectrumMiddle
+    readonly property color visualizerSecondary: spectrumBase
+    readonly property color visualizerPeak: spectrumTip
+    readonly property color visualizerLow: spectrumBase
+    readonly property color visualizerMid: spectrumMiddle
+    readonly property color visualizerHigh: spectrumTip
     readonly property color waveformInactive: paletteTone(charcoal300, charcoal600, "#B8B8B8", "#565656", 0.1, 0.1)
-    readonly property color waveformActive: primary
-    readonly property color waveformPeak: themedColor(tone(gold800, lionGoldBright), 0.12)
+    readonly property color waveformActive: spectrumMiddle
+    readonly property color waveformPeak: spectrumTip
     readonly property color lyricsCurrent: themedColor(tone(gold700, gold200), 0)
     readonly property color lyricsPast: tone(charcoal700, charcoal300)
     readonly property color lyricsFuture: tone(charcoal600, charcoal400)
