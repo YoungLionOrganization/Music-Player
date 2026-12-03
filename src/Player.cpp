@@ -34,9 +34,16 @@ QString labelFor(const QUrl &url)
 
 bool supported(const QUrl &url)
 {
+    if (!url.isValid() || url.isEmpty())
+        return false;
     const auto scheme = url.scheme();
-    return url.isLocalFile() || scheme == "content"
-        || ((scheme == "http" || scheme == "https") && !url.host().isEmpty());
+    if (url.isLocalFile())
+        return !url.toLocalFile().isEmpty() && !url.path().isEmpty();
+#ifdef Q_OS_ANDROID
+    if (scheme == "content")
+        return !url.authority().isEmpty();
+#endif
+    return (scheme == "http" || scheme == "https") && !url.host().isEmpty();
 }
 }
 
@@ -125,16 +132,26 @@ void Player::enqueue(QUrl url)
         emit stateChanged();
         return;
     }
+    m_error.clear();
     m_queue.append(url);
     if (m_index < 0)
         select(0);
+    else
+        emit stateChanged();
     emit queueChanged();
     save();
 }
 
 void Player::enqueueStream(const QString &address)
 {
-    enqueue(QUrl(address.trimmed(), QUrl::StrictMode));
+    const QUrl url(address.trimmed(), QUrl::StrictMode);
+    if (!url.isValid() || url.host().isEmpty()
+        || (url.scheme() != "http" && url.scheme() != "https")) {
+        m_error = tr("Enter a valid HTTP or HTTPS stream URL.");
+        emit stateChanged();
+        return;
+    }
+    enqueue(url);
 }
 
 QStringList Player::playlists() const
@@ -224,7 +241,13 @@ void Player::select(int index)
     m_resume = -1;
     m_error.clear();
     clearAnalysis();
-    m_media.setSource(index < 0 ? QUrl() : m_queue.at(index));
+    const QUrl source = index < 0 ? QUrl() : m_queue.at(index);
+    // QMediaPlayer ignores setSource when the URL is unchanged. A distinct
+    // queue entry pointing to the same file must still start from the beginning.
+    if (!source.isEmpty() && source == m_media.source())
+        m_media.stop();
+    else
+        m_media.setSource(source);
     emit stateChanged();
 }
 
