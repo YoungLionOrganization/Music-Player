@@ -13,6 +13,7 @@ Canvas {
     property int qualityPenalty: 0
     property int slowFrames: 0
     property real paintCost: 0
+    property int measuredFrames: 0
     readonly property int requestedDetail: Constants.reduceMotion || extent < 270 ? 2 : extent < 520 ? 3 : 4
     readonly property int detailLevel: Math.max(2, requestedDetail - qualityPenalty)
     readonly property bool highDetail: detailLevel >= 3
@@ -113,9 +114,14 @@ Canvas {
         for (let i = 0; i < count; ++i) {
             const theta = random() * 2 * Math.PI
             particles.push({angle: theta, orbit: 1.02 + random() * 0.52,
-                            flatten: 0.64 + random() * 0.36,
+                            flatten: 0.35 + random() * 0.65,
+                            inclination: random() * Math.PI * 2,
                             speed: 0.2 + random() * 0.65,
                             brightness: random(), size: 0.55 + random() * 1.25})
+        }
+        for (const p of particles) {
+            p.cosInclination = Math.cos(p.inclination)
+            p.sinInclination = Math.sin(p.inclination)
         }
         return {particles: particles, x: new Float32Array(count),
                 y: new Float32Array(count), size: new Float32Array(count),
@@ -196,6 +202,8 @@ Canvas {
         gapHold.stop()
         lastFrame = 0
         if (plotActive) {
+            slowFrames = 0
+            measuredFrames = 0
             collect()
             requestPaint()
         }
@@ -203,7 +211,7 @@ Canvas {
     onWidthChanged: if (plotActive) requestPaint()
     onHeightChanged: if (plotActive) requestPaint()
     onMeshChanged: if (plotActive) requestPaint()
-    onRequestedDetailChanged: { qualityPenalty = 0; slowFrames = 0; paintCost = 0 }
+    onRequestedDetailChanged: { qualityPenalty = 0; slowFrames = 0; paintCost = 0; measuredFrames = 0 }
     Component.onCompleted: {
         if (plotActive) {
             collect()
@@ -333,23 +341,56 @@ Canvas {
     }
 
     function drawHaze(ctx, cx, cy, radius) {
-        // A handful of soft gradients approximate layered nebula gas.
-        // No per-pixel noise, blur pass, or particle sprites.
-        const count = highDetail ? 5 : 3
+        // Overlapping elliptical clouds create diffuse blue/gold/violet
+        // gas without a texture, pixel shader, or full-screen blur.
+        const count = detailLevel === 4 ? 6 : highDetail ? 4 : 2
         const t = Constants.reduceMotion ? 0 : phase
         for (let i = 0; i < count; ++i) {
-            const a = i * 2.399963 + t * (i % 2 ? -0.09 : 0.07)
-            const drift = radius * (0.40 + 0.13 * Math.sin(a * 2 + t))
-            const x = cx + Math.cos(a) * drift, y = cy + Math.sin(a) * drift * 0.76
-            const r = radius * (0.66 + 0.12 * Math.sin(a + t) + bass * 0.12)
+            const a = i * 2.399963 + t * (i % 2 ? -0.055 : 0.045)
+            const drift = radius * (0.65 + 0.12 * Math.sin(a * 2 + t*0.3))
+            const x = cx + Math.cos(a) * drift, y = cy + Math.sin(a) * drift * 0.82
+            const r = radius * (0.72 + 0.10 * Math.sin(a + t*0.4) + bass * 0.12)
             const tint = Constants.visualizerGradient(i / Math.max(1, count - 1))
-            const haze = ctx.createRadialGradient(x, y, 0, x, y, r)
-            haze.addColorStop(0, Constants.withAlpha(tint, 0.075 + midEnergy * 0.13))
-            haze.addColorStop(0.45, Constants.withAlpha(tint, 0.040 + audioEnergy * 0.06))
+            ctx.save()
+            ctx.translate(x,y)
+            ctx.rotate(a+0.7)
+            ctx.scale(1.30,0.72)
+            const haze = ctx.createRadialGradient(0,0,0,0,0,r)
+            haze.addColorStop(0, Constants.withAlpha(tint, 0.13 + midEnergy * 0.13))
+            haze.addColorStop(0.48, Constants.withAlpha(tint, 0.065 + audioEnergy * 0.08))
             haze.addColorStop(1, Constants.withAlpha(tint, 0))
             ctx.fillStyle = haze
-            ctx.fillRect(x - r, y - r, r * 2, r * 2)
+            ctx.fillRect(-r,-r,r*2,r*2)
+            ctx.restore()
         }
+    }
+
+    function drawFilaments(ctx, cx, cy, radius) {
+        if (!highDetail)
+            return
+        // A few flowing, open wisps outside the shell. Batched strokes
+        // and a broad faint under-stroke imitate scattered light.
+        const t = Constants.reduceMotion ? 0 : phase
+        const count = detailLevel === 4 ? 6 : 3
+        ctx.beginPath()
+        for (let i=0;i<count;++i) {
+            const offset=i*2.399963+t*0.12
+            for (let j=0;j<=28;++j) {
+                const u=j/28, a=offset+u*1.85
+                const taper=Math.sin(Math.PI*u)
+                const r=radius*(1.00+0.27*u+0.12*Math.sin(a*4+t*0.7+i)*taper
+                               +audioEnergy*0.12*taper)
+                const x=cx+Math.cos(a)*r
+                const y=cy+Math.sin(a)*r*(0.82+0.10*Math.cos(i))
+                if (!j) ctx.moveTo(x,y); else ctx.lineTo(x,y)
+            }
+        }
+        ctx.strokeStyle=Constants.withAlpha(Constants.spectrumMiddle,0.045+audioEnergy*0.07)
+        ctx.lineWidth=6
+        ctx.stroke()
+        ctx.strokeStyle=Constants.withAlpha(Constants.spectrumTip,0.10+treble*0.14)
+        ctx.lineWidth=0.8
+        ctx.stroke()
     }
 
     function drawDust(ctx, cx, cy, radius, front) {
@@ -362,8 +403,10 @@ Canvas {
             if ((depth >= 0) !== front)
                 continue
             const r = radius * (p.orbit + bass * 0.085)
-            d.x[i] = cx + Math.cos(a) * r
-            d.y[i] = cy + depth * r * p.flatten
+            const ox = Math.cos(a) * r, oy = depth * r * p.flatten
+            const ci = p.cosInclination, si = p.sinInclination
+            d.x[i] = cx + ox * ci - oy * si
+            d.y[i] = cy + ox * si + oy * ci
             const brightness = p.brightness * (0.70 + 0.30 * Math.sin(t * 2 + p.angle)) + treble * 0.28
             d.size[i] = p.size * (0.75 + treble * 0.5)
             const bucket = Math.max(0, Math.min(2, Math.floor(brightness * 3)))
@@ -395,18 +438,19 @@ Canvas {
     }
 
     onPaint: {
+        const started = Date.now()
         const ctx = getContext("2d")
         ctx.reset()
         ctx.clearRect(0, 0, width, height)
         if (extent < 30)
             return
         const cx = width / 2, cy = height / 2
-        const radius = extent * 0.285
+        const radius = extent * 0.30
         const points = project(radius, cx, cy)
 
         // Theme-aware atmospheric halo and a translucent shaded core. No
         // postprocessing or external graphics engine is required.
-        const haloRadius = radius * 1.70
+        const haloRadius = radius * 1.62
         const halo = ctx.createRadialGradient(cx, cy, radius * 0.45, cx, cy, haloRadius)
         halo.addColorStop(0, Constants.withAlpha(Constants.spectrumMiddle, 0))
         halo.addColorStop(0.43, Constants.withAlpha(Constants.spectrumBase, 0.12 + audioEnergy * 0.16))
@@ -418,17 +462,18 @@ Canvas {
         ctx.fill()
 
         drawHaze(ctx, cx, cy, radius)
+        drawFilaments(ctx, cx, cy, radius)
         drawDust(ctx, cx, cy, radius, false)
         drawMesh(ctx, points, false)
-        const coreRadius = radius * (0.77 + bass * 0.15)
+        const coreRadius = radius * (1.04 + bass * 0.10)
         const whiteHot = Constants.mix(Constants.spectrumTip,
                                       Constants.isDark ? Constants.white : Constants.spectrumMiddle, 0.62)
         const core = ctx.createRadialGradient(cx - radius * 0.13, cy - radius * 0.18, 0,
                                                cx, cy, coreRadius)
-        core.addColorStop(0, Constants.withAlpha(whiteHot, 0.62 + audioEnergy * 0.30))
-        core.addColorStop(0.20, Constants.withAlpha(Constants.spectrumTip, 0.34 + bass * 0.35))
-        core.addColorStop(0.50, Constants.withAlpha(Constants.spectrumMiddle, 0.18 + audioEnergy * 0.22))
-        core.addColorStop(0.80, Constants.withAlpha(Constants.spectrumBase, 0.10))
+        core.addColorStop(0, Constants.withAlpha(whiteHot, 0.27 + audioEnergy * 0.15))
+        core.addColorStop(0.20, Constants.withAlpha(Constants.spectrumTip, 0.24 + bass * 0.16))
+        core.addColorStop(0.50, Constants.withAlpha(Constants.spectrumMiddle, 0.18 + audioEnergy * 0.16))
+        core.addColorStop(0.80, Constants.withAlpha(Constants.spectrumBase, 0.12))
         core.addColorStop(1, Constants.withAlpha(Constants.spectrumBase, 0))
         ctx.fillStyle = core
         ctx.fillRect(cx - coreRadius, cy - coreRadius, coreRadius * 2, coreRadius * 2)
@@ -436,5 +481,25 @@ Canvas {
         drawMesh(ctx, points, true)
         drawParticles(ctx, points, radius)
         drawDust(ctx, cx, cy, radius, true)
+
+        // Measure CPU-side painting/submission only, not GPU presentation.
+        // Adapt after sustained overruns, and defer mesh replacement until
+        // the current paint callback has completed.
+        if (plotActive && signalActive && detailLevel > 2 && !Constants.reduceMotion) {
+            const elapsed = Date.now() - started
+            paintCost = measuredFrames ? paintCost * 0.90 + elapsed * 0.10 : elapsed
+            ++measuredFrames
+            if (measuredFrames > 12) {
+                slowFrames = paintCost > renderInterval * 0.72 ? slowFrames + 1 : Math.max(0,slowFrames-2)
+                if (slowFrames >= 16) {
+                    slowFrames = 0
+                    measuredFrames = 0
+                    Qt.callLater(function() {
+                        if (sphere.plotActive && sphere.detailLevel > 2)
+                            ++sphere.qualityPenalty
+                    })
+                }
+            }
+        }
     }
 }
