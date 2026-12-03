@@ -1,5 +1,7 @@
 # Build and publish releases
 
+For end-user installation, see the [platform installation guides](installation/README.md), including package-manager commands, direct downloads, signing-key verification and troubleshooting. This document is intended for release maintainers.
+
 **CI** checks release metadata and runs the desktop matrix on pushes and pull requests. **Build Release Artifacts** stages desktop archives, native Linux packages, macOS disk images, and signed Android APKs, archives the source, and generates SHA-256 checksums. **Publish Release** pins the candidate to the current main commit, verifies CI and the artifact allowlist, then checks uploaded assets before publishing the draft.
 
 1. Update `releases/release.json` with the next `MAJOR.MINOR.PATCH` release and add its notes. Update the asset allowlist when the build matrix changes.
