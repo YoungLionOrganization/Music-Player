@@ -41,10 +41,10 @@ public:
     }
 
 private:
+    static constexpr double pi = 3.14159265358979323846;
     int hop() const { return std::max(1, m_rate / rowsPerSecond); }
     Row transform()
     {
-        constexpr double pi = 3.14159265358979323846;
         // Precompute window and bit reversal once for the fixed FFT size.
         static const auto window = [] {
             std::array<double, fftSize> w{};
