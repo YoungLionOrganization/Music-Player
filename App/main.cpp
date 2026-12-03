@@ -327,7 +327,7 @@ int main(int argc, char **argv)
         shell->setProperty("visualizationId", "builtin:spectrum");
         auto stage = std::make_shared<int>(0);
         QObject::connect(&player, &Player::audioChanged, &app, [&, shell, stage] {
-            if (*stage >= 3)
+            if (*stage >= 4)
                 return;
             const auto bands = player.spectrum();
             if (!player.playing() || bands.size() != 32 || player.position() <= 0)
@@ -368,13 +368,26 @@ int main(int argc, char **argv)
                 });
                 return;
             }
-            const auto stereo = player.stereoFrame();
-            if (player.liveAnalysisMode() != 2 || !stereo.value("hasSignal").toBool()
-                || stereo.value("side").toList().size() < 2
-                || !stereo.value("correlationValid").toBool()
-                || std::abs(stereo.value("correlation").toDouble() - 1) > 0.01)
+            if (*stage == 2) {
+                const auto stereo = player.stereoFrame();
+                if (player.liveAnalysisMode() != 2 || !stereo.value("hasSignal").toBool()
+                    || stereo.value("side").toList().size() < 2
+                    || !stereo.value("correlationValid").toBool()
+                    || std::abs(stereo.value("correlation").toDouble() - 1) > 0.01)
+                    return;
+                *stage = 3;
+                QTimer::singleShot(0, &app, [shell] {
+                    shell->setProperty("visualizationId", "builtin:nebula");
+                });
                 return;
-            *stage = 3;
+            }
+            auto *nebula = shell->findChild<QObject *>("nebulaSphere");
+            if (!nebula || player.liveAnalysisMode() != 0
+                || !nebula->property("plotActive").toBool()
+                || nebula->property("vertexCount").toInt() < 300
+                || nebula->property("audioEnergy").toDouble() <= 0.01)
+                return;
+            *stage = 4;
             QTimer::singleShot(0, &app, [&, shell] {
                 shell->setProperty("visualizationId", "builtin:spectrum");
                 const auto entry = plugins.items().constLast().toMap().value("entry").toUrl();
