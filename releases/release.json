@@ -1,10 +1,10 @@
 {
   "name": "younglion-music-player",
-  "version": "0.2.0",
-  "tag": "v0.2.0",
-  "title": "YoungLion Music Player v0.2.0",
+  "version": "0.2.1",
+  "tag": "v0.2.1",
+  "title": "YoungLion Music Player v0.2.1",
   "branch": "main",
-  "notes": "notes/v0.2.0.md",
+  "notes": "notes/v0.2.1.md",
   "prerelease": false,
   "publishers": [
     "Cavanshirpro"
