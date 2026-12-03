@@ -6,6 +6,8 @@
 #include <QSettings>
 #include <QSqlDatabase>
 #include <QVariantList>
+#include <QVariantMap>
+#include "WaveformScope.h"
 
 class Player final : public QObject
 {
@@ -24,6 +26,7 @@ class Player final : public QObject
     Q_PROPERTY(qint64 duration READ duration NOTIFY positionChanged)
     Q_PROPERTY(qreal volume READ volume WRITE setVolume NOTIFY stateChanged)
     Q_PROPERTY(QVariantList waveform READ waveform NOTIFY audioChanged)
+    Q_PROPERTY(QVariantMap scopeFrame READ scopeFrame NOTIFY audioChanged)
     Q_PROPERTY(QVariantList spectrum READ spectrum NOTIFY audioChanged)
     Q_PROPERTY(bool shuffle READ shuffle WRITE setShuffle NOTIFY stateChanged)
     Q_PROPERTY(int repeat READ repeat WRITE setRepeat NOTIFY stateChanged)
@@ -49,6 +52,7 @@ public:
     qint64 duration() const { return m_media.duration(); }
     qreal volume() const { return m_audio.volume(); }
     QVariantList waveform() const { return m_waveform; }
+    QVariantMap scopeFrame() const { return m_scopeFrame; }
     QVariantList spectrum() const { return m_spectrum; }
     bool shuffle() const { return m_shuffle; }
     int repeat() const { return m_repeat; }
@@ -115,6 +119,8 @@ private:
     QList<QUrl> m_queue;
     QVariantList m_library;
     QVariantList m_waveform;
+    QVariantMap m_scopeFrame;
+    younglion::WaveformScope m_scope;
     QVariantList m_spectrum;
     QString m_error;
     qint64 m_resume = -1;

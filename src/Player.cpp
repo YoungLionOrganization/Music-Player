@@ -794,6 +794,7 @@ void Player::seek(qint64 position)
 {
     if (seekable()) {
         m_resume = -1;
+        clearAnalysis();
         m_media.setPosition(qBound(qint64(0), position, duration()));
     }
 }
@@ -837,6 +838,8 @@ void Player::save()
 void Player::clearAnalysis()
 {
     m_waveform.clear();
+    m_scope.reset();
+    m_scopeFrame.clear();
     m_spectrum.clear();
     emit audioChanged();
 }
@@ -849,7 +852,7 @@ void Player::analyze(const QAudioBuffer &buffer)
     }
     const auto format = buffer.format();
     const int frames = qMin(buffer.frameCount(), 2048);
-    if (frames < 2 || format.sampleRate() < 1)
+    if (frames < 2 || format.sampleRate() < 1 || format.channelCount() < 1 || format.bytesPerSample() < 1)
         return;
     const int channels = format.channelCount();
     const int bytes = format.bytesPerSample();
@@ -858,13 +861,43 @@ void Player::analyze(const QAudioBuffer &buffer)
     for (int frame = 0; frame < frames; ++frame) {
         float sum = 0;
         for (int channel = 0; channel < channels; ++channel)
-            sum += format.normalizedSampleValue(samples + (frame * channels + channel) * bytes);
+            sum += format.normalizedSampleValue(samples + (qsizetype(frame) * channels + channel) * bytes);
         mono[frame] = sum / channels;
     }
 
     m_waveform.clear();
     for (int i = 0; i < 96; ++i)
         m_waveform.append(mono.at(i * (frames - 1) / 95));
+
+    // Use the newest PCM samples for the scope while leaving the original
+    // spectrum window and plugin waveform contract unchanged.
+    const int scopeCount = qMin(buffer.frameCount(), younglion::WaveformScope::historyLimit);
+    if (scopeCount == frames && buffer.frameCount() == frames) {
+        m_scope.append(mono.constData(), frames, format.sampleRate());
+    } else {
+        QVector<float> recent(scopeCount);
+        const int first = buffer.frameCount() - scopeCount;
+        for (int i = 0; i < scopeCount; ++i) {
+            float sum = 0;
+            for (int channel = 0; channel < channels; ++channel)
+                sum += format.normalizedSampleValue(samples + (qsizetype(first + i) * channels + channel) * bytes);
+            recent[i] = sum / channels;
+        }
+        m_scope.append(recent.constData(), scopeCount, format.sampleRate());
+    }
+    const auto scope = m_scope.frame();
+    QVariantList lower, upper, trace;
+    lower.reserve(qsizetype(scope.points.size()));
+    upper.reserve(qsizetype(scope.points.size()));
+    trace.reserve(qsizetype(scope.points.size()));
+    for (const auto &point : scope.points) {
+        lower.append(point.minimum);
+        upper.append(point.maximum);
+        trace.append(point.mean);
+    }
+    m_scopeFrame = {{"minimum", lower}, {"maximum", upper}, {"trace", trace},
+                    {"peak", scope.peak}, {"rms", scope.rms}, {"milliseconds", scope.milliseconds},
+                    {"triggered", scope.triggered}};
 
     const double pi = std::acos(-1.0);
     for (int frame = 0; frame < frames; ++frame)
