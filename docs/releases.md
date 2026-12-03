@@ -80,7 +80,7 @@ then `flatpak install --user younglion xyz.younglion.musicplayer`.
 Existing YoungLion store targets are the fallback when repository or organization variables are not visible to the workflow:
 
 - COPR: `younglion/stable` (override with `COPR_OWNER` and `COPR_PROJECT`).
-- Launchpad: `ppa:younglion/stable` (override with `LAUNCHPAD_PPA` or `LAUNCHPAD_TEAM` and `LAUNCHPAD_PPA_STABLE`). The configured public signing fingerprint takes precedence over the established fallback.
+- Launchpad: `ppa:younglion/stable` (override with `LAUNCHPAD_PPA` or `LAUNCHPAD_TEAM` and `LAUNCHPAD_PPA_STABLE`). The configured upload-key fingerprint takes precedence; the fallback is the long key ID `17CE75CB23C3B230` observed for the Launchpad upload key, not the APT repository signing key.
 - OBS: `home:younglion/younglion-music-player` (override with `OBS_PROJECT` and `OBS_PACKAGE`).
 
 The Snap publishing step attempts noninteractive registration using `snapcraft register --yes` and checks access before upload. If registration or access still fails, register the application-specific name in the existing publisher account and ensure the exported credentials have permission for it. Do not reuse the shared `younglion` snap name for Music Player.
@@ -89,10 +89,37 @@ To retry an external channel after changing workflow code, dispatch a **new** Di
 
 A successful workflow submission is not always a public release. PPA and OBS
 builds may take longer or be rejected. Check the actual public package version
-and install it before announcing availability. A COPR project and OBS package
-must exist in the intended account; the OBS source service must follow the
-correct upstream release rather than an arbitrary main commit. Snap registration
+and install it before announcing availability. The COPR job creates the configured project if it is missing, using Fedora 43 x86_64/aarch64 chroots and the existing COPR API credentials. If the account lacks permission, publication fails rather than silently selecting another account. Snap registration
 requires a free app-specific name and permission to register and release it.
+
+### Initial OBS setup and subsequent releases
+
+The OBS job now prepares an `obs-source` artifact containing the exact release
+source tarball and an openSUSE-specific spec. A service trigger token can invoke
+a source service but cannot create a package or upload sources. For the initial
+publication, configure the intended OBS project with compatible openSUSE
+repositories, then use a source-write-capable authenticated `osc` client.
+
+Download and extract the `obs-source` artifact from the selected workflow.
+From a checkout of this repository, run (replace the final path with the
+extracted artifact directory):
+
+```sh
+bash packaging/obs/upload-source.sh home:younglion younglion-music-player 0.2.0 ./obs-source
+```
+
+The helper creates the missing package, checks out the source package, and
+commits the pinned tarball and spec. It refuses to replace an existing
+source-service or source-link package. For fully automated source publication,
+provide an authenticated noninteractive osc configuration as the repository or
+organization secret `OBS_SOURCE_CONFIG`, restricted to this repository and
+the intended OBS account. Never commit the configuration or paste it into logs.
+The workflow forwards that optional configuration to the OBS source uploader.
+Without it, the workflow uses the existing `OBS_TRIGGER_TOKEN` and requires
+an existing package with a correctly configured source service. A missing
+package remains an explicit publication failure; the source artifact is still
+available for initial setup. Successful submission is not proof that OBS has
+built or published binaries.
 
 Flathub is a distinct service from the private Flatpak repository: its initial
 submission must be made and reviewed according to Flathub's human-submission
