@@ -377,7 +377,7 @@ int main(int argc, char **argv)
         shell->setProperty("visualizationId", "builtin:spectrum");
         auto stage = std::make_shared<int>(0);
         QObject::connect(&player, &Player::audioChanged, &app, [&, shell, stage] {
-            if (*stage >= 4)
+            if (*stage >= 5)
                 return;
             const auto bands = player.spectrum();
             if (!player.playing() || bands.size() != 32 || player.position() <= 0)
@@ -437,13 +437,34 @@ int main(int argc, char **argv)
                 || nebula->property("vertexCount").toInt() < 300
                 || nebula->property("audioEnergy").toDouble() <= 0.01)
                 return;
-            *stage = 4;
+            if (*stage == 3) {
+                *stage = 4;
+                QTimer::singleShot(0, &app, [&, shell] {
+                    auto *before = shell->findChild<QObject *>("nebulaSphere");
+                    if (!before || before->property("audioEnergy").toDouble() <= 0.01) {
+                        app.exit(1);
+                        return;
+                    }
+                    const double energy = before->property("audioEnergy").toDouble();
+                    player.enqueue(QUrl::fromLocalFile(args.at(2)));
+                    player.playAt(1);
+                    auto *after = shell->findChild<QObject *>("nebulaSphere");
+                    if (before != after || !after || after->property("audioEnergy").toDouble() < energy * 0.8) {
+                        qCritical() << "Track change abruptly reset visualizer state";
+                        app.exit(1);
+                    }
+                });
+                return;
+            }
+            if (player.index() != 1)
+                return;
+            *stage = 5;
             QTimer::singleShot(0, &app, [&, shell] {
                 shell->setProperty("visualizationId", "builtin:spectrum");
                 const auto entry = plugins.items().constLast().toMap().value("entry").toUrl();
                 plugins.setShell(entry);
                 const auto *window = engine.rootObjects().constFirst();
-                const bool stillPlaying = player.playing() && player.index() == 0 && player.position() > 0;
+                const bool stillPlaying = player.playing() && player.index() == 1 && player.position() > 0;
                 const bool switched = plugins.shell() == entry && window->property("shellReady").toBool();
                 app.exit(stillPlaying && switched ? 0 : 1);
             });
