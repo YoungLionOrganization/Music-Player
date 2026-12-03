@@ -18,96 +18,62 @@ Play local audio files and direct HTTP(S) streams in a Qt Quick Material player.
 
 ## Installation
 
-Current stable release: **v0.2.0**. Choose either a downloadable package or a terminal installation that downloads the package automatically. You do not need to build the application from source for the supported binary targets.
+Latest stable release: **v0.2.0** · [All downloads](https://github.com/YoungLionOrganization/Music-Player/releases/latest) · [Detailed installation guides](docs/installation/README.md)
 
-### Quick selection
+### Quick install — Linux
 
-| Platform | Download / file installation | Install without a manual download |
-| --- | --- | --- |
-| Windows x64 / ARM64 | ZIP | PowerShell |
-| macOS Intel / Apple Silicon | DMG or ZIP | Terminal |
-| Android | Signed APK | ADB from a computer |
-| Arch Linux / CachyOS / EndeavourOS (x86_64) | Signed `.pkg.tar.zst` | Pacman / Snap / Flatpak |
-| Debian 13 (amd64 / arm64) | `.deb` | APT / direct download / Flatpak / Snap |
-| Ubuntu / Mint | `.deb` if compatible | Snap / Flatpak; Launchpad after publication |
-| Fedora 43 (x86_64 / aarch64) | `.rpm` | COPR / DNF / Flatpak |
-| Alpine 3.23 / compatible NuraOS (x86_64 / aarch64) | Signed native `.apk` | Alpine repository |
-| Other compatible Linux distributions | ZIP | Flatpak / Snap / source build |
+Choose the easiest available package manager for your system. No manual package download or YoungLion-hosted repository is required for Snap or COPR.
 
-Downloads: [all release assets](https://github.com/YoungLionOrganization/Music-Player/releases/tag/v0.2.0) · [SHA-256 checksums](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-SHA256SUMS.txt) · [signed APT/RPM repository index](https://packages.younglion.xyz/younglion-music-player/releases/v0.2.0/distribution.json).
+**Snap Store** — Linux x86_64 with Snap installed:
 
-Linux terminal blocks below use **Bash**. If your default shell is Fish (e.g. CachyOS), run `bash` first. Install `curl`, `gpg` (where required), `jq` (for APT/RPM repository setup), `openssl` (for Alpine key verification) and the relevant package manager if they are not already installed. All repository signing checks must remain enabled.
-
-### Windows
-
-**File:** Download [x64 ZIP](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-windows-x64.zip) or [ARM64 ZIP](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-windows-arm64.zip), extract it, and open `bin/MusicPlayerApp.exe`.
-
-**PowerShell (automatic download):**
-```powershell
-$arch = if ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq 'Arm64') { 'arm64' } else { 'x64' }
-$url = "https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-windows-$arch.zip"
-$zip = Join-Path $env:TEMP 'younglion-music-player-v0.2.0.zip'
-$dest = Join-Path $env:LOCALAPPDATA 'YoungLion/MusicPlayer/0.2.0'
-Invoke-WebRequest -Uri $url -OutFile $zip
-Expand-Archive -LiteralPath $zip -DestinationPath $dest -Force
-& (Join-Path $dest 'bin/MusicPlayerApp.exe')
-```
-
-### macOS
-
-**File:** Download the [Apple Silicon DMG](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-macos-arm64.dmg) or [Intel DMG](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-macos-x64.dmg), open it, and drag the app to Applications. ZIP alternatives are available for [Apple Silicon](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-macos-arm64.zip) and [Intel](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-macos-x64.zip).
-
-**Terminal (automatically download and install for the current user):**
-```bash
-(
-  set -e
-  arch=x64; [ "$(uname -m)" != arm64 ] || arch=arm64
-  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
-  curl -fL "https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-macos-$arch.zip" -o "$tmp/player.zip"
-  ditto -x -k "$tmp/player.zip" "$tmp/extracted"
-  app=$(find "$tmp/extracted" -type d -name MusicPlayerApp.app -print -quit)
-  test -n "$app"
-  mkdir -p "$HOME/Applications"
-  ditto "$app" "$HOME/Applications/MusicPlayerApp.app"
-  open "$HOME/Applications/MusicPlayerApp.app"
-)
-```
-
-The macOS build is ad-hoc signed, not Apple-notarized. Review any Gatekeeper warning rather than disabling system-wide security.
-
-### Android
-
-**File:** Download the signed APK matching your device: [ARM64 (most modern phones and tablets)](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-android-arm64-v8a.apk), [ARM32](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-android-armeabi-v7a.apk), [x86](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-android-x86.apk), or [x86_64](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-android-x86_64.apk). Open it using Android's package installer and authorize installation from that source if prompted.
-
-**ADB (automatic download from a computer):** Install Android platform-tools, enable USB debugging on your own device, connect it and authorize the computer. Run in Bash on Linux/macOS (or WSL with working ADB device access):
-```bash
-abi=$(adb shell getprop ro.product.cpu.abi | tr -d '\r')
-case "$abi" in arm64-v8a|armeabi-v7a|x86|x86_64) ;; *) echo "Unsupported ABI: $abi"; exit 1;; esac
-curl -fL "https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-android-$abi.apk" -o /tmp/younglion-music-player.apk && adb install -r /tmp/younglion-music-player.apk
-```
-
-Google Play, Microsoft Store and the Apple App Store are not currently confirmed distribution channels. iOS/iPadOS is not supported by this release.
-
-### Linux — Snap Store (no YoungLion repository required)
-
-On systems with Snap installed and enabled, install the published AMD64 stable revision directly:
 ```bash
 sudo snap install younglion-music-player
 ```
 
-[Snap Store page](https://snapcraft.io/younglion-music-player) · [verified stable publication](https://github.com/YoungLionOrganization/Music-Player/actions/runs/47046379928). ARM64 Snap builds are not currently available.
+[Snap Store](https://snapcraft.io/younglion-music-player) · [Snap guide](docs/installation/snap.md)
 
-### Linux — Fedora COPR
+**Fedora 43 — COPR:**
 
-Fedora 43 users can install using the Fedora-hosted COPR repository. The [COPR build #11426041](https://copr.fedorainfracloud.org/coprs/build/11426041) succeeded. No YoungLion-hosted repository is necessary:
 ```bash
 sudo dnf copr enable younglion/stable
 sudo dnf install younglion-music-player
 ```
 
-If the `copr` subcommand is missing, install the DNF COPR plugin for your Fedora version. Check the [COPR project](https://copr.fedorainfracloud.org/coprs/younglion/stable/) for available Fedora releases and architectures.
+[COPR project](https://copr.fedorainfracloud.org/coprs/younglion/stable/) · [Fedora guide](docs/installation/fedora.md)
 
-### Linux — Arch / CachyOS / EndeavourOS (Pacman, x86_64)
+**Ubuntu 26.04 — Launchpad PPA:** source version `0.2.0-1~resolute1` accepted. Check the [PPA package list](https://launchpad.net/~younglion/+archive/ubuntu/stable/+packages) for published binaries for your architecture before using these commands:
+
+```bash
+sudo add-apt-repository ppa:younglion/stable
+sudo apt update
+sudo apt install younglion-music-player
+```
+
+[Ubuntu / Debian guide](docs/installation/debian-ubuntu.md). Do not add this Ubuntu PPA to Debian.
+
+### Quick install — downloadable files
+
+Choose your architecture. Install a native package or extract the portable archive.
+
+| Platform | Download | How to install |
+| --- | --- | --- |
+| Windows | [x64](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-windows-x64.zip) · [ARM64](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-windows-arm64.zip) | Extract and run `bin/MusicPlayerApp.exe` |
+| macOS | [Apple Silicon DMG](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-macos-arm64.dmg) · [Intel DMG](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-macos-x64.dmg) | Open DMG and move the app to Applications |
+| Android | [ARM64](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-android-arm64-v8a.apk) · [ARM32](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-android-armeabi-v7a.apk) · [x86](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-android-x86.apk) · [x86_64](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-android-x86_64.apk) | Open the signed APK on your device |
+| Debian 13 | [amd64 DEB](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-linux-x64.deb) · [arm64 DEB](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-linux-arm64.deb) | `sudo apt install ./FILE.deb` |
+| Fedora 43 | [x86_64 RPM](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-linux-x64.rpm) · [aarch64 RPM](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-linux-arm64.rpm) | `sudo dnf install ./FILE.rpm` |
+| Arch / CachyOS | [Signed x86_64 package](https://packages.younglion.xyz/younglion-music-player/releases/v0.2.0/extended/47043892917-1/arch/x86_64/younglion-music-player-0.2.0-1-x86_64.pkg.tar.zst) | [Verify key/signature and install](docs/installation/arch.md) |
+| Alpine 3.23 / compatible NuraOS | [x86_64 APK](https://packages.younglion.xyz/younglion-music-player/releases/v0.2.0/extended/47043892917-1/alpine/x86_64/younglion-music-player-0.2.0-r0.apk) · [aarch64 APK](https://packages.younglion.xyz/younglion-music-player/releases/v0.2.0/extended/47043892917-1/alpine/aarch64/younglion-music-player-0.2.0-r0.apk) | [Verify key and install](docs/installation/alpine-nuraos.md) |
+| Compatible Linux | [x64 ZIP](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-linux-x64.zip) · [ARM64 ZIP](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-linux-arm64.zip) | Extract and run `bin/MusicPlayerApp` |
+
+Replace `FILE` with the downloaded filename. Verify release files using the [SHA-256 checksums](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-SHA256SUMS.txt). Native Linux packages require compatible libraries; the ZIP is not self-contained. macOS builds are ad-hoc signed, not notarized.
+
+### Other installation methods — automatic downloads and signed repositories
+
+Expand the relevant section for copy-and-paste commands. These commands download required files automatically. The private repositories are pinned to v0.2.0, not rolling repositories. Linux command blocks use Bash; Fish users can enter `bash` first. Install the needed tools (`curl`, `gpg`, `jq`, `openssl` and the relevant package manager) before use.
+
+<details>
+<summary>Arch / CachyOS / EndeavourOS — signed Pacman package and repository</summary>
 
 **File:** Download the [native package](https://packages.younglion.xyz/younglion-music-player/releases/v0.2.0/extended/47043892917-1/arch/x86_64/younglion-music-player-0.2.0-1-x86_64.pkg.tar.zst), its [signature](https://packages.younglion.xyz/younglion-music-player/releases/v0.2.0/extended/47043892917-1/arch/x86_64/younglion-music-player-0.2.0-1-x86_64.pkg.tar.zst.sig), and the [public key](https://packages.younglion.xyz/younglion-music-player/releases/v0.2.0/extended/47043892917-1/arch/x86_64/pacman.asc). Keep the package and signature together. Import the verified key as shown below, then run `sudo pacman -U ./younglion-music-player-0.2.0-1-x86_64.pkg.tar.zst`.
 
@@ -143,7 +109,12 @@ sudo pacman -Syu younglion-music-player
 
 The package was built on Arch Linux; Arch derivatives must provide compatible Qt and system libraries. AUR publication is not confirmed.
 
-### Linux — Debian / Ubuntu / Mint (APT)
+[Full installation guide](docs/installation/arch.md)
+
+</details>
+
+<details>
+<summary>Debian / Ubuntu / Mint — direct DEB download and signed APT repository</summary>
 
 The native DEB targets Debian 13. Ubuntu/Mint users should prefer Snap or Flatpak if their installed Qt/system libraries are incompatible.
 
@@ -184,14 +155,12 @@ The native DEB targets Debian 13. Ubuntu/Mint users should prefer Snap or Flatpa
 )
 ```
 
-**Ubuntu 26.04 Launchpad PPA — pending binary publication:** The signed source upload to [younglion/stable](https://launchpad.net/~younglion/+archive/ubuntu/stable) succeeded, but binary build/availability has not yet been independently verified. Once the package appears for your Ubuntu series, the intended installation is:
-```bash
-sudo add-apt-repository ppa:younglion/stable
-sudo apt update
-sudo apt install younglion-music-player
-```
+[Full installation guide](docs/installation/debian-ubuntu.md)
 
-### Linux — Fedora / compatible RPM distributions
+</details>
+
+<details>
+<summary>Fedora — direct RPM download and signed RPM repository</summary>
 
 **File:** [x86_64 RPM](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-linux-x64.rpm) or [aarch64 RPM](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-linux-arm64.rpm). Install with `sudo dnf install ./<downloaded-file>.rpm` (substitute the filename).
 
@@ -230,7 +199,12 @@ sudo apt install younglion-music-player
 
 Fedora 43 is the native build target; compatibility with other RPM distributions is not guaranteed. COPR is the preferred Fedora-hosted option.
 
-### Linux — Alpine / NuraOS (native APK)
+[Full installation guide](docs/installation/fedora.md)
+
+</details>
+
+<details>
+<summary>Alpine / NuraOS — signed native APK and repository</summary>
 
 **File:** [aarch64 APK](https://packages.younglion.xyz/younglion-music-player/releases/v0.2.0/extended/47043892917-1/alpine/aarch64/younglion-music-player-0.2.0-r0.apk) or [x86_64 APK](https://packages.younglion.xyz/younglion-music-player/releases/v0.2.0/extended/47043892917-1/alpine/x86_64/younglion-music-player-0.2.0-r0.apk). Download the matching [aarch64 public key](https://packages.younglion.xyz/younglion-music-player/releases/v0.2.0/extended/47043892917-1/alpine/aarch64/younglion.rsa.pub) or [x86_64 public key](https://packages.younglion.xyz/younglion-music-player/releases/v0.2.0/extended/47043892917-1/alpine/x86_64/younglion.rsa.pub), verify it against your trusted YoungLion key, install it into `/etc/apk/keys/`, then use `sudo apk add ./younglion-music-player-0.2.0-r0.apk`.
 
@@ -264,7 +238,12 @@ sudo apk add younglion-music-player
 
 Use `doas` instead of `sudo` if necessary. This is a Linux APK, not an Android APK. It targets Alpine 3.23 and Qt 6.8 or newer; verify the NuraOS base version and libraries. On a Wayland device, start with `QT_QPA_PLATFORM=wayland MusicPlayerApp`.
 
-### Linux — Flatpak (private signed repository, x86_64)
+[Full installation guide](docs/installation/alpine-nuraos.md)
+
+</details>
+
+<details>
+<summary>Linux — private Flatpak installation (x86_64)</summary>
 
 Install Flatpak on your distribution first. The application is not yet confirmed on Flathub; its KDE runtime is provided by Flathub. Use the following commands to add the signed YoungLion remote and install without downloading a file manually:
 ```bash
@@ -286,7 +265,12 @@ flatpak run xyz.younglion.musicplayer
 
 **File alternative:** after the remote has been added, a local bundle can be created using Flatpak tooling; a standalone public `.flatpak` release asset is not currently provided. For a downloadable file use the ZIP/DEB/RPM/native APK or Pacman package appropriate to your system.
 
-### Linux — portable ZIP
+[Full installation guide](docs/installation/flatpak.md)
+
+</details>
+
+<details>
+<summary>Linux — automatically download and launch the portable ZIP</summary>
 
 **File:** [x64 ZIP](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-linux-x64.zip) or [ARM64 ZIP](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-linux-arm64.zip). Extract it and run `bin/MusicPlayerApp`.
 
@@ -307,11 +291,91 @@ flatpak run xyz.younglion.musicplayer
 
 The ZIP requires system Qt 6.8+ (Quick, Quick Controls, Multimedia, SQL, SVG and D-Bus), compatible system libraries, and a matching CPU architecture. It is not an AppImage.
 
-### Update and remove
+[Full installation guide](docs/installation/linux-portable.md)
 
-Use the same package manager used for installation (`pacman`, `apt`, `dnf`, `apk`, `snap`, or `flatpak`) to remove the application. Snap and COPR can deliver newer published versions through their normal updates. YoungLion's current signed repositories are **version-specific snapshots**, not yet rolling repositories; follow the instructions for the next release when upgrading. ZIP users can remove the extracted application directory.
+</details>
 
-OBS, AUR, AppImage and public Flathub releases are not currently confirmed. See [release and distribution documentation](docs/releases.md) for publishing details, verification and current channel limitations.
+<details>
+<summary>Windows — PowerShell installation</summary>
+
+**File:** Download [x64 ZIP](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-windows-x64.zip) or [ARM64 ZIP](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-windows-arm64.zip), extract it, and open `bin/MusicPlayerApp.exe`.
+
+**PowerShell (automatic download):**
+```powershell
+$arch = if ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq 'Arm64') { 'arm64' } else { 'x64' }
+$url = "https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-windows-$arch.zip"
+$zip = Join-Path $env:TEMP 'younglion-music-player-v0.2.0.zip'
+$dest = Join-Path $env:LOCALAPPDATA 'YoungLion/MusicPlayer/0.2.0'
+Invoke-WebRequest -Uri $url -OutFile $zip
+Expand-Archive -LiteralPath $zip -DestinationPath $dest -Force
+& (Join-Path $dest 'bin/MusicPlayerApp.exe')
+```
+
+[Full installation guide](docs/installation/windows.md)
+
+</details>
+
+<details>
+<summary>macOS — terminal installation</summary>
+
+**File:** Download the [Apple Silicon DMG](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-macos-arm64.dmg) or [Intel DMG](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-macos-x64.dmg), open it, and drag the app to Applications. ZIP alternatives are available for [Apple Silicon](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-macos-arm64.zip) and [Intel](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-macos-x64.zip).
+
+**Terminal (automatically download and install for the current user):**
+```bash
+(
+  set -e
+  arch=x64; [ "$(uname -m)" != arm64 ] || arch=arm64
+  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  curl -fL "https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-macos-$arch.zip" -o "$tmp/player.zip"
+  ditto -x -k "$tmp/player.zip" "$tmp/extracted"
+  app=$(find "$tmp/extracted" -type d -name MusicPlayerApp.app -print -quit)
+  test -n "$app"
+  mkdir -p "$HOME/Applications"
+  ditto "$app" "$HOME/Applications/MusicPlayerApp.app"
+  open "$HOME/Applications/MusicPlayerApp.app"
+)
+```
+
+The macOS build is ad-hoc signed, not Apple-notarized. Review any Gatekeeper warning rather than disabling system-wide security.
+
+[Full installation guide](docs/installation/macos.md)
+
+</details>
+
+<details>
+<summary>Android — automatic download and installation through ADB</summary>
+
+**File:** Download the signed APK matching your device: [ARM64 (most modern phones and tablets)](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-android-arm64-v8a.apk), [ARM32](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-android-armeabi-v7a.apk), [x86](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-android-x86.apk), or [x86_64](https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-android-x86_64.apk). Open it using Android's package installer and authorize installation from that source if prompted.
+
+**ADB (automatic download from a computer):** Install Android platform-tools, enable USB debugging on your own device, connect it and authorize the computer. Run in Bash on Linux/macOS (or WSL with working ADB device access):
+```bash
+abi=$(adb shell getprop ro.product.cpu.abi | tr -d '\r')
+case "$abi" in arm64-v8a|armeabi-v7a|x86|x86_64) ;; *) echo "Unsupported ABI: $abi"; exit 1;; esac
+curl -fL "https://github.com/YoungLionOrganization/Music-Player/releases/download/v0.2.0/younglion-music-player-v0.2.0-android-$abi.apk" -o /tmp/younglion-music-player.apk && adb install -r /tmp/younglion-music-player.apk
+```
+
+Google Play, Microsoft Store and the Apple App Store are not currently confirmed distribution channels. iOS/iPadOS is not supported by this release.
+
+[Full installation guide](docs/installation/android.md)
+
+</details>
+
+### Detailed documentation
+
+See the [installation guide index](docs/installation/README.md) for platform-specific instructions, requirements, update/uninstall commands and troubleshooting:
+
+| Platform | Guide |
+| --- | --- |
+| Snap Store | [Snap](docs/installation/snap.md) |
+| Fedora / RPM | [Fedora](docs/installation/fedora.md) |
+| Debian / Ubuntu / Mint | [Debian and Ubuntu](docs/installation/debian-ubuntu.md) |
+| Arch / CachyOS | [Arch](docs/installation/arch.md) |
+| Alpine / NuraOS | [Alpine and NuraOS](docs/installation/alpine-nuraos.md) |
+| Flatpak / Linux ZIP | [Flatpak](docs/installation/flatpak.md) · [Portable Linux](docs/installation/linux-portable.md) |
+| Desktop and mobile | [Windows](docs/installation/windows.md) · [macOS](docs/installation/macos.md) · [Android](docs/installation/android.md) |
+| Help | [Verification](docs/installation/verification.md) · [Troubleshooting](docs/installation/troubleshooting.md) |
+
+OBS, AUR, AppImage, public Flathub and the mobile/desktop app stores are not currently confirmed. iOS/iPadOS is unsupported. See [release documentation](docs/releases.md) for distribution maintenance.
 
 ## Play music and try extensions
 
