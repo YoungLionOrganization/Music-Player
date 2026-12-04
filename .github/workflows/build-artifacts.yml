@@ -1,6 +1,10 @@
 name: Build Release Artifacts
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'releases/requests/v0.3.0.json'
 permissions:
   contents: read
 jobs:

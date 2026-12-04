@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 RELEASES = Path(__file__).resolve().parent
@@ -117,32 +118,62 @@ def verify_candidate(directory, sha, expected):
     return actual
 
 
-def verify_runs(repo, branch, sha, run_id):
+def verify_release_request(meta):
+    # This push-triggered path is intentionally limited to the explicitly
+    # requested release. Ordinary pushes and manual builds never auto-publish.
+    require(meta["tag"] == "v0.3.0", "Push publication is scoped to v0.3.0")
+    request = json.loads((RELEASES / "requests" / "v0.3.0.json").read_text(encoding="utf-8"))
+    require(request == {"tag": meta["tag"], "mode": "publish"}, "Explicit release request required")
+
+
+def verify_build_publisher(meta, build):
+    allowed = {login.casefold() for login in meta["publishers"]}
+    for key in ("actor", "triggering_actor"):
+        actor = (build.get(key) or {}).get("login", "")
+        require(actor.casefold() in allowed, f"Build publisher is not authorized: {actor}")
+
+
+def verify_runs(repo, meta, sha, run_id):
+    branch = meta["branch"]
     require(re.fullmatch(r"[1-9][0-9]*", run_id), "Build run ID must be numeric")
     build = api(f"{repo}/actions/runs/{run_id}")
     expected = {
         "path": f".github/workflows/{BUILD_WORKFLOW}",
         "head_sha": sha,
         "head_branch": branch,
-        "event": "workflow_dispatch",
         "conclusion": "success",
         "status": "completed",
     }
     require(all(build.get(key) == value for key, value in expected.items()), "Build run has the wrong workflow, branch, SHA or result")
-    runs = api(
-        f"{repo}/actions/workflows/{CI_WORKFLOW}/runs",
-        "-X", "GET", "-f", f"head_sha={sha}", "-f", f"branch={branch}", "-f", "status=success", "-f", "event=push",
-    )["workflow_runs"]
-    require(
-        any(
-            run["head_sha"] == sha
-            and run["head_branch"] == branch
-            and run["event"] == "push"
-            and run["conclusion"] == "success"
-            for run in runs
-        ),
-        "A successful push CI run for this exact commit is required",
-    )
+    event = build.get("event")
+    require(event in ("workflow_dispatch", "push"), "Unexpected build trigger")
+    automatic = os.environ.get("GITHUB_EVENT_NAME") == "workflow_run"
+    if automatic:
+        require(event == "push", "Automatic publication requires a push-triggered release request")
+        payload = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+        upstream = payload["workflow_run"]
+        require(str(upstream["id"]) == run_id and upstream["head_sha"] == sha
+                and upstream["head_repository"]["full_name"] == os.environ["GITHUB_REPOSITORY"],
+                "Workflow completion must belong to this exact repository and candidate")
+    if event == "push":
+        verify_release_request(meta)
+        verify_build_publisher(meta, build)
+    # CI and the release build start concurrently. Wait only for the
+    # candidate's exact push CI; never accept another commit's results.
+    for attempt in range(81 if automatic else 1):
+        runs = api(
+            f"{repo}/actions/workflows/{CI_WORKFLOW}/runs",
+            "-X", "GET", "-f", f"head_sha={sha}", "-f", f"branch={branch}", "-f", "event=push",
+        )["workflow_runs"]
+        matches = [run for run in runs if run["head_sha"] == sha
+                   and run["head_branch"] == branch and run["event"] == "push"]
+        if any(run["conclusion"] == "success" for run in matches):
+            return
+        if matches and all(run["status"] == "completed" for run in matches):
+            break
+        if automatic and attempt < 80:
+            time.sleep(15)
+    raise ValueError("A successful push CI run for this exact commit is required")
 
 
 def verify_head_and_duplicates(repo, branch, tag, sha):
@@ -170,7 +201,7 @@ def preflight(meta, assets, directory):
     if os.environ["RELEASE_MODE"] == "publish":
         verify_actor(meta)
     verify_head_and_duplicates(repo_api, meta["branch"], meta["tag"], sha)
-    verify_runs(repo_api, meta["branch"], sha, run_id)
+    verify_runs(repo_api, meta, sha, run_id)
     directory.mkdir()
     command("gh", "run", "download", run_id, "--repo", repository, "--name", "release-assets", "--dir", str(directory))
     return sha, verify_candidate(directory, sha, assets)
@@ -221,6 +252,9 @@ def main():
             if args.check_branch:
                 check_branch(meta)
                 candidate_sha()
+                if os.environ.get("GITHUB_EVENT_NAME") == "push":
+                    verify_actor(meta)
+                    verify_release_request(meta)
             print(f"prefix={meta['name']}-{meta['tag']}")
         case "collect":
             collect(args.incoming, args.directory, assets)
