@@ -3,6 +3,7 @@
 #include <QVariantList>
 #include <QVariantMap>
 #include <QCache>
+#include <QUrl>
 #include <functional>
 
 // Shared by the queue, library, and selected playlist. Only visible delegates
@@ -55,6 +56,50 @@ public:
     }
 private:
     QVariantList rows;
+};
+
+// Queue URLs are implicitly shared; labels and row maps are created only
+// when a delegate requests data, rather than once per track on every edit.
+class QueueTrackModel final : public QAbstractListModel {
+public:
+    using Label = std::function<QString(const QUrl &)>;
+    explicit QueueTrackModel(QObject *parent = nullptr) : QAbstractListModel(parent) {}
+    int rowCount(const QModelIndex &parent = {}) const override { return parent.isValid() ? 0 : int(urls.size()); }
+    QHash<int,QByteArray> roleNames() const override {
+        return {{TrackListModel::TrackDataRole,"trackData"},{TrackListModel::TitleRole,"trackTitle"},{TrackListModel::UrlRole,"trackUrl"}};
+    }
+    QVariant data(const QModelIndex &index, int role = Qt::DisplayRole) const override {
+        if (!index.isValid() || index.column() != 0 || index.row() < 0 || index.row() >= urls.size()) return {};
+        const auto &url = urls.at(index.row());
+        if (role == TrackListModel::UrlRole) return url;
+        if (role == TrackListModel::TitleRole || role == Qt::DisplayRole) return label ? label(url) : url.fileName();
+        if (role == TrackListModel::TrackDataRole)
+            return QVariantMap{{"url",url},{"title",label ? label(url) : url.fileName()}};
+        return {};
+    }
+    void setLabel(Label source) { label = std::move(source); }
+    void setUrls(const QList<QUrl> &next) {
+        const int oldSize = rowCount(), newSize = int(next.size());
+        int prefix = 0;
+        while (prefix < oldSize && prefix < newSize && urls.at(prefix) == next.at(prefix)) ++prefix;
+        if (prefix == oldSize && prefix == newSize) return;
+        int suffix = 0;
+        while (suffix < oldSize-prefix && suffix < newSize-prefix &&
+               urls.at(oldSize-1-suffix) == next.at(newSize-1-suffix)) ++suffix;
+        const int removed = oldSize-prefix-suffix, inserted = newSize-prefix-suffix;
+        if (removed == 0 && inserted > 0) {
+            beginInsertRows({},prefix,prefix+inserted-1); urls = next; endInsertRows();
+        } else if (inserted == 0 && removed > 0) {
+            beginRemoveRows({},prefix,prefix+removed-1); urls = next; endRemoveRows();
+        } else if (oldSize == newSize) {
+            urls = next; emit dataChanged(index(prefix,0),index(newSize-suffix-1,0));
+        } else {
+            beginResetModel(); urls = next; endResetModel();
+        }
+    }
+private:
+    QList<QUrl> urls;
+    Label label;
 };
 
 // Presents the full logical row count, but queries only pages requested by

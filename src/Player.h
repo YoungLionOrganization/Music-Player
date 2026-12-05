@@ -227,7 +227,7 @@ private:
     QSettings m_settings;
     QSqlDatabase m_libraryDb;
     PlaylistStore m_playlistStore;
-    TrackListModel m_queueModel;
+    QueueTrackModel m_queueModel;
     PagedTrackModel m_playlistModel, m_libraryModel;
     QString m_libraryFilter;
     int m_libraryCount = 0;

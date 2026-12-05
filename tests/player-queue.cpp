@@ -306,6 +306,17 @@ int main(int argc, char **argv)
     const auto last = paged->index(paged->rowCount()-1,0);
     ok &= check(paged->data(last, TrackListModel::UrlRole).toUrl() ==
                 largeSelection.last().toUrl(), "Random access to last lazy playlist page failed");
+    int labelReads = 0;
+    QueueTrackModel queueModel;
+    queueModel.setLabel([&](const QUrl &url) { ++labelReads; return url.fileName(); });
+    QList<QUrl> urls;
+    urls.reserve(largeSelection.size());
+    for (const auto &item : largeSelection) urls.append(item.toUrl());
+    queueModel.setUrls(urls);
+    ok &= check(labelReads == 0 && queueModel.rowCount() == largeCount,
+                "Queue model eagerly formatted titles");
+    queueModel.data(queueModel.index(largeCount-1,0), TrackListModel::TitleRole);
+    ok &= check(labelReads == 1, "Queue delegate did not lazily format title");
     int pageReads = 0;
     PagedTrackModel lazy;
     lazy.setSource(100000, [&](int first, int limit) {

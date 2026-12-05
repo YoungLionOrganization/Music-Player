@@ -241,9 +241,10 @@ Player::Player(QObject *parent) : QObject(parent)
     connect(&m_transitionTimer,&QTimer::timeout,this,&Player::tickTransition);
     connectDeck(&m_deckA,&m_tapA);
     connectDeck(&m_deckB,&m_tapB);
+    m_queueModel.setLabel(labelFor);
     connect(this, &Player::queueChanged, this, [this] {
         m_queueDirty = true;
-        m_queueModel.setRows(queue());
+        m_queueModel.setUrls(m_queue);
     });
     connect(this, &Player::playlistsChanged, this, [this] {
         selectPlaylistModel(m_selectedPlaylist);
@@ -304,7 +305,7 @@ Player::Player(QObject *parent) : QObject(parent)
             }
         }
     }
-    m_queueModel.setRows(queue());
+    m_queueModel.setUrls(m_queue);
 }
 
 Player::~Player()
