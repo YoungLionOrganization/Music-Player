@@ -271,6 +271,21 @@ int main(int argc, char **argv)
     const auto librarySize = player.library().size();
     ok &= check(librarySize >= largeCount, "Large library dropped tracks");
     ok &= check(scanLarge() && player.library().size() == librarySize, "Repeated scan duplicated library tracks");
+    const auto cancelFolder = data.filePath("cancel-library");
+    if (!QDir().mkpath(cancelFolder)) return 1;
+    for (int i=0; i<1000; ++i) {
+        QFile file(QDir(cancelFolder).filePath(QString("cancel-%1.mp3").arg(i)));
+        if (!file.open(QIODevice::WriteOnly)) return 1;
+    }
+    QEventLoop cancelLoop;
+    bool cancelled = false;
+    const auto cancelConnection = QObject::connect(&player, &Player::libraryScanFinished, &cancelLoop, [&](bool success) { cancelled = !success; cancelLoop.quit(); });
+    player.scanFolder(QUrl::fromLocalFile(cancelFolder));
+    player.cancelLibraryImport();
+    QTimer::singleShot(45000, &cancelLoop, &QEventLoop::quit);
+    if (player.libraryBusy()) cancelLoop.exec();
+    QObject::disconnect(cancelConnection);
+    ok &= check(cancelled && !player.libraryBusy() && player.library().size() == librarySize, "Cancelled scan changed the library");
 
     int bulkNotifications = 0;
     const auto bulkConnection = QObject::connect(&player, &Player::queueChanged, &player, [&] { ++bulkNotifications; });

@@ -11,11 +11,25 @@
 #include <QVariantList>
 #include <QVariantMap>
 #include <functional>
+#include <memory>
+#include <atomic>
 #include "PlaylistStore.h"
 #include "TrackListModel.h"
 #include <QSortFilterProxyModel>
 #include "WaveformScope.h"
 #include "LiveAnalysis.h"
+
+struct LibraryImportControl {
+    // 0 = collecting, 1 = writing, 2 = committing/readback, 3 = cancelled.
+    std::atomic<int> phase{0};
+    std::atomic<int> found{0};
+    std::atomic<int> processed{0};
+    bool cancelled() const { return phase.load() == 3; }
+    void cancel() {
+        int expected = phase.load();
+        while (expected < 2 && !phase.compare_exchange_weak(expected, 3)) {}
+    }
+};
 
 class Player final : public QObject
 {
@@ -32,6 +46,8 @@ class Player final : public QObject
     Q_PROPERTY(bool playlistBusy READ playlistBusy NOTIFY playlistBusyChanged)
     Q_PROPERTY(QVariantList library READ library NOTIFY libraryChanged)
     Q_PROPERTY(bool libraryBusy READ libraryBusy NOTIFY libraryBusyChanged)
+    Q_PROPERTY(QString libraryImportStatus READ libraryImportStatus NOTIFY libraryImportProgressChanged)
+    Q_PROPERTY(bool libraryImportCancelable READ libraryImportCancelable NOTIFY libraryImportProgressChanged)
     Q_PROPERTY(QString title READ title NOTIFY stateChanged)
     Q_PROPERTY(QString error READ error NOTIFY stateChanged)
     Q_PROPERTY(int index READ index NOTIFY stateChanged)
@@ -73,6 +89,9 @@ public:
     bool playlistBusy() const { return m_playlistBusy; }
     QVariantList library() const { return m_library; }
     bool libraryBusy() const { return m_libraryBusy; }
+    QString libraryImportStatus() const;
+    bool libraryImportCancelable() const;
+    Q_INVOKABLE void cancelLibraryImport();
     QString title() const;
     QString error() const { return m_error; }
     int index() const { return m_index; }
@@ -150,6 +169,7 @@ signals:
     void queueChanged();
     void libraryChanged();
     void libraryBusyChanged();
+    void libraryImportProgressChanged();
     void libraryScanFinished(bool success);
     void playlistsChanged();
     void selectedPlaylistCountChanged();
@@ -165,7 +185,7 @@ signals:
 private:
     void select(int index);
     void refreshLibrary();
-    void startLibraryImport(std::function<QList<QUrl>()> collect);
+    void startLibraryImport(std::function<QList<QUrl>(LibraryImportControl *)> collect);
     bool storeLibraryTracks(const QList<QUrl> &tracks);
     bool playlistError(const QString &message);
     bool playlistEdited();
@@ -234,5 +254,7 @@ private:
     bool m_shuffle = false;
     bool m_playlistBusy = false;
     bool m_libraryBusy = false;
+    std::shared_ptr<LibraryImportControl> m_importControl;
+    QTimer m_importProgressTimer;
     bool m_queueDirty = true;
 };

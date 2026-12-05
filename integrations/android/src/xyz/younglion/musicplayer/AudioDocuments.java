@@ -41,7 +41,9 @@ public final class AudioDocuments {
         }
     }
 
-    public static String scan(Context context, String address, boolean recursive) {
+    private static native boolean reportScanProgress(long handle, int found);
+
+    public static String scan(Context context, String address, boolean recursive, long handle) {
         if (context == null) return null;
         try {
             Uri selected = Uri.parse(address);
@@ -59,13 +61,16 @@ public final class AudioDocuments {
             pending.add(root);
             final String[] projection = {Document.COLUMN_DOCUMENT_ID,
                 Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE};
+            int visitedRows = 0;
             while (!pending.isEmpty()) {
+                if (handle != 0 && !reportScanProgress(handle, result.length())) return null;
                 String directory = pending.removeFirst();
                 if (!visited.add(directory)) continue;
                 Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, directory);
                 try (Cursor cursor = context.getContentResolver().query(children, projection, null, null, null)) {
                     if (cursor == null) return null;
                     while (cursor.moveToNext()) {
+                        if (handle != 0 && (++visitedRows % 64 == 0) && !reportScanProgress(handle, result.length())) return null;
                         String id = cursor.getString(0);
                         String name = cursor.getString(1);
                         String mime = cursor.getString(2);
@@ -82,6 +87,7 @@ public final class AudioDocuments {
                     }
                 }
             }
+            if (handle != 0 && !reportScanProgress(handle, result.length())) return null;
             return result.toString();
         } catch (Exception error) {
             Log.w("YoungLionMusicPlayer", "Unable to enumerate selected audio folder", error);

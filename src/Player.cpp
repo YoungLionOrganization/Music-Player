@@ -63,16 +63,16 @@ void persistDocument(const QUrl &url)
             context.object(), QJniObject::fromString(documentKey(url)).object<jstring>());
 }
 
-QList<QUrl> androidFolderTracks(const QUrl &folder, bool recursive)
+QList<QUrl> androidFolderTracks(const QUrl &folder, bool recursive, LibraryImportControl *control)
 {
     const auto context = QNativeInterface::QAndroidApplication::context();
     if (!context.isValid())
         return {};
     const auto result = QJniObject::callStaticObjectMethod(
         "xyz/younglion/musicplayer/AudioDocuments", "scan",
-        "(Landroid/content/Context;Ljava/lang/String;Z)Ljava/lang/String;",
+        "(Landroid/content/Context;Ljava/lang/String;ZJ)Ljava/lang/String;",
         context.object(), QJniObject::fromString(documentKey(folder)).object<jstring>(),
-        jboolean(recursive));
+        jboolean(recursive), jlong(reinterpret_cast<quintptr>(control)));
     if (!result.isValid())
         return {};
     const auto rows = QJsonDocument::fromJson(result.toString().toUtf8()).array();
@@ -158,11 +158,11 @@ bool supported(const QUrl &url)
     return (scheme == "http" || scheme == "https") && !url.host().isEmpty();
 }
 
-QList<QUrl> folderTracks(const QUrl &folder, bool recursive)
+QList<QUrl> folderTracks(const QUrl &folder, bool recursive, LibraryImportControl *control = nullptr)
 {
 #ifdef Q_OS_ANDROID
     if (folder.scheme() == "content")
-        return androidFolderTracks(folder, recursive);
+        return androidFolderTracks(folder, recursive, control);
 #endif
     QList<QUrl> tracks;
     if (!folder.isLocalFile())
@@ -176,6 +176,7 @@ QList<QUrl> folderTracks(const QUrl &folder, bool recursive)
     QDirIterator files(root, QDir::Files | QDir::Readable | QDir::NoSymLinks,
                        recursive ? QDirIterator::Subdirectories : QDirIterator::NoIteratorFlags);
     while (files.hasNext()) {
+        if (control && control->cancelled()) return {};
         const QFileInfo info(files.next());
         if (!extensions.contains(info.suffix().toLower()))
             continue;
@@ -184,6 +185,7 @@ QList<QUrl> folderTracks(const QUrl &folder, bool recursive)
             continue;
         seen.insert(path);
         tracks.append(QUrl::fromLocalFile(path));
+        if (control) control->found.fetch_add(1);
     }
     std::sort(tracks.begin(), tracks.end(), [](const QUrl &a, const QUrl &b) {
         const QString left = a.toLocalFile(), right = b.toLocalFile();
@@ -193,6 +195,17 @@ QList<QUrl> folderTracks(const QUrl &folder, bool recursive)
     return tracks;
 }
 }
+
+#ifdef Q_OS_ANDROID
+extern "C" JNIEXPORT jboolean JNICALL
+Java_xyz_younglion_musicplayer_AudioDocuments_reportScanProgress(JNIEnv *, jclass, jlong handle, jint found)
+{
+    auto *control = reinterpret_cast<LibraryImportControl *>(static_cast<quintptr>(handle));
+    if (!control) return JNI_TRUE;
+    control->found.store(found);
+    return control->cancelled() ? JNI_FALSE : JNI_TRUE;
+}
+#endif
 
 Player::Player(QObject *parent) : QObject(parent)
 {
@@ -229,6 +242,8 @@ Player::Player(QObject *parent) : QObject(parent)
     checkpoint->setInterval(10000);
     connect(checkpoint, &QTimer::timeout, this, &Player::save);
     checkpoint->start();
+    m_importProgressTimer.setInterval(125);
+    connect(&m_importProgressTimer, &QTimer::timeout, this, &Player::libraryImportProgressChanged);
 
     const auto data = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
     QDir().mkpath(data);
@@ -239,6 +254,7 @@ Player::Player(QObject *parent) : QObject(parent)
     if (m_libraryDb.open()) {
         QSqlQuery schema(m_libraryDb);
         schema.exec("CREATE TABLE IF NOT EXISTS tracks (url TEXT PRIMARY KEY, title TEXT NOT NULL)");
+        schema.exec("CREATE INDEX IF NOT EXISTS tracks_title_order ON tracks(title COLLATE NOCASE, url)");
         refreshLibrary();
     }
     const auto storedQueue = m_settings.value("queue").toStringList();
@@ -274,6 +290,7 @@ Player::Player(QObject *parent) : QObject(parent)
 
 Player::~Player()
 {
+    if (m_importControl) m_importControl->cancel();
     m_transitionTimer.stop();
     m_deckA.disconnect(this);
     m_deckB.disconnect(this);
@@ -997,16 +1014,18 @@ bool Player::exportPlaylist(const QString &name, const QUrl &file)
 }
 
 namespace {
-QList<QUrl> selectedLibraryTracks(const QVariantList &urls)
+QList<QUrl> selectedLibraryTracks(const QVariantList &urls, LibraryImportControl *control = nullptr)
 {
     QList<QUrl> tracks;
     tracks.reserve(urls.size());
     for (const auto &value : urls) {
+        if (control && control->cancelled()) return {};
         const auto url = value.toUrl();
 #ifdef Q_OS_ANDROID
         if (url.scheme() == "content" && supported(url)) {
             persistDocument(url);
             tracks.append(url);
+            if (control) control->found.fetch_add(1);
             continue;
         }
 #endif
@@ -1014,8 +1033,10 @@ QList<QUrl> selectedLibraryTracks(const QVariantList &urls)
             continue;
         const QFileInfo info(url.toLocalFile());
         const auto path = info.canonicalFilePath();
-        if (info.isFile() && info.isReadable() && !path.isEmpty())
+        if (info.isFile() && info.isReadable() && !path.isEmpty()) {
             tracks.append(QUrl::fromLocalFile(path));
+            if (control) control->found.fetch_add(1);
+        }
     }
     return tracks;
 }
@@ -1025,7 +1046,7 @@ struct LibraryResult {
     QString error;
 };
 
-QString writeLibrary(QSqlDatabase &db, const QList<QUrl> &tracks)
+QString writeLibrary(QSqlDatabase &db, const QList<QUrl> &tracks, LibraryImportControl *control = nullptr)
 {
     if (!db.transaction())
         return db.lastError().text();
@@ -1035,14 +1056,23 @@ QString writeLibrary(QSqlDatabase &db, const QList<QUrl> &tracks)
         return insert.lastError().text();
     }
     for (const auto &url : tracks) {
+        if (control && control->cancelled()) { db.rollback(); return QStringLiteral("cancelled"); }
         insert.bindValue(0, url.toString(QUrl::FullyEncoded));
         insert.bindValue(1, labelFor(url));
         if (!insert.exec()) {
             db.rollback();
             return insert.lastError().text();
         }
+        if (control) control->processed.fetch_add(1);
     }
     insert.finish();
+    if (control) {
+        int writing = 1;
+        if (!control->phase.compare_exchange_strong(writing, 2)) {
+            db.rollback();
+            return QStringLiteral("cancelled");
+        }
+    }
     if (!db.commit()) {
         db.rollback();
         return db.lastError().text();
@@ -1081,7 +1111,7 @@ bool Player::addLibraryTracks(const QVariantList &urls)
 
 void Player::addLibraryTracksAsync(const QVariantList &urls)
 {
-    startLibraryImport([urls] { return selectedLibraryTracks(urls); });
+    startLibraryImport([urls](LibraryImportControl *control) { return selectedLibraryTracks(urls, control); });
 }
 
 bool Player::storeLibraryTracks(const QList<QUrl> &tracks)
@@ -1108,10 +1138,32 @@ void Player::scanFolder(const QUrl &folder)
         emit libraryScanFinished(false);
         return;
     }
-    startLibraryImport([folder] { return folderTracks(folder, true); });
+    startLibraryImport([folder](LibraryImportControl *control) { return folderTracks(folder, true, control); });
 }
 
-void Player::startLibraryImport(std::function<QList<QUrl>()> collect)
+QString Player::libraryImportStatus() const
+{
+    if (!m_importControl) return {};
+    const int phase = m_importControl->phase.load();
+    const int found = m_importControl->found.load();
+    if (phase == 3) return tr("Cancelling import…");
+    if (phase == 2) return tr("Finalizing library…");
+    if (phase == 1) return tr("Saving %1 / %2 tracks").arg(m_importControl->processed.load()).arg(found);
+    return tr("Found %1 tracks…").arg(found);
+}
+
+bool Player::libraryImportCancelable() const
+{
+    return m_importControl && m_importControl->phase.load() < 2;
+}
+
+void Player::cancelLibraryImport()
+{
+    if (m_importControl) m_importControl->cancel();
+    emit libraryImportProgressChanged();
+}
+
+void Player::startLibraryImport(std::function<QList<QUrl>(LibraryImportControl *)> collect)
 {
     if (m_libraryBusy)
         return;
@@ -1123,8 +1175,13 @@ void Player::startLibraryImport(std::function<QList<QUrl>()> collect)
     const auto databasePath = m_libraryDb.databaseName();
     const auto emptyError = tr("No supported audio files were found, or the folder is inaccessible.");
     const auto workerError = tr("The library import did not complete.");
+    const auto cancelError = tr("Music import cancelled. The existing library was preserved.");
+    m_importControl = std::make_shared<LibraryImportControl>();
+    const auto control = m_importControl;
     m_libraryBusy = true;
+    m_importProgressTimer.start();
     emit libraryBusyChanged();
+    emit libraryImportProgressChanged();
     auto promise = std::make_shared<QPromise<LibraryResult>>();
     auto *watcher = new QFutureWatcher<LibraryResult>(this);
     connect(watcher, &QFutureWatcher<LibraryResult>::finished, this, [this, watcher, workerError] {
@@ -1141,16 +1198,23 @@ void Player::startLibraryImport(std::function<QList<QUrl>()> collect)
         } else {
             playlistError(result.error);
         }
+        m_importProgressTimer.stop();
+        m_importControl.reset();
         m_libraryBusy = false;
         emit libraryBusyChanged();
+        emit libraryImportProgressChanged();
         emit libraryScanFinished(success);
     });
     promise->start();
     watcher->setFuture(promise->future());
-    QThreadPool::globalInstance()->start([promise, databasePath, collect = std::move(collect), emptyError] {
+    QThreadPool::globalInstance()->start([promise, databasePath, collect = std::move(collect), emptyError, cancelError, control] {
         LibraryResult result;
-        const auto tracks = collect();
-        if (tracks.isEmpty()) {
+        const auto tracks = collect(control.get());
+        control->found.store(int(tracks.size()));
+        int collecting = 0;
+        if (!control->phase.compare_exchange_strong(collecting, 1)) {
+            result.error = cancelError;
+        } else if (tracks.isEmpty()) {
             result.error = emptyError;
         } else {
             // SQLite connections belong to the thread that creates them.
@@ -1161,7 +1225,7 @@ void Player::startLibraryImport(std::function<QList<QUrl>()> collect)
                 if (!db.open()) {
                     result.error = db.lastError().text();
                 } else {
-                    result.error = writeLibrary(db, tracks);
+                    result.error = writeLibrary(db, tracks, control.get());
                     if (result.error.isEmpty())
                         result = readLibrary(db);
                     db.close();
@@ -1169,6 +1233,7 @@ void Player::startLibraryImport(std::function<QList<QUrl>()> collect)
             }
             QSqlDatabase::removeDatabase(connection);
         }
+        if (control->cancelled()) result.error = cancelError;
         promise->addResult(std::move(result));
         promise->finish();
     });

@@ -1221,11 +1221,27 @@ Item {
                         }
                     }
 
-                    ProgressBar {
+                    ColumnLayout {
                         visible: shell.browserSection === 2 && !shell.settingsOpen && shell.player.libraryBusy
-                        indeterminate: true
                         Layout.fillWidth: true
-                        Accessible.name: qsTr("Scanning music library")
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Label {
+                                Layout.fillWidth: true
+                                text: shell.player.libraryImportStatus
+                                elide: Text.ElideRight
+                            }
+                            Button {
+                                text: qsTr("Cancel")
+                                enabled: shell.player.libraryImportCancelable
+                                onClicked: shell.player.cancelLibraryImport()
+                            }
+                        }
+                        ProgressBar {
+                            indeterminate: true
+                            Layout.fillWidth: true
+                            Accessible.name: qsTr("Scanning music library")
+                        }
                     }
 
                     Item {
