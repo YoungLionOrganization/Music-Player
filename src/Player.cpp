@@ -214,7 +214,16 @@ Player::Player(QObject *parent) : QObject(parent)
     connect(&m_transitionTimer,&QTimer::timeout,this,&Player::tickTransition);
     connectDeck(&m_deckA,&m_tapA);
     connectDeck(&m_deckB,&m_tapB);
-    connect(this, &Player::queueChanged, this, [this] { m_queueDirty = true; });
+    m_libraryProxy.setSourceModel(&m_libraryModel);
+    m_libraryProxy.setFilterRole(TrackListModel::TitleRole);
+    m_libraryProxy.setFilterCaseSensitivity(Qt::CaseInsensitive);
+    connect(this, &Player::queueChanged, this, [this] {
+        m_queueDirty = true;
+        m_queueModel.setRows(queue());
+    });
+    connect(this, &Player::playlistsChanged, this, [this] {
+        selectPlaylistModel(m_selectedPlaylist);
+    });
     connect(qApp, &QCoreApplication::aboutToQuit, this, &Player::save);
     auto *checkpoint = new QTimer(this);
     checkpoint->setInterval(10000);
@@ -260,6 +269,7 @@ Player::Player(QObject *parent) : QObject(parent)
             }
         }
     }
+    m_queueModel.setRows(queue());
 }
 
 Player::~Player()
@@ -529,9 +539,22 @@ QString Player::title() const
     return metadata.isEmpty() ? labelFor(m_media->source()) : metadata;
 }
 
+void Player::setLibraryFilter(const QString &query)
+{
+    m_libraryProxy.setFilterFixedString(query.trimmed());
+}
+
+void Player::selectPlaylistModel(const QString &name)
+{
+    m_selectedPlaylist = name;
+    m_playlistModel.setRows(name.isEmpty() ? QVariantList() : m_playlistStore.rows(name));
+    emit selectedPlaylistCountChanged();
+}
+
 QVariantList Player::queue() const
 {
     QVariantList rows;
+    rows.reserve(m_queue.size());
     for (const auto &url : m_queue)
         rows.append(QVariantMap{{"title", labelFor(url)}, {"url", url}});
     return rows;
@@ -1102,6 +1125,7 @@ void Player::startLibraryImport(std::function<QList<QUrl>()> collect)
         const bool success = result.error.isEmpty();
         if (success) {
             m_library = std::move(result.rows);
+            m_libraryModel.setRows(m_library);
             m_error.clear();
             emit libraryChanged();
             emit stateChanged();
@@ -1149,6 +1173,7 @@ void Player::refreshLibrary()
         return;
     }
     m_library = std::move(result.rows);
+    m_libraryModel.setRows(m_library);
     emit libraryChanged();
 }
 

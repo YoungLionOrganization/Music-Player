@@ -20,10 +20,7 @@ Item {
     readonly property bool showingPlaylists: section === 3 && !settingsOpen
     property string selectedPlaylist: ""
     readonly property color currentThemeAccent: Constants.accent
-    readonly property var selectedPlaylistTracks: {
-        const lists = player.playlistSummaries
-        return lists.some(item => item.name === selectedPlaylist) ? player.playlistTracks(selectedPlaylist) : []
-    }
+    onSelectedPlaylistChanged: player.selectPlaylistModel(selectedPlaylist)
     function openPlaylist(name) {
         selectedPlaylist = name || ""
         switchSection(3)
@@ -58,15 +55,10 @@ Item {
     function toggleQueue() {
         switchSection(showingQueue ? sectionBeforeQueue : 1)
     }
-    property string libraryQuery: ""
     Timer {
         id: librarySearchDelay
         interval: 160
-        onTriggered: shell.libraryQuery = search.text.trim().toLowerCase()
-    }
-    readonly property var libraryResults: {
-        const query = libraryQuery
-        return query ? player.library.filter(track => track.title.toLowerCase().includes(query)) : player.library
+        onTriggered: shell.player.setLibraryFilter(search.text)
     }
     readonly property string repeatLabel: [qsTr("Repeat off"), qsTr("Repeat all"), qsTr("Repeat one")][player.repeat]
     property string feedback: ""
@@ -1190,7 +1182,7 @@ Item {
                         }
                         Label {
                             readonly property int trackCount: shell.browserSection === 1
-                                                              ? shell.player.queue.length : shell.player.library.length
+                                                              ? shell.player.queueCount : shell.player.libraryCount
                             text: trackCount === 1 ? qsTr("1 track") : qsTr("%1 tracks").arg(trackCount)
                             color: Constants.textSecondary
                         }
@@ -1255,7 +1247,7 @@ Item {
                             anchors.fill: parent
                             clip: true
                             reuseItems: true
-                            model: shell.browserSection === 2 ? shell.libraryResults : shell.player.queue
+                            model: shell.browserSection === 2 ? shell.player.libraryModel : shell.player.queueModel
                             ScrollBar.vertical: ScrollBar {}
 
                             delegate: ItemDelegate {
@@ -1276,13 +1268,13 @@ Item {
                                     else
                                         shell.transportAction.forceActiveFocus(Qt.TabFocusReason)
                                 }
-                                required property var modelData
+                                required property var trackData
                                 required property int index
                                 readonly property bool inLibrary: shell.browserSection === 2
                                 readonly property bool currentTrack: !inLibrary && index === shell.player.index
                                 width: ListView.view.width
                                 implicitHeight: 48
-                                Accessible.name: qsTr("Play %1").arg(modelData.title)
+                                Accessible.name: qsTr("Play %1").arg(trackData.title)
                                 background: Rectangle {
                                     radius: 10
                                     color: track.currentTrack ? Constants.surfaceSelected
@@ -1310,7 +1302,7 @@ Item {
                                         horizontalAlignment: Text.AlignHCenter
                                     }
                                     Label {
-                                        text: track.modelData.title
+                                        text: track.trackData.title
                                         Layout.fillWidth: true
                                         elide: Text.ElideRight
                                         font.weight: track.currentTrack ? Font.DemiBold : Font.Normal
@@ -1319,16 +1311,16 @@ Item {
                                         id: addTrackAction
                                         KeyNavigation.left: track
                                         visible: track.inLibrary
-                                        Accessible.name: qsTr("Actions for %1").arg(track.modelData.title)
+                                        Accessible.name: qsTr("Actions for %1").arg(track.trackData.title)
                                         onClicked: libraryTrackMenu.open()
                                         icon.source: shell.artwork("more-horizontal")
                                         ThemeMenu {
                                             id: libraryTrackMenu
-                                            ThemeMenuItem { text: qsTr("Add to queue"); onTriggered: shell.enqueueFromLibrary(track.modelData.url) }
+                                            ThemeMenuItem { text: qsTr("Add to queue"); onTriggered: shell.enqueueFromLibrary(track.trackData.url) }
                                             ThemeMenuItem {
                                                 text: qsTr("Add to playlist…")
                                                 enabled: shell.player.playlists.length > 0
-                                                onTriggered: { playlistPicker.trackUrl = track.modelData.url; playlistPicker.open() }
+                                                onTriggered: { playlistPicker.trackUrl = track.trackData.url; playlistPicker.open() }
                                             }
                                         }
                                     }
@@ -1337,7 +1329,7 @@ Item {
                                         KeyNavigation.left: track
                                         visible: !track.inLibrary
                                         icon.source: shell.artwork("more-horizontal")
-                                        Accessible.name: qsTr("Actions for %1").arg(track.modelData.title)
+                                        Accessible.name: qsTr("Actions for %1").arg(track.trackData.title)
                                         onClicked: trackMenu.open()
                                         ThemeMenu {
                                             id: trackMenu
@@ -1348,19 +1340,19 @@ Item {
                                             }
                                             ThemeMenuItem {
                                                 text: qsTr("Move down")
-                                                enabled: track.index + 1 < shell.player.queue.length
+                                                enabled: track.index + 1 < shell.player.queueCount
                                                 onTriggered: shell.player.move(track.index, track.index + 1)
                                             }
                                             ThemeMenuItem {
                                                 text: qsTr("Add to playlist…")
                                                 enabled: shell.player.playlists.length > 0
-                                                onTriggered: { playlistPicker.trackUrl = track.modelData.url; playlistPicker.open() }
+                                                onTriggered: { playlistPicker.trackUrl = track.trackData.url; playlistPicker.open() }
                                             }
                                             ThemeMenuItem { text: qsTr("Remove from queue"); onTriggered: shell.player.remove(track.index) }
                                         }
                                     }
                                 }
-                                onClicked: inLibrary ? shell.player.playLibraryTrack(modelData.url) : shell.player.playAt(index)
+                                onClicked: inLibrary ? shell.player.playLibraryTrack(trackData.url) : shell.player.playAt(index)
                             }
                         }
 
@@ -1427,7 +1419,7 @@ Item {
                                         ThemeMenuItem { text: qsTr("Empty playlist"); onTriggered: createPlaylistDialog.begin("empty") }
                                         ThemeMenuItem { text: qsTr("From folder…"); enabled: !shell.player.playlistBusy; onTriggered: createPlaylistDialog.begin("folder") }
                                         ThemeMenuItem { text: qsTr("Import playlist…"); onTriggered: createPlaylistDialog.begin("import") }
-                                        ThemeMenuItem { text: qsTr("Save current queue"); enabled: shell.player.queue.length > 0; onTriggered: createPlaylistDialog.begin("queue") }
+                                        ThemeMenuItem { text: qsTr("Save current queue"); enabled: shell.player.queueCount > 0; onTriggered: createPlaylistDialog.begin("queue") }
                                     }
                                 }
                             }
@@ -1532,14 +1524,14 @@ Item {
                                             ThemeMenu {
                                                 id: playlistActions
                                                 ThemeMenuItem { text: qsTr("Rename…"); onTriggered: { renamePlaylistDialog.targetName = shell.selectedPlaylist; renamePlaylistDialog.open() } }
-                                                ThemeMenuItem { text: qsTr("Append to queue"); enabled: shell.selectedPlaylistTracks.length > 0; onTriggered: shell.playlistResult(shell.player.appendPlaylist(shell.selectedPlaylist), qsTr("Tracks appended")) }
-                                                ThemeMenuItem { text: qsTr("Export…"); enabled: shell.selectedPlaylistTracks.length > 0; onTriggered: { exportPlaylistDialog.targetName = shell.selectedPlaylist; exportPlaylistDialog.open() } }
+                                                ThemeMenuItem { text: qsTr("Append to queue"); enabled: shell.player.selectedPlaylistCount > 0; onTriggered: shell.playlistResult(shell.player.appendPlaylist(shell.selectedPlaylist), qsTr("Tracks appended")) }
+                                                ThemeMenuItem { text: qsTr("Export…"); enabled: shell.player.selectedPlaylistCount > 0; onTriggered: { exportPlaylistDialog.targetName = shell.selectedPlaylist; exportPlaylistDialog.open() } }
                                                 ThemeMenuItem { text: qsTr("Delete…"); onTriggered: { playlistConfirm.targetName = shell.selectedPlaylist; playlistConfirm.open() } }
                                             }
                                         }
                                     }
                                     Label {
-                                        text: qsTr("%1 tracks").arg(shell.selectedPlaylistTracks.length)
+                                        text: qsTr("%1 tracks").arg(shell.player.selectedPlaylistCount)
                                         color: Constants.textSecondary
                                     }
                                     RowLayout {
@@ -1547,7 +1539,7 @@ Item {
                                         AccentButton {
                                             text: qsTr("Play")
                                             Layout.fillWidth: true
-                                            enabled: shell.selectedPlaylistTracks.length > 0
+                                            enabled: shell.player.selectedPlaylistCount > 0
                                             icon.source: shell.accentArtwork("play")
                                             onClicked: shell.playlistResult(shell.player.playPlaylistAt(shell.selectedPlaylist, 0), qsTr("Playing playlist"))
                                         }
@@ -1564,27 +1556,27 @@ Item {
                                         Layout.fillHeight: true
                                         clip: true
                                         reuseItems: true
-                                        model: shell.selectedPlaylistTracks
+                                        model: shell.player.selectedPlaylistModel
                                         ScrollBar.vertical: ScrollBar {}
                                         delegate: ItemDelegate {
                                             id: savedTrack
-                                            required property var modelData
+                                            required property var trackData
                                             required property int index
                                             width: ListView.view.width
                                             implicitHeight: 52
-                                            Accessible.name: qsTr("Play %1").arg(modelData.title)
+                                            Accessible.name: qsTr("Play %1").arg(trackData.title)
                                             contentItem: RowLayout {
                                                 Label { text: String(savedTrack.index + 1); color: Constants.textSecondary; Layout.preferredWidth: 32 }
-                                                Label { text: savedTrack.modelData.title; Layout.fillWidth: true; elide: Text.ElideRight }
+                                                Label { text: savedTrack.trackData.title; Layout.fillWidth: true; elide: Text.ElideRight }
                                                 ArtworkButton {
                                                     icon.source: shell.artwork("more-horizontal")
                                                     Accessible.name: qsTr("Track actions")
                                                     onClicked: savedTrackMenu.open()
                                                     ThemeMenu {
                                                         id: savedTrackMenu
-                                                        ThemeMenuItem { text: qsTr("Add to queue"); onTriggered: shell.enqueueFromLibrary(savedTrack.modelData.url) }
+                                                        ThemeMenuItem { text: qsTr("Add to queue"); onTriggered: shell.enqueueFromLibrary(savedTrack.trackData.url) }
                                                         ThemeMenuItem { text: qsTr("Move up"); enabled: savedTrack.index > 0; onTriggered: shell.player.movePlaylistTrack(shell.selectedPlaylist, savedTrack.index, savedTrack.index - 1) }
-                                                        ThemeMenuItem { text: qsTr("Move down"); enabled: savedTrack.index + 1 < shell.selectedPlaylistTracks.length; onTriggered: shell.player.movePlaylistTrack(shell.selectedPlaylist, savedTrack.index, savedTrack.index + 1) }
+                                                        ThemeMenuItem { text: qsTr("Move down"); enabled: savedTrack.index + 1 < shell.player.selectedPlaylistCount; onTriggered: shell.player.movePlaylistTrack(shell.selectedPlaylist, savedTrack.index, savedTrack.index + 1) }
                                                         ThemeMenuItem { text: qsTr("Remove from playlist"); onTriggered: shell.playlistResult(shell.player.removePlaylistTrack(shell.selectedPlaylist, savedTrack.index), qsTr("Track removed")) }
                                                     }
                                                 }

@@ -12,6 +12,8 @@
 #include <QVariantMap>
 #include <functional>
 #include "PlaylistStore.h"
+#include "TrackListModel.h"
+#include <QSortFilterProxyModel>
 #include "WaveformScope.h"
 #include "LiveAnalysis.h"
 
@@ -19,6 +21,12 @@ class Player final : public QObject
 {
     Q_OBJECT
     Q_PROPERTY(QVariantList queue READ queue NOTIFY queueChanged)
+    Q_PROPERTY(QAbstractItemModel* queueModel READ queueModel CONSTANT)
+    Q_PROPERTY(QAbstractItemModel* libraryModel READ libraryModel CONSTANT)
+    Q_PROPERTY(QAbstractItemModel* selectedPlaylistModel READ selectedPlaylistModel CONSTANT)
+    Q_PROPERTY(int queueCount READ queueSize NOTIFY queueChanged)
+    Q_PROPERTY(int libraryCount READ libraryCount NOTIFY libraryChanged)
+    Q_PROPERTY(int selectedPlaylistCount READ selectedPlaylistCount NOTIFY selectedPlaylistCountChanged)
     Q_PROPERTY(QStringList playlists READ playlists NOTIFY playlistsChanged)
     Q_PROPERTY(QVariantList playlistSummaries READ playlistSummaries NOTIFY playlistsChanged)
     Q_PROPERTY(bool playlistBusy READ playlistBusy NOTIFY playlistBusyChanged)
@@ -53,6 +61,13 @@ public:
     explicit Player(QObject *parent = nullptr);
     ~Player() override;
     QVariantList queue() const;
+    QAbstractItemModel *queueModel() { return &m_queueModel; }
+    QAbstractItemModel *libraryModel() { return &m_libraryProxy; }
+    QAbstractItemModel *selectedPlaylistModel() { return &m_playlistModel; }
+    int libraryCount() const { return int(m_library.size()); }
+    int selectedPlaylistCount() const { return m_playlistModel.rowCount(); }
+    Q_INVOKABLE void setLibraryFilter(const QString &query);
+    Q_INVOKABLE void selectPlaylistModel(const QString &name);
     QStringList playlists() const;
     QVariantList playlistSummaries() const;
     bool playlistBusy() const { return m_playlistBusy; }
@@ -137,6 +152,7 @@ signals:
     void libraryBusyChanged();
     void libraryScanFinished(bool success);
     void playlistsChanged();
+    void selectedPlaylistCountChanged();
     void playlistBusyChanged();
     void folderPlaylistCreated(const QString &name);
     void stateChanged();
@@ -189,6 +205,9 @@ private:
     QSettings m_settings;
     QSqlDatabase m_libraryDb;
     PlaylistStore m_playlistStore;
+    TrackListModel m_queueModel, m_libraryModel, m_playlistModel;
+    QSortFilterProxyModel m_libraryProxy;
+    QString m_selectedPlaylist;
     QList<QUrl> m_queue;
     QVariantList m_library;
     QVariantList m_waveform;

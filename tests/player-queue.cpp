@@ -283,6 +283,13 @@ int main(int argc, char **argv)
     ok &= check(player.savePlaylist("Large playlist") &&
                 player.playlistTracks("Large playlist").size() == player.queueSize(),
                 "10000-track playlist did not preserve all entries");
+    player.selectPlaylistModel("Large playlist");
+    ok &= check(player.selectedPlaylistModel()->rowCount() == player.queueSize() &&
+                player.queueModel()->rowCount() == player.queueSize(), "Large item model count differs from storage");
+    player.setLibraryFilter("track-04999");
+    ok &= check(player.libraryModel()->rowCount() == 1, "C++ library filtering failed");
+    player.setLibraryFilter("");
+    ok &= check(player.libraryModel()->rowCount() == librarySize, "Clearing model filter lost rows");
     player.save();
     persisted.sync();
     ok &= check(persisted.value("queue").toStringList().size() == player.queueSize(),
