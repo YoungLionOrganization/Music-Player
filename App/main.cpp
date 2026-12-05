@@ -365,6 +365,18 @@ int main(int argc, char **argv)
         }
         if (!spectrum->property("active").toBool() || waveform->property("active").toBool())
             ok = false;
+        shell->setProperty("lowPowerMode", true);
+        settle(80);
+        auto *lowPowerArtwork = findVisual(shell, QStringLiteral("lowPowerArtwork"));
+        if (spectrum->property("active").toBool() || waveform->property("active").toBool() ||
+            player.visualizationActive() || !lowPowerArtwork || !lowPowerArtwork->property("visible").toBool()) {
+            qCritical() << "Low-power mode did not unload visualizers or suspend analysis";
+            ok = false;
+        }
+        shell->setProperty("lowPowerMode", false);
+        settle(80);
+        if (!spectrum->property("active").toBool() || waveform->property("active").toBool())
+            ok = false;
         theme->setProperty("visualSmoothing", true);
         shell->setProperty("visualizationId", "builtin:waveform");
         settle(100);

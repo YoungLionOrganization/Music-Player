@@ -12,6 +12,7 @@ Item {
     required property var player
     required property var plugins
     property alias visualizationId: preferences.visualizationId
+    property alias lowPowerMode: preferences.lowPowerMode
     property int section: 0
     property int sectionBeforeQueue: 0
     property bool settingsOpen: false
@@ -69,6 +70,7 @@ Item {
         category: "Appearance"
         property bool lightTheme: false
         property bool reduceMotion: false
+        property bool lowPowerMode: false
         property string customLogoColor: ""
         property string visualizationId: "builtin:spectrum"
         onReduceMotionChanged: Constants.reduceMotion = reduceMotion
@@ -1018,7 +1020,7 @@ Item {
                             objectName: "visualizerStack"
                             anchors.fill: parent
                             readonly property bool stageActive: visible && visualScene.visible && shell.player.index >= 0
-                            readonly property bool analysisActive: stageActive && Window.window !== null
+                            readonly property bool analysisActive: stageActive && !preferences.lowPowerMode && Window.window !== null
                                 && Window.window.visible && Window.window.visibility !== Window.Minimized
                                 && Qt.application.state !== Qt.ApplicationSuspended
                                 && Qt.application.state !== Qt.ApplicationHidden
@@ -1061,6 +1063,15 @@ Item {
                                 id: nebulaEffect
                                 NebulaSphere { player: shell.player }
                             }
+                            Image {
+                                objectName: "lowPowerArtwork"
+                                anchors.centerIn: parent
+                                width: Math.min(parent.width, parent.height, 112)
+                                height: width
+                                source: shell.artwork(Constants.isDark ? "music" : "music-ink")
+                                fillMode: Image.PreserveAspectFit
+                                visible: visualStack.stageActive && preferences.lowPowerMode
+                            }
                             Repeater {
                                 // Each mode has its own instance while transitioning.
                                 // Outgoing built-ins freeze their final painted frame.
@@ -1068,17 +1079,17 @@ Item {
                                 delegate: Loader {
                                     id: visualLayer
                                     required property var modelData
-                                    readonly property bool selected: visualStack.stageActive && shell.visualEffect.key === modelData.key
+                                    readonly property bool selected: visualStack.stageActive && !preferences.lowPowerMode && shell.visualEffect.key === modelData.key
                                     readonly property bool builtin: modelData.key.indexOf("builtin:") === 0
                                     objectName: "visualLayer:" + modelData.key
                                     anchors.fill: parent
                                     z: selected ? 1 : 0
                                     opacity: selected ? 1 : 0
                                     Behavior on opacity {
-                                        enabled: Constants.smoothVisuals && visualStack.stageActive
+                                        enabled: Constants.smoothVisuals && visualStack.stageActive && !preferences.lowPowerMode
                                         NumberAnimation { duration: Constants.visualFadeDuration; easing.type: Easing.InOutCubic }
                                     }
-                                    active: visualStack.stageActive && (selected || opacity > 0.001)
+                                    active: visualStack.stageActive && !preferences.lowPowerMode && (selected || opacity > 0.001)
                                     visible: active
                                     sourceComponent: !builtin ? null
                                         : modelData.key === "builtin:spectrum" ? spectrumEffect
@@ -1943,6 +1954,17 @@ Item {
                                     text: qsTr("Visualizer motion")
                                     font.weight: Font.DemiBold
                                     Layout.topMargin: 8
+                                }
+                                Switch {
+                                    text: qsTr("Low-power mode")
+                                    checked: preferences.lowPowerMode
+                                    onToggled: preferences.lowPowerMode = checked
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    color: Constants.textSecondary
+                                    text: qsTr("Replace live visualizers with static artwork and suspend audio analysis. Playback quality is unchanged.")
                                 }
                                 Switch { text: qsTr("Reduce motion"); checked: preferences.reduceMotion; onToggled: preferences.reduceMotion = checked }
                                 Switch {
