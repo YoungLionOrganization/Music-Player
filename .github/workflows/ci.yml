@@ -28,6 +28,10 @@ jobs:
           done
   test:
     uses: ./.github/workflows/platform-build.yml
+  android:
+    uses: ./.github/workflows/android-build.yml
+    with:
+      validate_only: true
   source-packaging:
     runs-on: ubuntu-24.04
     timeout-minutes: 20

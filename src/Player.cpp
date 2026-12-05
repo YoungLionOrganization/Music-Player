@@ -1,4 +1,5 @@
 #include "Player.h"
+#include "LibrarySearch.h"
 
 #include <QAudioBuffer>
 #include <QCoreApplication>
@@ -22,17 +23,131 @@
 #include <QSqlQuery>
 #include <QStandardPaths>
 #include <QTimer>
+#include <QUuid>
 
 #include <cmath>
+#ifdef Q_OS_ANDROID
+#include <QJniObject>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QCache>
+#include <QMutex>
+#endif
 
 namespace {
+#ifdef Q_OS_ANDROID
+QMutex documentNamesMutex;
+QCache<QString, QString> documentNames(50000);
+
+QString documentKey(const QUrl &url)
+{
+    return url.toString(QUrl::FullyEncoded);
+}
+
+void rememberDocumentName(const QUrl &url, const QString &name)
+{
+    if (name.isEmpty())
+        return;
+    QMutexLocker lock(&documentNamesMutex);
+    documentNames.insert(documentKey(url), new QString(name));
+}
+
+void persistDocument(const QUrl &url)
+{
+    if (url.scheme() != "content")
+        return;
+    const auto context = QNativeInterface::QAndroidApplication::context();
+    if (context.isValid())
+        QJniObject::callStaticMethod<void>("xyz/younglion/musicplayer/AudioDocuments",
+            "persistRead", "(Landroid/content/Context;Ljava/lang/String;)V",
+            context.object(), QJniObject::fromString(documentKey(url)).object<jstring>());
+}
+
+QList<QUrl> decodeAndroidTracks(const QJniObject &result)
+{
+    if (!result.isValid())
+        return {};
+    const auto rows = QJsonDocument::fromJson(result.toString().toUtf8()).array();
+    struct Entry { QUrl url; QString title; };
+    QList<Entry> entries;
+    entries.reserve(rows.size());
+    for (const auto &value : rows) {
+        const auto row = value.toObject();
+        const QUrl url(row.value("url").toString(), QUrl::StrictMode);
+        if (!url.isValid() || url.scheme() != "content" || url.authority().isEmpty())
+            continue;
+        const auto title = row.value("title").toString();
+        rememberDocumentName(url, title);
+        entries.append({url, title});
+    }
+    std::sort(entries.begin(), entries.end(), [](const Entry &a, const Entry &b) {
+        const int order = QString::compare(a.title, b.title, Qt::CaseInsensitive);
+        return order == 0 ? documentKey(a.url) < documentKey(b.url) : order < 0;
+    });
+    QList<QUrl> tracks;
+    tracks.reserve(entries.size());
+    for (const auto &entry : entries)
+        tracks.append(entry.url);
+    return tracks;
+}
+
+QList<QUrl> androidFolderTracks(const QUrl &folder, bool recursive, LibraryImportControl *control)
+{
+    const auto context = QNativeInterface::QAndroidApplication::context();
+    if (!context.isValid()) return {};
+    return decodeAndroidTracks(QJniObject::callStaticObjectMethod(
+        "xyz/younglion/musicplayer/AudioDocuments", "scan",
+        "(Landroid/content/Context;Ljava/lang/String;ZJ)Ljava/lang/String;",
+        context.object(), QJniObject::fromString(documentKey(folder)).object<jstring>(),
+        jboolean(recursive), jlong(reinterpret_cast<quintptr>(control))));
+}
+
+QList<QUrl> androidDeviceTracks(LibraryImportControl *control)
+{
+    const auto context = QNativeInterface::QAndroidApplication::context();
+    if (!context.isValid()) return {};
+    return decodeAndroidTracks(QJniObject::callStaticObjectMethod(
+        "xyz/younglion/musicplayer/AudioDocuments", "scanMediaStore",
+        "(Landroid/content/Context;J)Ljava/lang/String;",
+        context.object(), jlong(reinterpret_cast<quintptr>(control))));
+}
+#endif
+
+bool accessibleFolder(const QUrl &folder)
+{
+#ifdef Q_OS_ANDROID
+    // Do not query a SAF provider on the UI thread. The worker validates access.
+    if (folder.scheme() == "content")
+        return folder.isValid() && !folder.authority().isEmpty();
+#endif
+    return folder.isLocalFile() && QFileInfo(folder.toLocalFile()).isDir();
+}
+
+QString folderTitle(const QUrl &folder)
+{
+    if (folder.isLocalFile())
+        return QFileInfo(QDir::cleanPath(folder.toLocalFile())).fileName();
+    // External storage document IDs contain a path, but opaque provider IDs
+    // are not necessarily human-readable. Use a neutral fallback there.
+    const auto path = folder.path(QUrl::FullyDecoded);
+    return path.section('/', -1).section(':', -1);
+}
+
 QString labelFor(const QUrl &url)
 {
 #ifdef Q_OS_ANDROID
     if (url.scheme() == "content") {
-        const auto displayName = QFileInfo(url.toString(QUrl::FullyEncoded)).fileName();
-        if (!displayName.isEmpty())
-            return displayName;
+        {
+            QMutexLocker lock(&documentNamesMutex);
+            if (const auto *cached = documentNames.object(documentKey(url)))
+                return *cached;
+        }
+        // Avoid a provider IPC for every row when restoring a large playlist.
+        // Scans supply provider display names; external-storage IDs expose filenames.
+        const auto name = url.path(QUrl::FullyDecoded).section('/', -1).section(':', -1);
+        if (!name.isEmpty())
+            return name;
     }
 #endif
     if (url.isLocalFile() || url.scheme() == "content") {
@@ -57,8 +172,12 @@ bool supported(const QUrl &url)
     return (scheme == "http" || scheme == "https") && !url.host().isEmpty();
 }
 
-QList<QUrl> folderTracks(const QUrl &folder, bool recursive)
+QList<QUrl> folderTracks(const QUrl &folder, bool recursive, LibraryImportControl *control = nullptr)
 {
+#ifdef Q_OS_ANDROID
+    if (folder.scheme() == "content")
+        return androidFolderTracks(folder, recursive, control);
+#endif
     QList<QUrl> tracks;
     if (!folder.isLocalFile())
         return tracks;
@@ -71,6 +190,7 @@ QList<QUrl> folderTracks(const QUrl &folder, bool recursive)
     QDirIterator files(root, QDir::Files | QDir::Readable | QDir::NoSymLinks,
                        recursive ? QDirIterator::Subdirectories : QDirIterator::NoIteratorFlags);
     while (files.hasNext()) {
+        if (control && control->cancelled()) return {};
         const QFileInfo info(files.next());
         if (!extensions.contains(info.suffix().toLower()))
             continue;
@@ -79,6 +199,7 @@ QList<QUrl> folderTracks(const QUrl &folder, bool recursive)
             continue;
         seen.insert(path);
         tracks.append(QUrl::fromLocalFile(path));
+        if (control) control->found.fetch_add(1);
     }
     std::sort(tracks.begin(), tracks.end(), [](const QUrl &a, const QUrl &b) {
         const QString left = a.toLocalFile(), right = b.toLocalFile();
@@ -88,6 +209,17 @@ QList<QUrl> folderTracks(const QUrl &folder, bool recursive)
     return tracks;
 }
 }
+
+#ifdef Q_OS_ANDROID
+extern "C" JNIEXPORT jboolean JNICALL
+Java_xyz_younglion_musicplayer_AudioDocuments_reportScanProgress(JNIEnv *, jclass, jlong handle, jint found)
+{
+    auto *control = reinterpret_cast<LibraryImportControl *>(static_cast<quintptr>(handle));
+    if (!control) return JNI_TRUE;
+    control->found.store(found);
+    return control->cancelled() ? JNI_FALSE : JNI_TRUE;
+}
+#endif
 
 Player::Player(QObject *parent) : QObject(parent)
 {
@@ -109,19 +241,40 @@ Player::Player(QObject *parent) : QObject(parent)
     connect(&m_transitionTimer,&QTimer::timeout,this,&Player::tickTransition);
     connectDeck(&m_deckA,&m_tapA);
     connectDeck(&m_deckB,&m_tapB);
+    m_queueModel.setLabel(labelFor);
+    connect(this, &Player::queueChanged, this, [this] {
+        m_queueDirty = true;
+        m_queueModel.setUrls(m_queue);
+    });
+    connect(this, &Player::playlistsChanged, this, [this] {
+        selectPlaylistModel(m_selectedPlaylist);
+    });
     connect(qApp, &QCoreApplication::aboutToQuit, this, &Player::save);
     auto *checkpoint = new QTimer(this);
     checkpoint->setInterval(10000);
     connect(checkpoint, &QTimer::timeout, this, &Player::save);
     checkpoint->start();
+    m_importProgressTimer.setInterval(125);
+    connect(&m_importProgressTimer, &QTimer::timeout, this, &Player::libraryImportProgressChanged);
 
     const auto data = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
     QDir().mkpath(data);
+    if (!m_playlistStore.open(QDir(data).filePath("playlists.sqlite"), m_settings.value("playlists").toMap(), labelFor, supported))
+        m_error = tr("The playlist database could not be opened or migrated. Existing settings were retained.");
     m_libraryDb = QSqlDatabase::addDatabase("QSQLITE", "music-library");
     m_libraryDb.setDatabaseName(QDir(data).filePath("library.sqlite"));
     if (m_libraryDb.open()) {
         QSqlQuery schema(m_libraryDb);
+        schema.exec("PRAGMA journal_mode=WAL");
+        schema.finish();
         schema.exec("CREATE TABLE IF NOT EXISTS tracks (url TEXT PRIMARY KEY, title TEXT NOT NULL)");
+        schema.exec("CREATE INDEX IF NOT EXISTS tracks_title_order ON tracks(title COLLATE NOCASE, url)");
+        schema.finish();
+        m_librarySearchIndexed = younglion::installLibrarySearch(m_libraryDb);
+        if (!m_librarySearchIndexed && !younglion::disableLibrarySearch(m_libraryDb)) {
+            m_error = tr("The optional search index could not be disabled.");
+            m_libraryDb.close();
+        }
         refreshLibrary();
     }
     const auto storedQueue = m_settings.value("queue").toStringList();
@@ -152,10 +305,12 @@ Player::Player(QObject *parent) : QObject(parent)
             }
         }
     }
+    m_queueModel.setUrls(m_queue);
 }
 
 Player::~Player()
 {
+    if (m_importControl) m_importControl->cancel();
     m_transitionTimer.stop();
     m_deckA.disconnect(this);
     m_deckB.disconnect(this);
@@ -421,9 +576,28 @@ QString Player::title() const
     return metadata.isEmpty() ? labelFor(m_media->source()) : metadata;
 }
 
+void Player::setLibraryFilter(const QString &query)
+{
+    const auto normalized = query.trimmed();
+    if (m_libraryFilter == normalized) return;
+    m_libraryFilter = normalized;
+    refreshLibraryModel();
+}
+
+void Player::selectPlaylistModel(const QString &name)
+{
+    m_selectedPlaylist = name;
+    const int count = name.isEmpty() ? 0 : m_playlistStore.size(name);
+    m_playlistModel.setSource(count, [this, name](int first, int limit) {
+        return m_playlistStore.page(name, first, limit);
+    });
+    emit selectedPlaylistCountChanged();
+}
+
 QVariantList Player::queue() const
 {
     QVariantList rows;
+    rows.reserve(m_queue.size());
     for (const auto &url : m_queue)
         rows.append(QVariantMap{{"title", labelFor(url)}, {"url", url}});
     return rows;
@@ -431,13 +605,29 @@ QVariantList Player::queue() const
 
 void Player::enqueue(QUrl url)
 {
-    if (!supported(url)) {
+    enqueueMany({QVariant::fromValue(url)});
+}
+
+void Player::enqueueMany(const QVariantList &urls)
+{
+    QList<QUrl> accepted;
+    accepted.reserve(urls.size());
+    for (const auto &value : urls) {
+        const QUrl url = value.toUrl();
+        if (!supported(url))
+            continue;
+#ifdef Q_OS_ANDROID
+        persistDocument(url);
+#endif
+        accepted.append(url);
+    }
+    if (accepted.isEmpty()) {
         m_error = tr("Select a local file or enter an HTTP or HTTPS stream URL.");
         emit stateChanged();
         return;
     }
     m_error.clear();
-    m_queue.append(url);
+    m_queue.append(accepted);
     if (m_index < 0)
         select(0);
     else
@@ -460,21 +650,12 @@ void Player::enqueueStream(const QString &address)
 
 QStringList Player::playlists() const
 {
-    return m_settings.value("playlists").toMap().keys();
+    return m_playlistStore.names();
 }
 
 QVariantList Player::playlistSummaries() const
 {
-    QVariantList rows;
-    const auto lists = m_settings.value("playlists").toMap();
-    for (auto it = lists.cbegin(); it != lists.cend(); ++it) {
-        int count = 0;
-        for (const auto &stored : it.value().toStringList())
-            if (supported(QUrl(stored)))
-                ++count;
-        rows.append(QVariantMap{{"name", it.key()}, {"count", count}});
-    }
-    return rows;
+    return m_playlistStore.summaries();
 }
 
 bool Player::playlistError(const QString &message)
@@ -484,49 +665,50 @@ bool Player::playlistError(const QString &message)
     return false;
 }
 
+bool Player::playlistEdited()
+{
+    m_error.clear();
+    emit playlistsChanged();
+    emit libraryChanged(); // Retain compatibility with existing extensions.
+    emit stateChanged();
+    return true;
+}
+
 QList<QUrl> Player::readPlaylist(const QString &name) const
 {
     QList<QUrl> result;
-    const auto tracks = m_settings.value("playlists").toMap().value(name).toStringList();
-    for (const auto &track : tracks) {
-        const QUrl url(track);
-        if (supported(url))
+    const auto rows = m_playlistStore.rows(name);
+    result.reserve(rows.size());
+    for (const auto &row : rows) {
+        const auto map = row.toMap();
+        const auto url = map.value("url").toUrl();
+        if (supported(url)) {
+#ifdef Q_OS_ANDROID
+            if (url.scheme() == "content") rememberDocumentName(url, map.value("title").toString());
+#endif
             result.append(url);
+        }
     }
     return result;
 }
 
 QVariantList Player::playlistTracks(const QString &name) const
 {
-    QVariantList rows;
-    for (const auto &url : readPlaylist(name))
-        rows.append(QVariantMap{{"title", labelFor(url)}, {"url", url}});
-    return rows;
+    return m_playlistStore.rows(name);
 }
 
 bool Player::storePlaylist(const QString &name, const QList<QUrl> &tracks, bool overwrite, bool allowEmpty)
 {
-    const QString title = name.trimmed();
+    const auto title = name.trimmed();
     if (title.isEmpty())
         return playlistError(tr("Enter a playlist name."));
     if (tracks.isEmpty() && !allowEmpty)
         return playlistError(tr("The playlist has no supported tracks."));
-    auto lists = m_settings.value("playlists").toMap();
-    if (lists.contains(title) && !overwrite)
-        return playlistError(tr("A playlist with this name already exists. Choose another name or update it explicitly."));
-    QStringList urls;
-    for (const auto &url : tracks)
-        urls.append(url.toString(QUrl::FullyEncoded));
-    lists.insert(title, urls);
-    m_settings.setValue("playlists", lists);
-    m_settings.sync();
-    if (m_settings.status() != QSettings::NoError)
+    if (!overwrite && m_playlistStore.contains(title))
+        return playlistError(tr("A playlist with this name already exists."));
+    if (!m_playlistStore.store(title, tracks, overwrite, labelFor))
         return playlistError(tr("The playlist could not be saved."));
-    m_error.clear();
-    emit playlistsChanged();
-    emit libraryChanged(); // Retain compatibility with existing extensions.
-    emit stateChanged();
-    return true;
+    return playlistEdited();
 }
 
 bool Player::savePlaylist(const QString &name)
@@ -541,36 +723,36 @@ bool Player::createPlaylist(const QString &name)
 
 bool Player::addToPlaylist(const QString &name, const QVariantList &urls)
 {
-    if (!playlists().contains(name))
-        return playlistError(tr("Select an existing playlist."));
-    auto tracks = readPlaylist(name);
-    const auto originalSize = tracks.size();
+    QList<QUrl> tracks;
+    tracks.reserve(urls.size());
     for (const auto &value : urls) {
         const auto url = value.toUrl();
-        if (supported(url))
+        if (supported(url)) {
+#ifdef Q_OS_ANDROID
+            persistDocument(url);
+#endif
             tracks.append(url);
+        }
     }
-    if (tracks.size() == originalSize)
+    if (tracks.isEmpty())
         return playlistError(tr("No supported tracks were selected."));
-    return storePlaylist(name, tracks, true, true);
+    if (!m_playlistStore.append(name, tracks, labelFor))
+        return playlistError(tr("The playlist could not be updated."));
+    return playlistEdited();
 }
 
 bool Player::removePlaylistTrack(const QString &name, int index)
 {
-    auto tracks = readPlaylist(name);
-    if (index < 0 || index >= tracks.size())
+    if (!m_playlistStore.removeTrack(name, index))
         return playlistError(tr("Select an existing track."));
-    tracks.removeAt(index);
-    return storePlaylist(name, tracks, true, true);
+    return playlistEdited();
 }
 
 bool Player::movePlaylistTrack(const QString &name, int from, int to)
 {
-    auto tracks = readPlaylist(name);
-    if (from < 0 || to < 0 || from >= tracks.size() || to >= tracks.size())
+    if (!m_playlistStore.moveTrack(name, from, to))
         return playlistError(tr("Select a valid track position."));
-    tracks.move(from, to);
-    return storePlaylist(name, tracks, true, true);
+    return playlistEdited();
 }
 
 void Player::replaceQueue(const QList<QUrl> &tracks, int index, bool startPlaying)
@@ -597,14 +779,27 @@ bool Player::playPlaylistAt(const QString &name, int index)
 void Player::playLibraryTrack(const QUrl &url)
 {
     QList<QUrl> tracks;
-    for (const auto &row : m_library) {
-        const auto track = row.toMap().value("url").toUrl();
-        if (supported(track))
-            tracks.append(track);
+    tracks.reserve(m_libraryCount);
+    QSqlQuery read(m_libraryDb);
+    if (!read.exec("SELECT url, title FROM tracks ORDER BY title COLLATE NOCASE, url")) {
+        playlistError(read.lastError().text());
+        return;
     }
-    const int index = tracks.indexOf(url);
-    if (index >= 0)
-        replaceQueue(tracks, index, true);
+    int index = -1;
+    while (read.next()) {
+        const QUrl track(read.value(0).toString());
+        if (!supported(track)) continue;
+        if (track == url) index = int(tracks.size());
+#ifdef Q_OS_ANDROID
+        if (track.scheme() == "content") rememberDocumentName(track, read.value(1).toString());
+#endif
+        tracks.append(track);
+    }
+    if (read.lastError().isValid()) {
+        playlistError(read.lastError().text());
+        return;
+    }
+    if (index >= 0) replaceQueue(tracks, index, true);
 }
 
 bool Player::updatePlaylist(const QString &name)
@@ -640,51 +835,32 @@ bool Player::loadPlaylist(const QString &name, bool startPlaying)
 
 bool Player::renamePlaylist(const QString &name, const QString &newName)
 {
-    auto lists = m_settings.value("playlists").toMap();
     const QString title = newName.trimmed();
-    if (!lists.contains(name) || title.isEmpty())
+    if (!m_playlistStore.contains(name) || title.isEmpty())
         return playlistError(tr("Select a playlist and enter a new name."));
     if (title == name)
         return true;
-    if (lists.contains(title))
-        return playlistError(tr("A playlist with this name already exists."));
-    lists.insert(title, lists.take(name));
-    m_settings.setValue("playlists", lists);
-    m_settings.sync();
-    if (m_settings.status() != QSettings::NoError)
+    if (!m_playlistStore.rename(name, title))
         return playlistError(tr("The playlist could not be renamed."));
-    m_error.clear();
-    emit playlistsChanged();
-    emit libraryChanged(); // Retain compatibility with existing extensions.
-    emit stateChanged();
-    return true;
+    return playlistEdited();
 }
 
 bool Player::removePlaylist(const QString &name)
 {
-    auto lists = m_settings.value("playlists").toMap();
-    if (!lists.remove(name))
+    if (!m_playlistStore.remove(name))
         return playlistError(tr("Select an existing playlist."));
-    m_settings.setValue("playlists", lists);
-    m_settings.sync();
-    if (m_settings.status() != QSettings::NoError)
-        return playlistError(tr("The playlist could not be removed."));
-    m_error.clear();
-    emit playlistsChanged();
-    emit libraryChanged(); // Retain compatibility with existing extensions.
-    emit stateChanged();
-    return true;
+    return playlistEdited();
 }
 
 QString Player::createFolderPlaylist(const QString &name, const QUrl &folder, bool recursive)
 {
-    if (!folder.isLocalFile() || !QFileInfo(folder.toLocalFile()).isDir()) {
+    if (!accessibleFolder(folder)) {
         playlistError(tr("Select an accessible local music folder."));
         return {};
     }
     QString title = name.trimmed();
     if (title.isEmpty())
-        title = QFileInfo(QDir::cleanPath(folder.toLocalFile())).fileName();
+        title = folderTitle(folder);
     if (title.isEmpty())
         title = tr("Music folder");
     return storePlaylist(title, folderTracks(folder, recursive), false) ? title : QString();
@@ -694,14 +870,14 @@ void Player::createFolderPlaylistAsync(const QString &name, const QUrl &folder, 
 {
     if (m_playlistBusy)
         return;
-    if (!folder.isLocalFile() || !QFileInfo(folder.toLocalFile()).isDir()) {
+    if (!accessibleFolder(folder)) {
         playlistError(tr("Select an accessible local music folder."));
         emit folderPlaylistCreated(QString());
         return;
     }
     QString title = name.trimmed();
     if (title.isEmpty())
-        title = QFileInfo(QDir::cleanPath(folder.toLocalFile())).fileName();
+        title = folderTitle(folder);
     if (title.isEmpty())
         title = tr("Music folder");
     if (playlists().contains(title)) {
@@ -873,23 +1049,119 @@ bool Player::exportPlaylist(const QString &name, const QUrl &file)
     return true;
 }
 
-bool Player::addLibraryTracks(const QVariantList &urls)
+namespace {
+QList<QUrl> selectedLibraryTracks(const QVariantList &urls, LibraryImportControl *control = nullptr)
 {
-    if (!m_libraryDb.isOpen())
-        return playlistError(tr("The music library is unavailable."));
     QList<QUrl> tracks;
+    tracks.reserve(urls.size());
     for (const auto &value : urls) {
+        if (control && control->cancelled()) return {};
         const auto url = value.toUrl();
+#ifdef Q_OS_ANDROID
+        if (url.scheme() == "content" && supported(url)) {
+            persistDocument(url);
+            tracks.append(url);
+            if (control) control->found.fetch_add(1);
+            continue;
+        }
+#endif
         if (!url.isLocalFile())
             continue;
         const QFileInfo info(url.toLocalFile());
         const auto path = info.canonicalFilePath();
-        if (info.isFile() && info.isReadable() && !path.isEmpty())
+        if (info.isFile() && info.isReadable() && !path.isEmpty()) {
             tracks.append(QUrl::fromLocalFile(path));
+            if (control) control->found.fetch_add(1);
+        }
     }
-    if (tracks.isEmpty())
-        return playlistError(tr("Select accessible local music files."));
-    return storeLibraryTracks(tracks);
+    return tracks;
+}
+
+struct LibraryResult {
+    int count = 0;
+    QString error;
+};
+
+QString writeLibrary(QSqlDatabase &db, const QList<QUrl> &tracks, LibraryImportControl *control = nullptr)
+{
+    if (!db.transaction())
+        return db.lastError().text();
+    QSqlQuery insert(db);
+    if (!insert.prepare("INSERT OR IGNORE INTO tracks (url, title) VALUES (?, ?)")) {
+        db.rollback();
+        return insert.lastError().text();
+    }
+    for (const auto &url : tracks) {
+        if (control && control->cancelled()) { db.rollback(); return QStringLiteral("cancelled"); }
+        insert.bindValue(0, url.toString(QUrl::FullyEncoded));
+        insert.bindValue(1, labelFor(url));
+        if (!insert.exec()) {
+            db.rollback();
+            return insert.lastError().text();
+        }
+        if (control) control->processed.fetch_add(1);
+    }
+    insert.finish();
+    if (control) {
+        int writing = 1;
+        if (!control->phase.compare_exchange_strong(writing, 2)) {
+            db.rollback();
+            return QStringLiteral("cancelled");
+        }
+    }
+    if (!db.commit()) {
+        db.rollback();
+        return db.lastError().text();
+    }
+    return {};
+}
+
+LibraryResult countLibrary(QSqlDatabase &db)
+{
+    LibraryResult result;
+    QSqlQuery read(db);
+    if (!read.exec("SELECT COUNT(*) FROM tracks") || !read.next()) {
+        result.error = read.lastError().text();
+        if (result.error.isEmpty()) result.error = QStringLiteral("Unable to count library tracks.");
+    } else {
+        result.count = read.value(0).toInt();
+    }
+    return result;
+}
+
+QVariantList libraryRows(const QSqlDatabase &db, const QString &filter, int first = 0, int limit = -1, bool indexed = false)
+{
+    QVariantList rows;
+    if (!db.isOpen()) return rows;
+    QSqlQuery q(db);
+    q.prepare(QStringLiteral("SELECT url, title FROM tracks") + younglion::librarySearchWhere(filter, indexed) +
+              QStringLiteral(" ORDER BY title COLLATE NOCASE, url LIMIT ? OFFSET ?"));
+    younglion::bindLibrarySearch(q, filter, indexed);
+    q.addBindValue(limit);
+    q.addBindValue(first);
+    if (!q.exec()) return rows;
+    while (q.next()) {
+        const QUrl url(q.value(0).toString());
+#ifdef Q_OS_ANDROID
+        if (url.scheme() == "content") rememberDocumentName(url, q.value(1).toString());
+#endif
+        rows.append(QVariantMap{{"url", url}, {"title", q.value(1)}});
+    }
+    return rows;
+}
+
+}
+
+bool Player::addLibraryTracks(const QVariantList &urls)
+{
+    if (m_libraryBusy || !m_libraryDb.isOpen())
+        return playlistError(tr("The music library is busy or unavailable."));
+    return storeLibraryTracks(selectedLibraryTracks(urls));
+}
+
+void Player::addLibraryTracksAsync(const QVariantList &urls)
+{
+    startLibraryImport([urls](LibraryImportControl *control) { return selectedLibraryTracks(urls, control); });
 }
 
 bool Player::storeLibraryTracks(const QList<QUrl> &tracks)
@@ -898,25 +1170,9 @@ bool Player::storeLibraryTracks(const QList<QUrl> &tracks)
         return playlistError(tr("The music library is unavailable."));
     if (tracks.isEmpty())
         return playlistError(tr("No supported audio files were found."));
-    if (!m_libraryDb.transaction())
-        return playlistError(m_libraryDb.lastError().text());
-    QSqlQuery insert(m_libraryDb);
-    if (!insert.prepare("INSERT OR IGNORE INTO tracks (url, title) VALUES (?, ?)")) {
-        m_libraryDb.rollback();
-        return playlistError(insert.lastError().text());
-    }
-    for (const auto &url : tracks) {
-        insert.bindValue(0, url.toString(QUrl::FullyEncoded));
-        insert.bindValue(1, labelFor(url));
-        if (!insert.exec()) {
-            m_libraryDb.rollback();
-            return playlistError(insert.lastError().text());
-        }
-    }
-    if (!m_libraryDb.commit()) {
-        m_libraryDb.rollback();
-        return playlistError(m_libraryDb.lastError().text());
-    }
+    const auto error = writeLibrary(m_libraryDb, tracks);
+    if (!error.isEmpty())
+        return playlistError(error);
     m_error.clear();
     refreshLibrary();
     emit stateChanged();
@@ -927,41 +1183,185 @@ void Player::scanFolder(const QUrl &folder)
 {
     if (m_libraryBusy)
         return;
-    if (!m_libraryDb.isOpen() || !folder.isLocalFile() || !QFileInfo(folder.toLocalFile()).isDir()) {
-        playlistError(tr("Select an accessible local music folder and ensure the library is available."));
+    if (!accessibleFolder(folder)) {
+        playlistError(tr("Select an accessible music folder."));
         emit libraryScanFinished(false);
         return;
     }
+    startLibraryImport([folder](LibraryImportControl *control) { return folderTracks(folder, true, control); });
+}
 
+void Player::scanDeviceMusic()
+{
+#ifdef Q_OS_ANDROID
+    if (m_libraryBusy) return;
+    const auto context = QNativeInterface::QAndroidApplication::context();
+    if (context.isValid()) {
+        QJniObject::callStaticMethod<void>("xyz/younglion/musicplayer/MusicPlayerActivity",
+            "requestMusicAccess", "(Landroid/content/Context;)V", context.object());
+        return;
+    }
+#endif
+    playlistError(tr("Device music discovery is unavailable."));
+    emit libraryScanFinished(false);
+}
+
+void Player::deviceMusicPermissionResult(bool granted)
+{
+#ifdef Q_OS_ANDROID
+    if (m_libraryBusy) return;
+    if (granted) {
+        startLibraryImport([](LibraryImportControl *control) { return androidDeviceTracks(control); });
+        return;
+    }
+#else
+    Q_UNUSED(granted);
+#endif
+    playlistError(tr("Music access was not granted. You can still select a folder or individual files."));
+    emit libraryScanFinished(false);
+}
+
+QString Player::libraryImportStatus() const
+{
+    if (!m_importControl) return {};
+    const int phase = m_importControl->phase.load();
+    const int found = m_importControl->found.load();
+    if (phase == 3) return tr("Cancelling import…");
+    if (phase == 2) return tr("Finalizing library…");
+    if (phase == 1) return tr("Saving %1 / %2 tracks").arg(m_importControl->processed.load()).arg(found);
+    return tr("Found %1 tracks…").arg(found);
+}
+
+bool Player::libraryImportCancelable() const
+{
+    return m_importControl && m_importControl->phase.load() < 2;
+}
+
+void Player::cancelLibraryImport()
+{
+    if (m_importControl) m_importControl->cancel();
+    emit libraryImportProgressChanged();
+}
+
+void Player::startLibraryImport(std::function<QList<QUrl>(LibraryImportControl *)> collect)
+{
+    if (m_libraryBusy)
+        return;
+    if (!m_libraryDb.isOpen()) {
+        playlistError(tr("The music library is unavailable."));
+        emit libraryScanFinished(false);
+        return;
+    }
+    const auto databasePath = m_libraryDb.databaseName();
+    const auto emptyError = tr("No supported audio files were found, or the folder is inaccessible.");
+    const auto workerError = tr("The library import did not complete.");
+    const auto cancelError = tr("Music import cancelled. The existing library was preserved.");
+    m_importControl = std::make_shared<LibraryImportControl>();
+    const auto control = m_importControl;
     m_libraryBusy = true;
+    m_importProgressTimer.start();
     emit libraryBusyChanged();
-    auto promise = std::make_shared<QPromise<QList<QUrl>>>();
-    auto *watcher = new QFutureWatcher<QList<QUrl>>(this);
-    connect(watcher, &QFutureWatcher<QList<QUrl>>::finished, this, [this, watcher] {
+    emit libraryImportProgressChanged();
+    auto promise = std::make_shared<QPromise<LibraryResult>>();
+    auto *watcher = new QFutureWatcher<LibraryResult>(this);
+    connect(watcher, &QFutureWatcher<LibraryResult>::finished, this, [this, watcher, workerError] {
         const auto future = watcher->future();
-        const auto tracks = future.resultCount() > 0 ? future.result() : QList<QUrl>();
+        auto result = future.resultCount() > 0 ? future.result() : LibraryResult{0, workerError};
         watcher->deleteLater();
-        // Keep SQLite access on its owning thread. Only enumeration and
-        // path resolution run in the worker.
-        const bool success = storeLibraryTracks(tracks);
+        const bool success = result.error.isEmpty();
+        if (success) {
+            m_libraryCount = result.count;
+            refreshLibraryModel();
+            m_error.clear();
+            emit libraryChanged();
+            emit stateChanged();
+        } else {
+            playlistError(result.error);
+        }
+        m_importProgressTimer.stop();
+        m_importControl.reset();
         m_libraryBusy = false;
         emit libraryBusyChanged();
+        emit libraryImportProgressChanged();
         emit libraryScanFinished(success);
     });
     promise->start();
     watcher->setFuture(promise->future());
-    QThreadPool::globalInstance()->start([promise, folder] {
-        promise->addResult(folderTracks(folder, true));
+    QThreadPool::globalInstance()->start([promise, databasePath, collect = std::move(collect), emptyError, cancelError, control] {
+        LibraryResult result;
+        const auto tracks = collect(control.get());
+        control->found.store(int(tracks.size()));
+        int collecting = 0;
+        if (!control->phase.compare_exchange_strong(collecting, 1)) {
+            result.error = cancelError;
+        } else if (tracks.isEmpty()) {
+            result.error = emptyError;
+        } else {
+            // SQLite connections belong to the thread that creates them.
+            const auto connection = QStringLiteral("library-import-") + QUuid::createUuid().toString();
+            {
+                auto db = QSqlDatabase::addDatabase("QSQLITE", connection);
+                db.setDatabaseName(databasePath);
+                if (!db.open()) {
+                    result.error = db.lastError().text();
+                } else {
+                    result.error = writeLibrary(db, tracks, control.get());
+                    if (result.error.isEmpty())
+                        result = countLibrary(db);
+                    db.close();
+                }
+            }
+            QSqlDatabase::removeDatabase(connection);
+        }
+        if (control->cancelled()) result.error = cancelError;
+        promise->addResult(std::move(result));
         promise->finish();
+    });
+}
+
+QVariantList Player::library() const
+{
+    // Legacy plugin API: materialize only on explicit request.
+    return libraryRows(m_libraryDb, {});
+}
+
+void Player::refreshLibraryModel()
+{
+    if (!m_libraryDb.isOpen()) return;
+    const auto filter = m_libraryFilter;
+    int count = m_libraryCount;
+    bool indexed = m_librarySearchIndexed;
+    if (!filter.isEmpty()) {
+        auto searchCount = [&](bool useIndex) {
+            QSqlQuery q(m_libraryDb);
+            q.prepare(QStringLiteral("SELECT COUNT(*) FROM tracks") + younglion::librarySearchWhere(filter, useIndex));
+            younglion::bindLibrarySearch(q, filter, useIndex);
+            return q.exec() && q.next() ? q.value(0).toInt() : -1;
+        };
+        count = searchCount(indexed);
+        if (count < 0 && indexed) {
+            indexed = false;
+            count = searchCount(false);
+        }
+        if (count < 0) {
+            playlistError(tr("Library search failed."));
+            return;
+        }
+    }
+    m_libraryModel.setSource(count, [this, filter, indexed](int first, int limit) {
+        return libraryRows(m_libraryDb, filter, first, limit, indexed);
     });
 }
 
 void Player::refreshLibrary()
 {
-    QSqlQuery read("SELECT url, title FROM tracks ORDER BY title COLLATE NOCASE, url", m_libraryDb);
-    m_library.clear();
-    while (read.next())
-        m_library.append(QVariantMap{{"url", QUrl(read.value(0).toString())}, {"title", read.value(1)}});
+    auto result = countLibrary(m_libraryDb);
+    if (!result.error.isEmpty()) {
+        playlistError(result.error);
+        return;
+    }
+    m_libraryCount = result.count;
+    refreshLibraryModel();
     emit libraryChanged();
 }
 
@@ -1109,15 +1509,29 @@ void Player::setRepeat(int mode)
 
 void Player::save()
 {
-    QStringList urls;
-    for (const auto &url : m_queue)
-        urls.append(url.toString(QUrl::FullyEncoded));
-    m_settings.setValue("queue", urls);
+    if (m_queueDirty) {
+        QStringList urls;
+        urls.reserve(m_queue.size());
+        for (const auto &url : m_queue)
+            urls.append(url.toString(QUrl::FullyEncoded));
+        m_settings.setValue("queue", urls);
+        m_queueDirty = false;
+    }
     m_settings.setValue("index", m_index);
     m_settings.setValue("position", m_resume < 0 ? position() : m_resume);
     m_settings.setValue("volume", volume());
     m_settings.setValue("shuffle", shuffle());
     m_settings.setValue("repeat", repeat());
+}
+
+void Player::setVisualizationActive(bool active)
+{
+    if (m_visualizationActive == active)
+        return;
+    m_visualizationActive = active;
+    if (!active)
+        clearAnalysis();
+    emit visualizationActiveChanged();
 }
 
 void Player::setLiveAnalysisMode(int mode)
@@ -1155,6 +1569,8 @@ void Player::clearAnalysis()
 
 void Player::analyze(const QAudioBuffer &buffer)
 {
+    if (!m_visualizationActive)
+        return;
     if (!buffer.isValid()) {
         clearAnalysis();
         return;
@@ -1267,7 +1683,13 @@ void Player::analyze(const QAudioBuffer &buffer)
 
     // The display consumes at most 30 scope frames per second. Keep
     // collecting every audio buffer so throttling does not break history.
-    if (!m_scopePublishClock.isValid() || m_scopePublishClock.elapsed() >= 33) {
+#ifdef Q_OS_ANDROID
+    constexpr int publishInterval = 50;
+#else
+    constexpr int publishInterval = 33;
+#endif
+    const bool publishFrame = !m_scopePublishClock.isValid() || m_scopePublishClock.elapsed() >= publishInterval;
+    if (publishFrame) {
         m_scope.frame(m_scopeScratch);
         const auto &scope = m_scopeScratch;
         QVariantList lower, upper, trace;
@@ -1285,6 +1707,13 @@ void Player::analyze(const QAudioBuffer &buffer)
         m_scopePublishClock.start();
     }
 
+    // The spectrum is display data; computing it for every PCM callback
+    // wastes CPU when decoder cadence exceeds the visual refresh rate.
+    if (!publishFrame) {
+        if (m_liveAnalysisMode != 0)
+            emit audioChanged(); // Waterfall rows must not be lost.
+        return;
+    }
     const double pi = std::acos(-1.0);
     for (int frame = 0; frame < frames; ++frame)
         mono[frame] *= 0.5 - 0.5 * std::cos(2 * pi * frame / (frames - 1));
