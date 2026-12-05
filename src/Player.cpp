@@ -213,6 +213,7 @@ Player::Player(QObject *parent) : QObject(parent)
     connect(&m_transitionTimer,&QTimer::timeout,this,&Player::tickTransition);
     connectDeck(&m_deckA,&m_tapA);
     connectDeck(&m_deckB,&m_tapB);
+    connect(this, &Player::queueChanged, this, [this] { m_queueDirty = true; });
     connect(qApp, &QCoreApplication::aboutToQuit, this, &Player::save);
     auto *checkpoint = new QTimer(this);
     checkpoint->setInterval(10000);
@@ -535,16 +536,29 @@ QVariantList Player::queue() const
 
 void Player::enqueue(QUrl url)
 {
-    if (!supported(url)) {
+    enqueueMany({QVariant::fromValue(url)});
+}
+
+void Player::enqueueMany(const QVariantList &urls)
+{
+    QList<QUrl> accepted;
+    accepted.reserve(urls.size());
+    for (const auto &value : urls) {
+        const QUrl url = value.toUrl();
+        if (!supported(url))
+            continue;
+#ifdef Q_OS_ANDROID
+        persistDocument(url);
+#endif
+        accepted.append(url);
+    }
+    if (accepted.isEmpty()) {
         m_error = tr("Select a local file or enter an HTTP or HTTPS stream URL.");
         emit stateChanged();
         return;
     }
-#ifdef Q_OS_ANDROID
-    persistDocument(url);
-#endif
     m_error.clear();
-    m_queue.append(url);
+    m_queue.append(accepted);
     if (m_index < 0)
         select(0);
     else
@@ -1233,10 +1247,14 @@ void Player::setRepeat(int mode)
 
 void Player::save()
 {
-    QStringList urls;
-    for (const auto &url : m_queue)
-        urls.append(url.toString(QUrl::FullyEncoded));
-    m_settings.setValue("queue", urls);
+    if (m_queueDirty) {
+        QStringList urls;
+        urls.reserve(m_queue.size());
+        for (const auto &url : m_queue)
+            urls.append(url.toString(QUrl::FullyEncoded));
+        m_settings.setValue("queue", urls);
+        m_queueDirty = false;
+    }
     m_settings.setValue("index", m_index);
     m_settings.setValue("position", m_resume < 0 ? position() : m_resume);
     m_settings.setValue("volume", volume());

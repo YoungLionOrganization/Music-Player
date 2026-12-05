@@ -505,10 +505,7 @@ Item {
         nameFilters: Qt.platform.os === "android" ? []
                      : [qsTr("Audio files (*.mp3 *.flac *.ogg *.opus *.wav *.m4a *.aac *.wma *.aiff *.alac)"),
                         qsTr("All files (*)")]
-        onAccepted: {
-            for (const file of selectedFiles)
-                shell.player.enqueue(file)
-        }
+        onAccepted: shell.player.enqueueMany(selectedFiles)
     }
     FileDialog {
         id: addLibraryFiles
@@ -1243,6 +1240,7 @@ Item {
 
                             anchors.fill: parent
                             clip: true
+                            reuseItems: true
                             model: shell.browserSection === 2 ? shell.libraryResults : shell.player.queue
                             ScrollBar.vertical: ScrollBar {}
 
@@ -1551,6 +1549,7 @@ Item {
                                         Layout.fillWidth: true
                                         Layout.fillHeight: true
                                         clip: true
+                                        reuseItems: true
                                         model: shell.selectedPlaylistTracks
                                         ScrollBar.vertical: ScrollBar {}
                                         delegate: ItemDelegate {

@@ -90,6 +90,7 @@ public:
     void setManualTransitions(bool enabled);
 
     Q_INVOKABLE void enqueue(QUrl url);
+    Q_INVOKABLE void enqueueMany(const QVariantList &urls);
     Q_INVOKABLE void enqueueStream(const QString &address);
     Q_INVOKABLE bool savePlaylist(const QString &name);
     Q_INVOKABLE bool createPlaylist(const QString &name);
@@ -202,4 +203,5 @@ private:
     bool m_shuffle = false;
     bool m_playlistBusy = false;
     bool m_libraryBusy = false;
+    bool m_queueDirty = true;
 };
