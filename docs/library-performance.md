@@ -1,24 +1,31 @@
 # Large music collection performance
 
-The application preserves the existing plugin-facing queue/library snapshots while the built-in QML views use native item models.
+The application preserves existing plugin-facing queue/library snapshots on explicit request, while built-in QML views use native item models.
 
 ## Storage and models
 
-- `library.sqlite` keeps a unique URL and display title per track, with an index for title ordering. Folder enumeration and library inserts/readback run off the application thread.
-- `playlists.sqlite` keeps playlist identity, ordered track URLs/titles, and cached track counts. A transactional one-time migration imports the old QSettings playlists (including empty lists and duplicates). The original QSettings data is retained as a legacy backup; new edits are stored only in SQLite. Downgrading to a pre-migration build therefore does not expose new playlist edits.
-- Selected playlists expose the complete logical row count while requesting indexed 128-row pages. The page cache holds at most 16 pages (2,048 rows). Queue and library still keep in-memory snapshots; full library paging is follow-up work.
-- The library search uses a debounced, case-insensitive C++ proxy filter. It is not yet a database full-text search.
-- Library imports report discovered/processed counts and permit cancellation before the transaction commit boundary. A blocked Android document provider may delay cancellation until its query returns. A cancelled import does not commit partial rows.
+- `library.sqlite` keeps a unique URL and display title per track, with an index for title ordering and WAL journal mode. Folder enumeration and database insertion/counting run on a worker-owned connection.
+- `playlists.sqlite` keeps playlist identity, ordered track URLs/titles, and cached track counts. Transactional one-time migration imports the old QSettings playlists (including empty lists and duplicates). Original QSettings data remains a backup; new edits are stored only in SQLite. Downgrading to a pre-migration build does not expose new edits.
+- Selected playlist and library models present the logical row count while requesting 128-row pages, with a 16-page LRU cache for each model (2,048 rows per cache). The library uses sorted SQL LIMIT/OFFSET pages; deep offsets and broad search counts can still cost time. Normal library browsing does not keep a complete snapshot. Legacy snapshot requests and playback queue construction still materialize their requested data.
+- The queue model uses shared URL storage and constructs display rows lazily. A structural edit may still copy the URL array, and persistence remains proportional to queue length.
+- Debounced search uses an optional SQLite FTS5 trigram index for literal queries of at least three Unicode code points. The index is maintained by insert/update/delete triggers; if unsupported, search uses SQL substring matching (SQLite lower-case comparison is ASCII-only in the fallback). Initial index construction can incur one-time startup work. No SQL or FTS user syntax is accepted.
+- Imports report discovered/processed counts and permit cancellation before transaction commit. A blocked Android document provider may delay cancellation until its query returns. Cancellation does not commit partial rows.
+
+## Android discovery and low-power mode
+
+- Add music > Find music on this device asks for audio permission on Android 13+ or legacy read storage permission on older supported Android versions, then queries MediaStore by storage volume on a worker. Permission denial leaves folder and file selection available. MediaStore discovers indexed audio, not every hidden/unindexed file. URI deduplication does not yet identify the same physical file selected via different providers (SAF versus MediaStore).
+- Settings > Visualizers > Low-power mode is opt-in and persistent. It unloads live visualizers, displays static artwork, and suspends the player's visual analysis without changing audio output quality.
 
 ## Validation
 
-The player-queue CTest covers 5,000-file directory scans, repeat-scan deduplication, a cancelled import, 10,000+ queue/playlist entries, legacy migration, reopened playlist storage, filtered models, and random access to a synthetic 100,000-row lazy model. Synthetic files are empty placeholders, not playback benchmarks.
+The player-queue CTest covers 5,000-file directory scans, repeat-scan deduplication, a cancelled import, 10,000+ queue/playlist entries, legacy migration, reopened playlist storage, lazy queue labels, filtered paged models, and random access to a synthetic 100,000-row lazy model. Theme UI tests verify that low-power mode unloads/restores visualizers. Synthetic files are empty placeholders, not playback benchmarks.
 
-Run device checks on low-end and recent Android hardware using real audio files:
-- 400, 5,000 and 10,000 tracks; local storage, SD card and nested SAF trees.
-- Select folders/files; restart the app; confirm permissions and labels remain valid.
+Run device checks on low-end and recent Android hardware using real audio:
+- 400, 5,000 and 10,000 tracks; local storage, SD card, nested SAF trees and MediaStore.
+- Verify both permission grant and denial, restart persistence, file names and removable storage.
 - Play while scanning, search, rapidly scroll, move/remove/append tracks, and rotate the device.
 - Compare elapsed scan time, peak RSS, UI frame times, CPU usage, and playback glitches with the previous release.
-- Cancel a scan before commit and verify preexisting tracks are unchanged.
+- Cancel a scan before commit and verify preexisting tracks remain unchanged.
+- Compare low-power mode with each live visualizer, including background playback.
 
-No real-device latency, RAM or battery targets have been verified yet. Remaining priorities: incremental filesystem reconciliation (including deleted/changed tracks), fully paged library storage, optional FTS5 with fallback, MediaStore integration, background metadata/artwork cache, configurable low-power rendering and Android lifecycle/background playback validation.
+Remaining priorities: incremental filesystem reconciliation (including deleted/changed tracks), metadata and artwork caching, cross-provider deduplication, asynchronous index startup/search and playback queue construction, and Android lifecycle/background playback validation. No real-device latency, memory or battery target has yet been verified.
