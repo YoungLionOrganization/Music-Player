@@ -58,8 +58,14 @@ Item {
     function toggleQueue() {
         switchSection(showingQueue ? sectionBeforeQueue : 1)
     }
+    property string libraryQuery: ""
+    Timer {
+        id: librarySearchDelay
+        interval: 160
+        onTriggered: shell.libraryQuery = search.text.trim().toLowerCase()
+    }
     readonly property var libraryResults: {
-        const query = search.text.trim().toLowerCase()
+        const query = libraryQuery
         return query ? player.library.filter(track => track.title.toLowerCase().includes(query)) : player.library
     }
     readonly property string repeatLabel: [qsTr("Repeat off"), qsTr("Repeat all"), qsTr("Repeat one")][player.repeat]
@@ -513,7 +519,7 @@ Item {
         fileMode: FileDialog.OpenFiles
         nameFilters: openTracks.nameFilters
         onAccepted: {
-            shell.playlistResult(shell.player.addLibraryTracks(selectedFiles), qsTr("Music added to library"))
+            shell.player.addLibraryTracksAsync(selectedFiles)
             shell.switchSection(2)
         }
     }
@@ -1189,6 +1195,7 @@ Item {
                         Layout.fillWidth: true
                         ThemeTextField {
                             id: search
+                            onTextChanged: librarySearchDelay.restart()
                             Keys.onDownPressed: {
                                 if (tracks.count > 0)
                                     tracks.focusTrack(tracks.currentIndex)

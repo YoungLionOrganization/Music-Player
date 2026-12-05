@@ -22,6 +22,7 @@
 #include <QSqlQuery>
 #include <QStandardPaths>
 #include <QTimer>
+#include <QUuid>
 
 #include <cmath>
 #ifdef Q_OS_ANDROID
@@ -998,11 +999,11 @@ bool Player::exportPlaylist(const QString &name, const QUrl &file)
     return true;
 }
 
-bool Player::addLibraryTracks(const QVariantList &urls)
+namespace {
+QList<QUrl> selectedLibraryTracks(const QVariantList &urls)
 {
-    if (!m_libraryDb.isOpen())
-        return playlistError(tr("The music library is unavailable."));
     QList<QUrl> tracks;
+    tracks.reserve(urls.size());
     for (const auto &value : urls) {
         const auto url = value.toUrl();
 #ifdef Q_OS_ANDROID
@@ -1019,9 +1020,71 @@ bool Player::addLibraryTracks(const QVariantList &urls)
         if (info.isFile() && info.isReadable() && !path.isEmpty())
             tracks.append(QUrl::fromLocalFile(path));
     }
-    if (tracks.isEmpty())
-        return playlistError(tr("Select accessible local music files."));
-    return storeLibraryTracks(tracks);
+    return tracks;
+}
+
+struct LibraryResult {
+    QVariantList rows;
+    QString error;
+};
+
+QString writeLibrary(QSqlDatabase &db, const QList<QUrl> &tracks)
+{
+    if (!db.transaction())
+        return db.lastError().text();
+    QSqlQuery insert(db);
+    if (!insert.prepare("INSERT OR IGNORE INTO tracks (url, title) VALUES (?, ?)")) {
+        db.rollback();
+        return insert.lastError().text();
+    }
+    for (const auto &url : tracks) {
+        insert.bindValue(0, url.toString(QUrl::FullyEncoded));
+        insert.bindValue(1, labelFor(url));
+        if (!insert.exec()) {
+            db.rollback();
+            return insert.lastError().text();
+        }
+    }
+    insert.finish();
+    if (!db.commit()) {
+        db.rollback();
+        return db.lastError().text();
+    }
+    return {};
+}
+
+LibraryResult readLibrary(QSqlDatabase &db)
+{
+    LibraryResult result;
+    QSqlQuery read(db);
+    if (!read.exec("SELECT url, title FROM tracks ORDER BY title COLLATE NOCASE, url")) {
+        result.error = read.lastError().text();
+        return result;
+    }
+    while (read.next()) {
+        const QUrl url(read.value(0).toString());
+#ifdef Q_OS_ANDROID
+        if (url.scheme() == "content")
+            rememberDocumentName(url, read.value(1).toString());
+#endif
+        result.rows.append(QVariantMap{{"url", url}, {"title", read.value(1)}});
+    }
+    if (read.lastError().isValid())
+        result.error = read.lastError().text();
+    return result;
+}
+}
+
+bool Player::addLibraryTracks(const QVariantList &urls)
+{
+    if (m_libraryBusy || !m_libraryDb.isOpen())
+        return playlistError(tr("The music library is busy or unavailable."));
+    return storeLibraryTracks(selectedLibraryTracks(urls));
+}
+
+void Player::addLibraryTracksAsync(const QVariantList &urls)
+{
+    startLibraryImport([urls] { return selectedLibraryTracks(urls); });
 }
 
 bool Player::storeLibraryTracks(const QList<QUrl> &tracks)
@@ -1030,25 +1093,9 @@ bool Player::storeLibraryTracks(const QList<QUrl> &tracks)
         return playlistError(tr("The music library is unavailable."));
     if (tracks.isEmpty())
         return playlistError(tr("No supported audio files were found."));
-    if (!m_libraryDb.transaction())
-        return playlistError(m_libraryDb.lastError().text());
-    QSqlQuery insert(m_libraryDb);
-    if (!insert.prepare("INSERT OR IGNORE INTO tracks (url, title) VALUES (?, ?)")) {
-        m_libraryDb.rollback();
-        return playlistError(insert.lastError().text());
-    }
-    for (const auto &url : tracks) {
-        insert.bindValue(0, url.toString(QUrl::FullyEncoded));
-        insert.bindValue(1, labelFor(url));
-        if (!insert.exec()) {
-            m_libraryDb.rollback();
-            return playlistError(insert.lastError().text());
-        }
-    }
-    if (!m_libraryDb.commit()) {
-        m_libraryDb.rollback();
-        return playlistError(m_libraryDb.lastError().text());
-    }
+    const auto error = writeLibrary(m_libraryDb, tracks);
+    if (!error.isEmpty())
+        return playlistError(error);
     m_error.clear();
     refreshLibrary();
     emit stateChanged();
@@ -1059,47 +1106,84 @@ void Player::scanFolder(const QUrl &folder)
 {
     if (m_libraryBusy)
         return;
-    if (!m_libraryDb.isOpen() || !accessibleFolder(folder)) {
-        playlistError(tr("Select an accessible local music folder and ensure the library is available."));
+    if (!accessibleFolder(folder)) {
+        playlistError(tr("Select an accessible music folder."));
         emit libraryScanFinished(false);
         return;
     }
+    startLibraryImport([folder] { return folderTracks(folder, true); });
+}
 
+void Player::startLibraryImport(std::function<QList<QUrl>()> collect)
+{
+    if (m_libraryBusy)
+        return;
+    if (!m_libraryDb.isOpen()) {
+        playlistError(tr("The music library is unavailable."));
+        emit libraryScanFinished(false);
+        return;
+    }
+    const auto databasePath = m_libraryDb.databaseName();
+    const auto emptyError = tr("No supported audio files were found, or the folder is inaccessible.");
+    const auto workerError = tr("The library import did not complete.");
     m_libraryBusy = true;
     emit libraryBusyChanged();
-    auto promise = std::make_shared<QPromise<QList<QUrl>>>();
-    auto *watcher = new QFutureWatcher<QList<QUrl>>(this);
-    connect(watcher, &QFutureWatcher<QList<QUrl>>::finished, this, [this, watcher] {
+    auto promise = std::make_shared<QPromise<LibraryResult>>();
+    auto *watcher = new QFutureWatcher<LibraryResult>(this);
+    connect(watcher, &QFutureWatcher<LibraryResult>::finished, this, [this, watcher, workerError] {
         const auto future = watcher->future();
-        const auto tracks = future.resultCount() > 0 ? future.result() : QList<QUrl>();
+        auto result = future.resultCount() > 0 ? future.result() : LibraryResult{{}, workerError};
         watcher->deleteLater();
-        // Keep SQLite access on its owning thread. Only enumeration and
-        // path resolution run in the worker.
-        const bool success = storeLibraryTracks(tracks);
+        const bool success = result.error.isEmpty();
+        if (success) {
+            m_library = std::move(result.rows);
+            m_error.clear();
+            emit libraryChanged();
+            emit stateChanged();
+        } else {
+            playlistError(result.error);
+        }
         m_libraryBusy = false;
         emit libraryBusyChanged();
         emit libraryScanFinished(success);
     });
     promise->start();
     watcher->setFuture(promise->future());
-    QThreadPool::globalInstance()->start([promise, folder] {
-        promise->addResult(folderTracks(folder, true));
+    QThreadPool::globalInstance()->start([promise, databasePath, collect = std::move(collect), emptyError] {
+        LibraryResult result;
+        const auto tracks = collect();
+        if (tracks.isEmpty()) {
+            result.error = emptyError;
+        } else {
+            // SQLite connections belong to the thread that creates them.
+            const auto connection = QStringLiteral("library-import-") + QUuid::createUuid().toString();
+            {
+                auto db = QSqlDatabase::addDatabase("QSQLITE", connection);
+                db.setDatabaseName(databasePath);
+                if (!db.open()) {
+                    result.error = db.lastError().text();
+                } else {
+                    result.error = writeLibrary(db, tracks);
+                    if (result.error.isEmpty())
+                        result = readLibrary(db);
+                    db.close();
+                }
+            }
+            QSqlDatabase::removeDatabase(connection);
+        }
+        promise->addResult(std::move(result));
         promise->finish();
     });
 }
 
 void Player::refreshLibrary()
 {
-    QSqlQuery read("SELECT url, title FROM tracks ORDER BY title COLLATE NOCASE, url", m_libraryDb);
-    m_library.clear();
-    while (read.next()) {
-        const QUrl url(read.value(0).toString());
-#ifdef Q_OS_ANDROID
-        if (url.scheme() == "content")
-            rememberDocumentName(url, read.value(1).toString());
-#endif
-        m_library.append(QVariantMap{{"url", url}, {"title", read.value(1)}});
+    auto result = readLibrary(m_libraryDb);
+    if (!result.error.isEmpty()) {
+        playlistError(result.error);
+        return;
     }
+    m_library = std::move(result.rows);
     emit libraryChanged();
 }
 

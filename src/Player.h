@@ -10,6 +10,7 @@
 #include <QSqlDatabase>
 #include <QVariantList>
 #include <QVariantMap>
+#include <functional>
 #include "WaveformScope.h"
 #include "LiveAnalysis.h"
 
@@ -111,6 +112,7 @@ public:
     Q_INVOKABLE bool exportPlaylist(const QString &name, const QUrl &file);
     Q_INVOKABLE void scanFolder(const QUrl &folder);
     Q_INVOKABLE bool addLibraryTracks(const QVariantList &urls);
+    Q_INVOKABLE void addLibraryTracksAsync(const QVariantList &urls);
     Q_INVOKABLE void playAt(int index);
     Q_INVOKABLE void move(int from, int to);
     Q_INVOKABLE void remove(int index);
@@ -142,6 +144,7 @@ signals:
 private:
     void select(int index);
     void refreshLibrary();
+    void startLibraryImport(std::function<QList<QUrl>()> collect);
     bool storeLibraryTracks(const QList<QUrl> &tracks);
     bool playlistError(const QString &message);
     bool storePlaylist(const QString &name, const QList<QUrl> &tracks, bool overwrite, bool allowEmpty = false);
