@@ -24,15 +24,115 @@
 #include <QTimer>
 
 #include <cmath>
+#ifdef Q_OS_ANDROID
+#include <QJniObject>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QCache>
+#include <QMutex>
+#endif
 
 namespace {
+#ifdef Q_OS_ANDROID
+QMutex documentNamesMutex;
+QCache<QString, QString> documentNames(50000);
+
+QString documentKey(const QUrl &url)
+{
+    return url.toString(QUrl::FullyEncoded);
+}
+
+void rememberDocumentName(const QUrl &url, const QString &name)
+{
+    if (name.isEmpty())
+        return;
+    QMutexLocker lock(&documentNamesMutex);
+    documentNames.insert(documentKey(url), new QString(name));
+}
+
+void persistDocument(const QUrl &url)
+{
+    if (url.scheme() != "content")
+        return;
+    const auto context = QNativeInterface::QAndroidApplication::context();
+    if (context.isValid())
+        QJniObject::callStaticMethod<void>("xyz/younglion/musicplayer/AudioDocuments",
+            "persistRead", "(Landroid/content/Context;Ljava/lang/String;)V",
+            context.object(), QJniObject::fromString(documentKey(url)).object<jstring>());
+}
+
+QList<QUrl> androidFolderTracks(const QUrl &folder, bool recursive)
+{
+    const auto context = QNativeInterface::QAndroidApplication::context();
+    if (!context.isValid())
+        return {};
+    const auto result = QJniObject::callStaticObjectMethod(
+        "xyz/younglion/musicplayer/AudioDocuments", "scan",
+        "(Landroid/content/Context;Ljava/lang/String;Z)Ljava/lang/String;",
+        context.object(), QJniObject::fromString(documentKey(folder)).object<jstring>(),
+        jboolean(recursive));
+    if (!result.isValid())
+        return {};
+    const auto rows = QJsonDocument::fromJson(result.toString().toUtf8()).array();
+    struct Entry { QUrl url; QString title; };
+    QList<Entry> entries;
+    entries.reserve(rows.size());
+    for (const auto &value : rows) {
+        const auto row = value.toObject();
+        const QUrl url(row.value("url").toString(), QUrl::StrictMode);
+        if (!url.isValid() || url.scheme() != "content" || url.authority().isEmpty())
+            continue;
+        const auto title = row.value("title").toString();
+        rememberDocumentName(url, title);
+        entries.append({url, title});
+    }
+    std::sort(entries.begin(), entries.end(), [](const Entry &a, const Entry &b) {
+        const int order = QString::compare(a.title, b.title, Qt::CaseInsensitive);
+        return order == 0 ? documentKey(a.url) < documentKey(b.url) : order < 0;
+    });
+    QList<QUrl> tracks;
+    tracks.reserve(entries.size());
+    for (const auto &entry : entries)
+        tracks.append(entry.url);
+    return tracks;
+}
+#endif
+
+bool accessibleFolder(const QUrl &folder)
+{
+#ifdef Q_OS_ANDROID
+    // Do not query a SAF provider on the UI thread. The worker validates access.
+    if (folder.scheme() == "content")
+        return folder.isValid() && !folder.authority().isEmpty();
+#endif
+    return folder.isLocalFile() && QFileInfo(folder.toLocalFile()).isDir();
+}
+
+QString folderTitle(const QUrl &folder)
+{
+    if (folder.isLocalFile())
+        return QFileInfo(QDir::cleanPath(folder.toLocalFile())).fileName();
+    // External storage document IDs contain a path, but opaque provider IDs
+    // are not necessarily human-readable. Use a neutral fallback there.
+    const auto path = folder.path(QUrl::FullyDecoded);
+    return path.section('/', -1).section(':', -1);
+}
+
 QString labelFor(const QUrl &url)
 {
 #ifdef Q_OS_ANDROID
     if (url.scheme() == "content") {
-        const auto displayName = QFileInfo(url.toString(QUrl::FullyEncoded)).fileName();
-        if (!displayName.isEmpty())
-            return displayName;
+        {
+            QMutexLocker lock(&documentNamesMutex);
+            if (const auto *cached = documentNames.object(documentKey(url)))
+                return *cached;
+        }
+        // Avoid a provider IPC for every row when restoring a large playlist.
+        // Scans supply provider display names; external-storage IDs expose filenames.
+        const auto name = url.path(QUrl::FullyDecoded).section('/', -1).section(':', -1);
+        if (!name.isEmpty())
+            return name;
     }
 #endif
     if (url.isLocalFile() || url.scheme() == "content") {
@@ -59,6 +159,10 @@ bool supported(const QUrl &url)
 
 QList<QUrl> folderTracks(const QUrl &folder, bool recursive)
 {
+#ifdef Q_OS_ANDROID
+    if (folder.scheme() == "content")
+        return androidFolderTracks(folder, recursive);
+#endif
     QList<QUrl> tracks;
     if (!folder.isLocalFile())
         return tracks;
@@ -436,6 +540,9 @@ void Player::enqueue(QUrl url)
         emit stateChanged();
         return;
     }
+#ifdef Q_OS_ANDROID
+    persistDocument(url);
+#endif
     m_error.clear();
     m_queue.append(url);
     if (m_index < 0)
@@ -547,8 +654,12 @@ bool Player::addToPlaylist(const QString &name, const QVariantList &urls)
     const auto originalSize = tracks.size();
     for (const auto &value : urls) {
         const auto url = value.toUrl();
-        if (supported(url))
+        if (supported(url)) {
+#ifdef Q_OS_ANDROID
+            persistDocument(url);
+#endif
             tracks.append(url);
+        }
     }
     if (tracks.size() == originalSize)
         return playlistError(tr("No supported tracks were selected."));
@@ -678,13 +789,13 @@ bool Player::removePlaylist(const QString &name)
 
 QString Player::createFolderPlaylist(const QString &name, const QUrl &folder, bool recursive)
 {
-    if (!folder.isLocalFile() || !QFileInfo(folder.toLocalFile()).isDir()) {
+    if (!accessibleFolder(folder)) {
         playlistError(tr("Select an accessible local music folder."));
         return {};
     }
     QString title = name.trimmed();
     if (title.isEmpty())
-        title = QFileInfo(QDir::cleanPath(folder.toLocalFile())).fileName();
+        title = folderTitle(folder);
     if (title.isEmpty())
         title = tr("Music folder");
     return storePlaylist(title, folderTracks(folder, recursive), false) ? title : QString();
@@ -694,14 +805,14 @@ void Player::createFolderPlaylistAsync(const QString &name, const QUrl &folder, 
 {
     if (m_playlistBusy)
         return;
-    if (!folder.isLocalFile() || !QFileInfo(folder.toLocalFile()).isDir()) {
+    if (!accessibleFolder(folder)) {
         playlistError(tr("Select an accessible local music folder."));
         emit folderPlaylistCreated(QString());
         return;
     }
     QString title = name.trimmed();
     if (title.isEmpty())
-        title = QFileInfo(QDir::cleanPath(folder.toLocalFile())).fileName();
+        title = folderTitle(folder);
     if (title.isEmpty())
         title = tr("Music folder");
     if (playlists().contains(title)) {
@@ -880,6 +991,13 @@ bool Player::addLibraryTracks(const QVariantList &urls)
     QList<QUrl> tracks;
     for (const auto &value : urls) {
         const auto url = value.toUrl();
+#ifdef Q_OS_ANDROID
+        if (url.scheme() == "content" && supported(url)) {
+            persistDocument(url);
+            tracks.append(url);
+            continue;
+        }
+#endif
         if (!url.isLocalFile())
             continue;
         const QFileInfo info(url.toLocalFile());
@@ -927,7 +1045,7 @@ void Player::scanFolder(const QUrl &folder)
 {
     if (m_libraryBusy)
         return;
-    if (!m_libraryDb.isOpen() || !folder.isLocalFile() || !QFileInfo(folder.toLocalFile()).isDir()) {
+    if (!m_libraryDb.isOpen() || !accessibleFolder(folder)) {
         playlistError(tr("Select an accessible local music folder and ensure the library is available."));
         emit libraryScanFinished(false);
         return;
@@ -960,8 +1078,14 @@ void Player::refreshLibrary()
 {
     QSqlQuery read("SELECT url, title FROM tracks ORDER BY title COLLATE NOCASE, url", m_libraryDb);
     m_library.clear();
-    while (read.next())
-        m_library.append(QVariantMap{{"url", QUrl(read.value(0).toString())}, {"title", read.value(1)}});
+    while (read.next()) {
+        const QUrl url(read.value(0).toString());
+#ifdef Q_OS_ANDROID
+        if (url.scheme() == "content")
+            rememberDocumentName(url, read.value(1).toString());
+#endif
+        m_library.append(QVariantMap{{"url", url}, {"title", read.value(1)}});
+    }
     emit libraryChanged();
 }
 
