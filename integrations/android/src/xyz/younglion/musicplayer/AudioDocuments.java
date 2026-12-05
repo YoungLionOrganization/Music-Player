@@ -1,6 +1,9 @@
 package xyz.younglion.musicplayer;
 
 import android.content.Context;
+import android.content.ContentUris;
+import android.os.Build;
+import android.provider.MediaStore;
 import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
@@ -42,6 +45,46 @@ public final class AudioDocuments {
     }
 
     private static native boolean reportScanProgress(long handle, int found);
+
+    /** Read the OS music index; no broad filesystem traversal or audio decoding. */
+    public static String scanMediaStore(Context context, long handle) {
+        if (context == null) return null;
+        try {
+            JSONArray result = new JSONArray();
+            Set<Uri> volumes = new HashSet<>();
+            if (Build.VERSION.SDK_INT >= 29) {
+                for (String volume : MediaStore.getExternalVolumeNames(context))
+                    volumes.add(MediaStore.Audio.Media.getContentUri(volume));
+            } else {
+                volumes.add(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI);
+            }
+            final String[] projection = {MediaStore.Audio.Media._ID, MediaStore.Audio.Media.DISPLAY_NAME,
+                MediaStore.Audio.Media.TITLE};
+            for (Uri volume : volumes) {
+                if (handle != 0 && !reportScanProgress(handle, result.length())) return null;
+                try (Cursor cursor = context.getContentResolver().query(volume, projection, null, null, null)) {
+                    if (cursor == null) return null;
+                    int visited = 0;
+                    while (cursor.moveToNext()) {
+                        if (handle != 0 && (++visited % 64 == 0) && !reportScanProgress(handle, result.length())) return null;
+                        long id = cursor.getLong(0);
+                        String name = cursor.getString(1);
+                        if (name == null || name.isEmpty()) name = cursor.getString(2);
+                        if (name == null || name.isEmpty()) name = "Audio " + id;
+                        JSONObject row = new JSONObject();
+                        row.put("url", ContentUris.withAppendedId(volume, id).toString());
+                        row.put("title", name);
+                        result.put(row);
+                    }
+                }
+            }
+            if (handle != 0 && !reportScanProgress(handle, result.length())) return null;
+            return result.toString();
+        } catch (Exception error) {
+            Log.w("YoungLionMusicPlayer", "Unable to read MediaStore audio index", error);
+            return null;
+        }
+    }
 
     public static String scan(Context context, String address, boolean recursive, long handle) {
         if (context == null) return null;

@@ -819,6 +819,14 @@ Item {
                     ThemeMenuItem { text: qsTr("Add files to queue…"); icon.source: shell.artwork("file-audio"); onTriggered: openTracks.open() }
                     ThemeMenuItem { text: qsTr("Add files to library…"); icon.source: shell.artwork("music"); onTriggered: addLibraryFiles.open() }
                     ThemeMenuItem { text: qsTr("Scan a folder…"); enabled: !shell.player.libraryBusy; icon.source: shell.artwork("folder-open"); onTriggered: openFolder.open() }
+                    ThemeMenuItem {
+                        text: qsTr("Find music on this device…")
+                        visible: Qt.platform.os === "android"
+                        enabled: visible && !shell.player.libraryBusy
+                        height: visible ? implicitHeight : 0
+                        icon.source: shell.artwork("music")
+                        onTriggered: { shell.switchSection(2); shell.player.scanDeviceMusic() }
+                    }
                     ThemeMenuItem { text: qsTr("Add a stream…"); onTriggered: streamDialog.open() }
                     MenuSeparator {}
                     ThemeMenuItem { text: qsTr("Playlists…"); icon.source: shell.artwork("playlist"); onTriggered: shell.openPlaylist("") }

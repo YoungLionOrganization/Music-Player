@@ -64,16 +64,8 @@ void persistDocument(const QUrl &url)
             context.object(), QJniObject::fromString(documentKey(url)).object<jstring>());
 }
 
-QList<QUrl> androidFolderTracks(const QUrl &folder, bool recursive, LibraryImportControl *control)
+QList<QUrl> decodeAndroidTracks(const QJniObject &result)
 {
-    const auto context = QNativeInterface::QAndroidApplication::context();
-    if (!context.isValid())
-        return {};
-    const auto result = QJniObject::callStaticObjectMethod(
-        "xyz/younglion/musicplayer/AudioDocuments", "scan",
-        "(Landroid/content/Context;Ljava/lang/String;ZJ)Ljava/lang/String;",
-        context.object(), QJniObject::fromString(documentKey(folder)).object<jstring>(),
-        jboolean(recursive), jlong(reinterpret_cast<quintptr>(control)));
     if (!result.isValid())
         return {};
     const auto rows = QJsonDocument::fromJson(result.toString().toUtf8()).array();
@@ -98,6 +90,27 @@ QList<QUrl> androidFolderTracks(const QUrl &folder, bool recursive, LibraryImpor
     for (const auto &entry : entries)
         tracks.append(entry.url);
     return tracks;
+}
+
+QList<QUrl> androidFolderTracks(const QUrl &folder, bool recursive, LibraryImportControl *control)
+{
+    const auto context = QNativeInterface::QAndroidApplication::context();
+    if (!context.isValid()) return {};
+    return decodeAndroidTracks(QJniObject::callStaticObjectMethod(
+        "xyz/younglion/musicplayer/AudioDocuments", "scan",
+        "(Landroid/content/Context;Ljava/lang/String;ZJ)Ljava/lang/String;",
+        context.object(), QJniObject::fromString(documentKey(folder)).object<jstring>(),
+        jboolean(recursive), jlong(reinterpret_cast<quintptr>(control))));
+}
+
+QList<QUrl> androidDeviceTracks(LibraryImportControl *control)
+{
+    const auto context = QNativeInterface::QAndroidApplication::context();
+    if (!context.isValid()) return {};
+    return decodeAndroidTracks(QJniObject::callStaticObjectMethod(
+        "xyz/younglion/musicplayer/AudioDocuments", "scanMediaStore",
+        "(Landroid/content/Context;J)Ljava/lang/String;",
+        context.object(), jlong(reinterpret_cast<quintptr>(control))));
 }
 #endif
 
@@ -1175,6 +1188,36 @@ void Player::scanFolder(const QUrl &folder)
         return;
     }
     startLibraryImport([folder](LibraryImportControl *control) { return folderTracks(folder, true, control); });
+}
+
+void Player::scanDeviceMusic()
+{
+#ifdef Q_OS_ANDROID
+    if (m_libraryBusy) return;
+    const auto context = QNativeInterface::QAndroidApplication::context();
+    if (context.isValid()) {
+        QJniObject::callStaticMethod<void>("xyz/younglion/musicplayer/MusicPlayerActivity",
+            "requestMusicAccess", "(Landroid/content/Context;)V", context.object());
+        return;
+    }
+#endif
+    playlistError(tr("Device music discovery is unavailable."));
+    emit libraryScanFinished(false);
+}
+
+void Player::deviceMusicPermissionResult(bool granted)
+{
+#ifdef Q_OS_ANDROID
+    if (m_libraryBusy) return;
+    if (granted) {
+        startLibraryImport([](LibraryImportControl *control) { return androidDeviceTracks(control); });
+        return;
+    }
+#else
+    Q_UNUSED(granted);
+#endif
+    playlistError(tr("Music access was not granted. You can still select a folder or individual files."));
+    emit libraryScanFinished(false);
 }
 
 QString Player::libraryImportStatus() const

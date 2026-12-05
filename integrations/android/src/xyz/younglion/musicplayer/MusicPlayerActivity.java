@@ -1,6 +1,10 @@
 package xyz.younglion.musicplayer;
 
+import android.Manifest;
+import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.os.Build;
 import android.net.Uri;
 import android.os.Bundle;
 import java.util.ArrayDeque;
@@ -9,6 +13,46 @@ import org.qtproject.qt.android.bindings.QtActivity;
 public class MusicPlayerActivity extends QtActivity {
     private static final ArrayDeque<String> pendingAudio = new ArrayDeque<>();
     private static boolean audioOpeningEnabled;
+    private static final int MUSIC_PERMISSION_REQUEST = 0x594c;
+    private boolean musicPermissionPending;
+
+    private static String musicPermission() {
+        return Build.VERSION.SDK_INT >= 33 ? Manifest.permission.READ_MEDIA_AUDIO
+            : Manifest.permission.READ_EXTERNAL_STORAGE;
+    }
+
+    public static void requestMusicAccess(Context context) {
+        if (!(context instanceof MusicPlayerActivity)) {
+            musicAccessResult(false);
+            return;
+        }
+        MusicPlayerActivity activity = (MusicPlayerActivity) context;
+        activity.runOnUiThread(() -> {
+            String permission = musicPermission();
+            if (Build.VERSION.SDK_INT < 23 || activity.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) {
+                musicAccessResult(true);
+            } else if (!activity.musicPermissionPending) {
+                activity.musicPermissionPending = true;
+                try {
+                    activity.requestPermissions(new String[] {permission}, MUSIC_PERMISSION_REQUEST);
+                } catch (RuntimeException error) {
+                    activity.musicPermissionPending = false;
+                    musicAccessResult(false);
+                }
+            }
+        });
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(requestCode, permissions, results);
+        if (requestCode == MUSIC_PERMISSION_REQUEST) {
+            musicPermissionPending = false;
+            musicAccessResult(results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED);
+        }
+    }
+
+    private static native void musicAccessResult(boolean granted);
 
     @Override
     public void onCreate(Bundle savedInstanceState) {

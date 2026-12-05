@@ -35,3 +35,13 @@ Java_xyz_younglion_musicplayer_MusicPlayerActivity_openAudio(JNIEnv *, jclass, j
         audioPlayer->playAt(index);
     }, Qt::QueuedConnection);
 }
+
+extern "C" JNIEXPORT void JNICALL
+Java_xyz_younglion_musicplayer_MusicPlayerActivity_musicAccessResult(JNIEnv *, jclass, jboolean granted)
+{
+    auto *app = QCoreApplication::instance();
+    if (!app) return;
+    QMetaObject::invokeMethod(app, [granted] {
+        if (audioPlayer) audioPlayer->deviceMusicPermissionResult(granted == JNI_TRUE);
+    }, Qt::QueuedConnection);
+}
