@@ -318,7 +318,10 @@ int main(int argc, char **argv)
     ok &= check(lazy.data(lazy.index(99999,0),TrackListModel::TitleRole).toString()=="99999" &&
                 lazy.data(lazy.index(99998,0),TrackListModel::TitleRole).toString()=="99998" &&
                 pageReads==1, "Page cache or random access failed");
-    player.setLibraryFilter("track-04999");
+    ok &= check(player.libraryCount() == librarySize &&
+                player.libraryModel()->data(player.libraryModel()->index(librarySize-1,0), TrackListModel::UrlRole).toUrl().isValid(),
+                "Lazy library model count or final page failed");
+    player.setLibraryFilter("TRACK-04999");
     ok &= check(player.libraryModel()->rowCount() == 1, "C++ library filtering failed");
     player.setLibraryFilter("");
     ok &= check(player.libraryModel()->rowCount() == librarySize, "Clearing model filter lost rows");

@@ -15,7 +15,6 @@
 #include <atomic>
 #include "PlaylistStore.h"
 #include "TrackListModel.h"
-#include <QSortFilterProxyModel>
 #include "WaveformScope.h"
 #include "LiveAnalysis.h"
 
@@ -78,16 +77,16 @@ public:
     ~Player() override;
     QVariantList queue() const;
     QAbstractItemModel *queueModel() { return &m_queueModel; }
-    QAbstractItemModel *libraryModel() { return &m_libraryProxy; }
+    QAbstractItemModel *libraryModel() { return &m_libraryModel; }
     QAbstractItemModel *selectedPlaylistModel() { return &m_playlistModel; }
-    int libraryCount() const { return int(m_library.size()); }
+    int libraryCount() const { return m_libraryCount; }
     int selectedPlaylistCount() const { return m_playlistModel.rowCount(); }
     Q_INVOKABLE void setLibraryFilter(const QString &query);
     Q_INVOKABLE void selectPlaylistModel(const QString &name);
     QStringList playlists() const;
     QVariantList playlistSummaries() const;
     bool playlistBusy() const { return m_playlistBusy; }
-    QVariantList library() const { return m_library; }
+    QVariantList library() const;
     bool libraryBusy() const { return m_libraryBusy; }
     QString libraryImportStatus() const;
     bool libraryImportCancelable() const;
@@ -185,6 +184,7 @@ signals:
 private:
     void select(int index);
     void refreshLibrary();
+    void refreshLibraryModel();
     void startLibraryImport(std::function<QList<QUrl>(LibraryImportControl *)> collect);
     bool storeLibraryTracks(const QList<QUrl> &tracks);
     bool playlistError(const QString &message);
@@ -225,12 +225,12 @@ private:
     QSettings m_settings;
     QSqlDatabase m_libraryDb;
     PlaylistStore m_playlistStore;
-    TrackListModel m_queueModel, m_libraryModel;
-    PagedTrackModel m_playlistModel;
-    QSortFilterProxyModel m_libraryProxy;
+    TrackListModel m_queueModel;
+    PagedTrackModel m_playlistModel, m_libraryModel;
+    QString m_libraryFilter;
+    int m_libraryCount = 0;
     QString m_selectedPlaylist;
     QList<QUrl> m_queue;
-    QVariantList m_library;
     QVariantList m_waveform;
     QVariantMap m_scopeFrame;
     younglion::WaveformScope m_scope;

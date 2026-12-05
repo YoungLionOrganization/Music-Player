@@ -227,9 +227,6 @@ Player::Player(QObject *parent) : QObject(parent)
     connect(&m_transitionTimer,&QTimer::timeout,this,&Player::tickTransition);
     connectDeck(&m_deckA,&m_tapA);
     connectDeck(&m_deckB,&m_tapB);
-    m_libraryProxy.setSourceModel(&m_libraryModel);
-    m_libraryProxy.setFilterRole(TrackListModel::TitleRole);
-    m_libraryProxy.setFilterCaseSensitivity(Qt::CaseInsensitive);
     connect(this, &Player::queueChanged, this, [this] {
         m_queueDirty = true;
         m_queueModel.setRows(queue());
@@ -253,6 +250,8 @@ Player::Player(QObject *parent) : QObject(parent)
     m_libraryDb.setDatabaseName(QDir(data).filePath("library.sqlite"));
     if (m_libraryDb.open()) {
         QSqlQuery schema(m_libraryDb);
+        schema.exec("PRAGMA journal_mode=WAL");
+        schema.finish();
         schema.exec("CREATE TABLE IF NOT EXISTS tracks (url TEXT PRIMARY KEY, title TEXT NOT NULL)");
         schema.exec("CREATE INDEX IF NOT EXISTS tracks_title_order ON tracks(title COLLATE NOCASE, url)");
         refreshLibrary();
@@ -558,7 +557,10 @@ QString Player::title() const
 
 void Player::setLibraryFilter(const QString &query)
 {
-    m_libraryProxy.setFilterFixedString(query.trimmed());
+    const auto normalized = query.trimmed();
+    if (m_libraryFilter == normalized) return;
+    m_libraryFilter = normalized;
+    refreshLibraryModel();
 }
 
 void Player::selectPlaylistModel(const QString &name)
@@ -756,14 +758,27 @@ bool Player::playPlaylistAt(const QString &name, int index)
 void Player::playLibraryTrack(const QUrl &url)
 {
     QList<QUrl> tracks;
-    for (const auto &row : m_library) {
-        const auto track = row.toMap().value("url").toUrl();
-        if (supported(track))
-            tracks.append(track);
+    tracks.reserve(m_libraryCount);
+    QSqlQuery read(m_libraryDb);
+    if (!read.exec("SELECT url, title FROM tracks ORDER BY title COLLATE NOCASE, url")) {
+        playlistError(read.lastError().text());
+        return;
     }
-    const int index = tracks.indexOf(url);
-    if (index >= 0)
-        replaceQueue(tracks, index, true);
+    int index = -1;
+    while (read.next()) {
+        const QUrl track(read.value(0).toString());
+        if (!supported(track)) continue;
+        if (track == url) index = int(tracks.size());
+#ifdef Q_OS_ANDROID
+        if (track.scheme() == "content") rememberDocumentName(track, read.value(1).toString());
+#endif
+        tracks.append(track);
+    }
+    if (read.lastError().isValid()) {
+        playlistError(read.lastError().text());
+        return;
+    }
+    if (index >= 0) replaceQueue(tracks, index, true);
 }
 
 bool Player::updatePlaylist(const QString &name)
@@ -1042,7 +1057,7 @@ QList<QUrl> selectedLibraryTracks(const QVariantList &urls, LibraryImportControl
 }
 
 struct LibraryResult {
-    QVariantList rows;
+    int count = 0;
     QString error;
 };
 
@@ -1080,26 +1095,41 @@ QString writeLibrary(QSqlDatabase &db, const QList<QUrl> &tracks, LibraryImportC
     return {};
 }
 
-LibraryResult readLibrary(QSqlDatabase &db)
+LibraryResult countLibrary(QSqlDatabase &db)
 {
     LibraryResult result;
     QSqlQuery read(db);
-    if (!read.exec("SELECT url, title FROM tracks ORDER BY title COLLATE NOCASE, url")) {
+    if (!read.exec("SELECT COUNT(*) FROM tracks") || !read.next()) {
         result.error = read.lastError().text();
-        return result;
+        if (result.error.isEmpty()) result.error = QStringLiteral("Unable to count library tracks.");
+    } else {
+        result.count = read.value(0).toInt();
     }
-    while (read.next()) {
-        const QUrl url(read.value(0).toString());
-#ifdef Q_OS_ANDROID
-        if (url.scheme() == "content")
-            rememberDocumentName(url, read.value(1).toString());
-#endif
-        result.rows.append(QVariantMap{{"url", url}, {"title", read.value(1)}});
-    }
-    if (read.lastError().isValid())
-        result.error = read.lastError().text();
     return result;
 }
+
+QVariantList libraryRows(const QSqlDatabase &db, const QString &filter, int first = 0, int limit = -1)
+{
+    QVariantList rows;
+    if (!db.isOpen()) return rows;
+    QSqlQuery q(db);
+    const QString where = filter.isEmpty() ? QString() : QStringLiteral(" WHERE instr(lower(title), lower(?)) > 0");
+    q.prepare(QStringLiteral("SELECT url, title FROM tracks") + where +
+              QStringLiteral(" ORDER BY title COLLATE NOCASE, url LIMIT ? OFFSET ?"));
+    if (!filter.isEmpty()) q.addBindValue(filter);
+    q.addBindValue(limit);
+    q.addBindValue(first);
+    if (!q.exec()) return rows;
+    while (q.next()) {
+        const QUrl url(q.value(0).toString());
+#ifdef Q_OS_ANDROID
+        if (url.scheme() == "content") rememberDocumentName(url, q.value(1).toString());
+#endif
+        rows.append(QVariantMap{{"url", url}, {"title", q.value(1)}});
+    }
+    return rows;
+}
+
 }
 
 bool Player::addLibraryTracks(const QVariantList &urls)
@@ -1186,12 +1216,12 @@ void Player::startLibraryImport(std::function<QList<QUrl>(LibraryImportControl *
     auto *watcher = new QFutureWatcher<LibraryResult>(this);
     connect(watcher, &QFutureWatcher<LibraryResult>::finished, this, [this, watcher, workerError] {
         const auto future = watcher->future();
-        auto result = future.resultCount() > 0 ? future.result() : LibraryResult{{}, workerError};
+        auto result = future.resultCount() > 0 ? future.result() : LibraryResult{0, workerError};
         watcher->deleteLater();
         const bool success = result.error.isEmpty();
         if (success) {
-            m_library = std::move(result.rows);
-            m_libraryModel.setRows(m_library);
+            m_libraryCount = result.count;
+            refreshLibraryModel();
             m_error.clear();
             emit libraryChanged();
             emit stateChanged();
@@ -1227,7 +1257,7 @@ void Player::startLibraryImport(std::function<QList<QUrl>(LibraryImportControl *
                 } else {
                     result.error = writeLibrary(db, tracks, control.get());
                     if (result.error.isEmpty())
-                        result = readLibrary(db);
+                        result = countLibrary(db);
                     db.close();
                 }
             }
@@ -1239,15 +1269,41 @@ void Player::startLibraryImport(std::function<QList<QUrl>(LibraryImportControl *
     });
 }
 
+QVariantList Player::library() const
+{
+    // Legacy plugin API: materialize only on explicit request.
+    return libraryRows(m_libraryDb, {});
+}
+
+void Player::refreshLibraryModel()
+{
+    if (!m_libraryDb.isOpen()) return;
+    const auto filter = m_libraryFilter;
+    int count = m_libraryCount;
+    if (!filter.isEmpty()) {
+        QSqlQuery q(m_libraryDb);
+        q.prepare("SELECT COUNT(*) FROM tracks WHERE instr(lower(title), lower(?)) > 0");
+        q.addBindValue(filter);
+        if (!q.exec() || !q.next()) {
+            playlistError(tr("Library search failed."));
+            return;
+        }
+        count = q.value(0).toInt();
+    }
+    m_libraryModel.setSource(count, [this, filter](int first, int limit) {
+        return libraryRows(m_libraryDb, filter, first, limit);
+    });
+}
+
 void Player::refreshLibrary()
 {
-    auto result = readLibrary(m_libraryDb);
+    auto result = countLibrary(m_libraryDb);
     if (!result.error.isEmpty()) {
         playlistError(result.error);
         return;
     }
-    m_library = std::move(result.rows);
-    m_libraryModel.setRows(m_library);
+    m_libraryCount = result.count;
+    refreshLibraryModel();
     emit libraryChanged();
 }
 
