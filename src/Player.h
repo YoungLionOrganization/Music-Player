@@ -11,6 +11,7 @@
 #include <QVariantList>
 #include <QVariantMap>
 #include <functional>
+#include "PlaylistStore.h"
 #include "WaveformScope.h"
 #include "LiveAnalysis.h"
 
@@ -151,6 +152,7 @@ private:
     void startLibraryImport(std::function<QList<QUrl>()> collect);
     bool storeLibraryTracks(const QList<QUrl> &tracks);
     bool playlistError(const QString &message);
+    bool playlistEdited();
     bool storePlaylist(const QString &name, const QList<QUrl> &tracks, bool overwrite, bool allowEmpty = false);
     QList<QUrl> readPlaylist(const QString &name) const;
     void replaceQueue(const QList<QUrl> &tracks, int index, bool startPlaying);
@@ -186,6 +188,7 @@ private:
     quint64 m_transitionSerial = 0;
     QSettings m_settings;
     QSqlDatabase m_libraryDb;
+    PlaylistStore m_playlistStore;
     QList<QUrl> m_queue;
     QVariantList m_library;
     QVariantList m_waveform;

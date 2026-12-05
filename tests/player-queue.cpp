@@ -46,11 +46,13 @@ int main(int argc, char **argv)
                                                later.toString(QUrl::FullyEncoded)});
         settings.setValue("index", 1);
         settings.setValue("position", 0);
+        settings.setValue("playlists", QVariantMap{{"Legacy migration", QStringList{restored.toString(QUrl::FullyEncoded), restored.toString(QUrl::FullyEncoded), "https://"}}, {"Legacy empty", QStringList{}}});
         settings.sync();
     }
     Player player;
     bool ok = check(player.queueSize() == 2 && player.index() == 0 && player.source() == restored,
                     "Filtering saved URLs shifted the restored selection");
+    ok &= check(player.playlists().contains("Legacy empty") && player.playlistTracks("Legacy migration").size() == 2, "Legacy playlist migration lost entries or duplicates");
     player.remove(1);
     player.remove(0);
     ok &= check(player.queueSize() == 0 && player.index() == -1, "Initial queue is not empty");
@@ -208,8 +210,15 @@ int main(int argc, char **argv)
         "Removing the last track deleted the saved playlist");
     QSettings persisted;
     const auto saved = persisted.value("playlists").toMap();
-    ok &= check(saved.contains("Album") && saved.value("sample").toStringList().size() == 4,
-        "Playlist persistence format changed");
+    ok &= check(saved.contains("Legacy migration") && player.playlistTracks("sample").size() == 4,
+        "Legacy backup or SQLite playlist content lost");
+    {
+        PlaylistStore reopened;
+        const auto path = QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)).filePath("playlists.sqlite");
+        ok &= check(reopened.open(path, saved, [](const QUrl &url){return url.fileName();}, [](const QUrl &){return true;}) &&
+            reopened.rows("Legacy migration").size() == 2 && reopened.rows("sample").size() == 4,
+            "SQLite restart or migration idempotency failed");
+    }
 
     player.setTransitionMode(3);
     player.setTransitionDuration(25000);
