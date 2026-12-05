@@ -228,6 +228,55 @@ int main(int argc, char **argv)
     player.setTransitionDuration(0);
     ok &= check(player.transitionMode()==0 && player.transitionDuration()==500
         && std::abs(player.volume()-0.65)<0.001, "Transition settings changed master volume");
+    // Real large-folder enumeration, background SQLite transaction and
+    // repeat-scan deduplication. These files need not contain decodable audio.
+    const auto largeFolder = data.filePath("large-library");
+    if (!QDir().mkpath(largeFolder))
+        return 1;
+    constexpr int largeCount = 5000;
+    QVariantList largeSelection;
+    largeSelection.reserve(largeCount);
+    for (int i = 0; i < largeCount; ++i) {
+        const auto path = QDir(largeFolder).filePath(QString("track-%1.mp3").arg(i, 5, 10, QLatin1Char('0')));
+        QFile file(path);
+        if (!file.open(QIODevice::WriteOnly))
+            return 1;
+        file.close();
+        largeSelection.append(QUrl::fromLocalFile(path));
+    }
+    auto scanLarge = [&] {
+        QEventLoop loop;
+        bool succeeded = false;
+        const auto connection = QObject::connect(&player, &Player::libraryScanFinished, &loop, [&](bool success) {
+            succeeded = success;
+            loop.quit();
+        });
+        player.scanFolder(QUrl::fromLocalFile(largeFolder));
+        QTimer::singleShot(45000, &loop, &QEventLoop::quit);
+        if (player.libraryBusy())
+            loop.exec();
+        QObject::disconnect(connection);
+        return succeeded && !player.libraryBusy();
+    };
+    ok &= check(scanLarge(), "5000-track background library scan failed");
+    const auto librarySize = player.library().size();
+    ok &= check(librarySize >= largeCount, "Large library dropped tracks");
+    ok &= check(scanLarge() && player.library().size() == librarySize, "Repeated scan duplicated library tracks");
+
+    int bulkNotifications = 0;
+    const auto bulkConnection = QObject::connect(&player, &Player::queueChanged, &player, [&] { ++bulkNotifications; });
+    const auto oldQueueSize = player.queueSize();
+    player.enqueueMany(largeSelection);
+    player.enqueueMany(largeSelection);
+    QObject::disconnect(bulkConnection);
+    ok &= check(player.queueSize() == oldQueueSize + 2 * largeCount && bulkNotifications == 2,
+                "Bulk enqueue dropped entries or emitted a per-track notification");
+    ok &= check(player.savePlaylist("Large playlist") &&
+                player.playlistTracks("Large playlist").size() == player.queueSize(),
+                "10000-track playlist did not preserve all entries");
     player.save();
+    persisted.sync();
+    ok &= check(persisted.value("queue").toStringList().size() == player.queueSize(),
+                "Large queue checkpoint lost entries");
     return ok ? 0 : 1;
 }
