@@ -15,7 +15,7 @@ inline bool installLibrarySearch(QSqlDatabase &db)
     if (!q.exec("CREATE VIRTUAL TABLE IF NOT EXISTS tracks_fts USING fts5(title, content='tracks', content_rowid='rowid', tokenize='trigram')"))
         return fail();
     // Probe the module even when the table already exists on disk.
-    if (!q.exec("SELECT rowid FROM tracks_fts WHERE tracks_fts MATCH '"abc"' LIMIT 1")) return fail();
+    if (!q.exec("SELECT rowid FROM tracks_fts WHERE tracks_fts MATCH 'abc' LIMIT 1")) return fail();
     q.finish();
     if (!q.exec("SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND name IN ('tracks_fts_insert','tracks_fts_delete','tracks_fts_update')") || !q.next())
         return fail();
