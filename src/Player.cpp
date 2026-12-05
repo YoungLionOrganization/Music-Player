@@ -1,4 +1,5 @@
 #include "Player.h"
+#include "LibrarySearch.h"
 
 #include <QAudioBuffer>
 #include <QCoreApplication>
@@ -254,6 +255,12 @@ Player::Player(QObject *parent) : QObject(parent)
         schema.finish();
         schema.exec("CREATE TABLE IF NOT EXISTS tracks (url TEXT PRIMARY KEY, title TEXT NOT NULL)");
         schema.exec("CREATE INDEX IF NOT EXISTS tracks_title_order ON tracks(title COLLATE NOCASE, url)");
+        schema.finish();
+        m_librarySearchIndexed = younglion::installLibrarySearch(m_libraryDb);
+        if (!m_librarySearchIndexed && !younglion::disableLibrarySearch(m_libraryDb)) {
+            m_error = tr("The optional search index could not be disabled.");
+            m_libraryDb.close();
+        }
         refreshLibrary();
     }
     const auto storedQueue = m_settings.value("queue").toStringList();
@@ -1108,15 +1115,14 @@ LibraryResult countLibrary(QSqlDatabase &db)
     return result;
 }
 
-QVariantList libraryRows(const QSqlDatabase &db, const QString &filter, int first = 0, int limit = -1)
+QVariantList libraryRows(const QSqlDatabase &db, const QString &filter, int first = 0, int limit = -1, bool indexed = false)
 {
     QVariantList rows;
     if (!db.isOpen()) return rows;
     QSqlQuery q(db);
-    const QString where = filter.isEmpty() ? QString() : QStringLiteral(" WHERE instr(lower(title), lower(?)) > 0");
-    q.prepare(QStringLiteral("SELECT url, title FROM tracks") + where +
+    q.prepare(QStringLiteral("SELECT url, title FROM tracks") + younglion::librarySearchWhere(filter, indexed) +
               QStringLiteral(" ORDER BY title COLLATE NOCASE, url LIMIT ? OFFSET ?"));
-    if (!filter.isEmpty()) q.addBindValue(filter);
+    younglion::bindLibrarySearch(q, filter, indexed);
     q.addBindValue(limit);
     q.addBindValue(first);
     if (!q.exec()) return rows;
@@ -1280,18 +1286,26 @@ void Player::refreshLibraryModel()
     if (!m_libraryDb.isOpen()) return;
     const auto filter = m_libraryFilter;
     int count = m_libraryCount;
+    bool indexed = m_librarySearchIndexed;
     if (!filter.isEmpty()) {
-        QSqlQuery q(m_libraryDb);
-        q.prepare("SELECT COUNT(*) FROM tracks WHERE instr(lower(title), lower(?)) > 0");
-        q.addBindValue(filter);
-        if (!q.exec() || !q.next()) {
+        auto searchCount = [&](bool useIndex) {
+            QSqlQuery q(m_libraryDb);
+            q.prepare(QStringLiteral("SELECT COUNT(*) FROM tracks") + younglion::librarySearchWhere(filter, useIndex));
+            younglion::bindLibrarySearch(q, filter, useIndex);
+            return q.exec() && q.next() ? q.value(0).toInt() : -1;
+        };
+        count = searchCount(indexed);
+        if (count < 0 && indexed) {
+            indexed = false;
+            count = searchCount(false);
+        }
+        if (count < 0) {
             playlistError(tr("Library search failed."));
             return;
         }
-        count = q.value(0).toInt();
     }
-    m_libraryModel.setSource(count, [this, filter](int first, int limit) {
-        return libraryRows(m_libraryDb, filter, first, limit);
+    m_libraryModel.setSource(count, [this, filter, indexed](int first, int limit) {
+        return libraryRows(m_libraryDb, filter, first, limit, indexed);
     });
 }
 

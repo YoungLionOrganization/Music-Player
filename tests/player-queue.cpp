@@ -1,4 +1,5 @@
 #include "Player.h"
+#include "LibrarySearch.h"
 
 #include <QCoreApplication>
 #include <QDebug>
@@ -321,6 +322,13 @@ int main(int argc, char **argv)
     ok &= check(player.libraryCount() == librarySize &&
                 player.libraryModel()->data(player.libraryModel()->index(librarySize-1,0), TrackListModel::UrlRole).toUrl().isValid(),
                 "Lazy library model count or final page failed");
+    // Test the fallback regardless of the SQLite build's optional FTS module.
+    ok &= check(younglion::librarySearchWhere("abc", false).contains("instr") &&
+                younglion::librarySearchWhere("ab", true).contains("instr"), "Search fallback failed");
+    player.setLibraryFilter(QStringLiteral("track-%"));
+    ok &= check(player.libraryModel()->rowCount() == 0, "Wildcard was not treated literally");
+    player.setLibraryFilter(QStringLiteral("track-\""));
+    ok &= check(player.libraryModel()->rowCount() == 0, "Quoted search syntax was not escaped");
     player.setLibraryFilter("TRACK-04999");
     ok &= check(player.libraryModel()->rowCount() == 1, "C++ library filtering failed");
     player.setLibraryFilter("");

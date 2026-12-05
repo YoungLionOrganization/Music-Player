@@ -229,6 +229,7 @@ private:
     PagedTrackModel m_playlistModel, m_libraryModel;
     QString m_libraryFilter;
     int m_libraryCount = 0;
+    bool m_librarySearchIndexed = false;
     QString m_selectedPlaylist;
     QList<QUrl> m_queue;
     QVariantList m_waveform;
