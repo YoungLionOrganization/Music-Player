@@ -1,0 +1,91 @@
+package xyz.younglion.musicplayer;
+
+import android.content.Context;
+import android.content.Intent;
+import android.database.Cursor;
+import android.net.Uri;
+import android.provider.DocumentsContract;
+import android.provider.DocumentsContract.Document;
+import android.util.Log;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.util.ArrayDeque;
+import java.util.HashSet;
+import java.util.Locale;
+import java.util.Set;
+import java.util.Arrays;
+
+/** Enumerate a user-selected SAF tree with one projected query per directory. */
+public final class AudioDocuments {
+    private static final Set<String> EXTENSIONS = new HashSet<>(Arrays.asList(
+        "mp3", "flac", "ogg", "oga", "opus", "wav", "wave", "m4a", "aac", "wma",
+        "aiff", "aif", "alac", "mka", "ac3", "ape", "wv"));
+    private AudioDocuments() {}
+
+    private static boolean isAudio(String name, String mime) {
+        if (mime != null && mime.startsWith("audio/")) return true;
+        int dot = name.lastIndexOf('.');
+        return dot >= 0 && EXTENSIONS.contains(name.substring(dot + 1).toLowerCase(Locale.ROOT));
+    }
+
+    public static void persistRead(Context context, String address) {
+        if (context == null) return;
+        try {
+            Uri uri = Uri.parse(address);
+            if (DocumentsContract.isTreeUri(uri))
+                uri = DocumentsContract.buildTreeDocumentUri(uri.getAuthority(),
+                    DocumentsContract.getTreeDocumentId(uri));
+            context.getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        } catch (RuntimeException ignored) {
+            // Some providers grant only temporary access, or Qt has already persisted the grant.
+        }
+    }
+
+    public static String scan(Context context, String address, boolean recursive) {
+        if (context == null) return null;
+        try {
+            Uri selected = Uri.parse(address);
+            if (!DocumentsContract.isTreeUri(selected)) return null;
+            String treeId = DocumentsContract.getTreeDocumentId(selected);
+            Uri tree = DocumentsContract.buildTreeDocumentUri(selected.getAuthority(), treeId);
+            persistRead(context, tree.toString());
+            String root = treeId;
+            if (DocumentsContract.isDocumentUri(context, selected))
+                root = DocumentsContract.getDocumentId(selected);
+            ArrayDeque<String> pending = new ArrayDeque<>();
+            HashSet<String> visited = new HashSet<>();
+            HashSet<String> files = new HashSet<>();
+            JSONArray result = new JSONArray();
+            pending.add(root);
+            final String[] projection = {Document.COLUMN_DOCUMENT_ID,
+                Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE};
+            while (!pending.isEmpty()) {
+                String directory = pending.removeFirst();
+                if (!visited.add(directory)) continue;
+                Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, directory);
+                try (Cursor cursor = context.getContentResolver().query(children, projection, null, null, null)) {
+                    if (cursor == null) return null;
+                    while (cursor.moveToNext()) {
+                        String id = cursor.getString(0);
+                        String name = cursor.getString(1);
+                        String mime = cursor.getString(2);
+                        if (id == null || name == null) continue;
+                        if (Document.MIME_TYPE_DIR.equals(mime)) {
+                            if (recursive && !visited.contains(id)) pending.addLast(id);
+                        } else if (isAudio(name, mime) && files.add(id)) {
+                            Uri uri = DocumentsContract.buildDocumentUriUsingTree(tree, id);
+                            JSONObject row = new JSONObject();
+                            row.put("url", uri.toString());
+                            row.put("title", name);
+                            result.put(row);
+                        }
+                    }
+                }
+            }
+            return result.toString();
+        } catch (Exception error) {
+            Log.w("YoungLionMusicPlayer", "Unable to enumerate selected audio folder", error);
+            return null;
+        }
+    }
+}
