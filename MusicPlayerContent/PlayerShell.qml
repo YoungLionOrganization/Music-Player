@@ -1022,6 +1022,12 @@ Item {
                                 && Window.window.visible && Window.window.visibility !== Window.Minimized
                                 && Qt.application.state !== Qt.ApplicationSuspended
                                 && Qt.application.state !== Qt.ApplicationHidden
+                            Binding {
+                                target: shell.player
+                                property: "visualizationActive"
+                                value: visualStack.analysisActive
+                                restoreMode: Binding.RestoreBindingOrValue
+                            }
                             // Exactly one analysis mode is allowed, including during fades.
                             Binding {
                                 target: shell.player
@@ -1209,6 +1215,7 @@ Item {
                         }
                         ArtworkButton {
                             icon.source: shell.artwork("plus")
+                            enabled: !shell.player.libraryBusy
                             Accessible.name: qsTr("Add files to library")
                             onClicked: addLibraryFiles.open()
                         }

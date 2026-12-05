@@ -1346,6 +1346,16 @@ void Player::save()
     m_settings.setValue("repeat", repeat());
 }
 
+void Player::setVisualizationActive(bool active)
+{
+    if (m_visualizationActive == active)
+        return;
+    m_visualizationActive = active;
+    if (!active)
+        clearAnalysis();
+    emit visualizationActiveChanged();
+}
+
 void Player::setLiveAnalysisMode(int mode)
 {
     mode = qBound(0, mode, 2);
@@ -1381,6 +1391,8 @@ void Player::clearAnalysis()
 
 void Player::analyze(const QAudioBuffer &buffer)
 {
+    if (!m_visualizationActive)
+        return;
     if (!buffer.isValid()) {
         clearAnalysis();
         return;
@@ -1493,7 +1505,13 @@ void Player::analyze(const QAudioBuffer &buffer)
 
     // The display consumes at most 30 scope frames per second. Keep
     // collecting every audio buffer so throttling does not break history.
-    if (!m_scopePublishClock.isValid() || m_scopePublishClock.elapsed() >= 33) {
+#ifdef Q_OS_ANDROID
+    constexpr int publishInterval = 50;
+#else
+    constexpr int publishInterval = 33;
+#endif
+    const bool publishFrame = !m_scopePublishClock.isValid() || m_scopePublishClock.elapsed() >= publishInterval;
+    if (publishFrame) {
         m_scope.frame(m_scopeScratch);
         const auto &scope = m_scopeScratch;
         QVariantList lower, upper, trace;
@@ -1511,6 +1529,13 @@ void Player::analyze(const QAudioBuffer &buffer)
         m_scopePublishClock.start();
     }
 
+    // The spectrum is display data; computing it for every PCM callback
+    // wastes CPU when decoder cadence exceeds the visual refresh rate.
+    if (!publishFrame) {
+        if (m_liveAnalysisMode != 0)
+            emit audioChanged(); // Waterfall rows must not be lost.
+        return;
+    }
     const double pi = std::acos(-1.0);
     for (int frame = 0; frame < frames; ++frame)
         mono[frame] *= 0.5 - 0.5 * std::cos(2 * pi * frame / (frames - 1));
