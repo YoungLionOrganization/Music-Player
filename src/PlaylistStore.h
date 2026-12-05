@@ -74,6 +74,18 @@ public:
             while (q.next()) result.append(QVariantMap{{"url",QUrl(q.value(0).toString())},{"title",q.value(1)}});
         return result;
     }
+    int size(const QString &name) const { return qMax(0, countFor(idFor(name))); }
+    QVariantList page(const QString &name, int first, int limit) const {
+        QVariantList result;
+        if (!ready || first < 0 || limit <= 0) return result;
+        QSqlQuery q(db);
+        q.prepare("SELECT t.url,t.title FROM playlist_tracks t JOIN playlists p ON p.id=t.playlist_id "
+                  "WHERE p.name=? AND t.position>=? ORDER BY t.position LIMIT ?");
+        q.addBindValue(name); q.addBindValue(first); q.addBindValue(limit);
+        if (q.exec())
+            while (q.next()) result.append(QVariantMap{{"url",QUrl(q.value(0).toString())},{"title",q.value(1)}});
+        return result;
+    }
     bool contains(const QString &name) const { return idFor(name) >= 0; }
     bool store(const QString &name, const QList<QUrl> &urls, bool overwrite, const Label &label) {
         if (!ready || !db.transaction()) return false;

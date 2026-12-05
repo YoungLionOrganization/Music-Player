@@ -205,7 +205,8 @@ private:
     QSettings m_settings;
     QSqlDatabase m_libraryDb;
     PlaylistStore m_playlistStore;
-    TrackListModel m_queueModel, m_libraryModel, m_playlistModel;
+    TrackListModel m_queueModel, m_libraryModel;
+    PagedTrackModel m_playlistModel;
     QSortFilterProxyModel m_libraryProxy;
     QString m_selectedPlaylist;
     QList<QUrl> m_queue;

@@ -547,7 +547,10 @@ void Player::setLibraryFilter(const QString &query)
 void Player::selectPlaylistModel(const QString &name)
 {
     m_selectedPlaylist = name;
-    m_playlistModel.setRows(name.isEmpty() ? QVariantList() : m_playlistStore.rows(name));
+    const int count = name.isEmpty() ? 0 : m_playlistStore.size(name);
+    m_playlistModel.setSource(count, [this, name](int first, int limit) {
+        return m_playlistStore.page(name, first, limit);
+    });
     emit selectedPlaylistCountChanged();
 }
 
@@ -637,8 +640,14 @@ QList<QUrl> Player::readPlaylist(const QString &name) const
     const auto rows = m_playlistStore.rows(name);
     result.reserve(rows.size());
     for (const auto &row : rows) {
-        const auto url = row.toMap().value("url").toUrl();
-        if (supported(url)) result.append(url);
+        const auto map = row.toMap();
+        const auto url = map.value("url").toUrl();
+        if (supported(url)) {
+#ifdef Q_OS_ANDROID
+            if (url.scheme() == "content") rememberDocumentName(url, map.value("title").toString());
+#endif
+            result.append(url);
+        }
     }
     return result;
 }

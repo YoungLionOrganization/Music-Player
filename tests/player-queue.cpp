@@ -286,6 +286,23 @@ int main(int argc, char **argv)
     player.selectPlaylistModel("Large playlist");
     ok &= check(player.selectedPlaylistModel()->rowCount() == player.queueSize() &&
                 player.queueModel()->rowCount() == player.queueSize(), "Large item model count differs from storage");
+    auto *paged = player.selectedPlaylistModel();
+    const auto last = paged->index(paged->rowCount()-1,0);
+    ok &= check(paged->data(last, TrackListModel::UrlRole).toUrl() ==
+                largeSelection.last().toUrl(), "Random access to last lazy playlist page failed");
+    int pageReads = 0;
+    PagedTrackModel lazy;
+    lazy.setSource(100000, [&](int first, int limit) {
+        ++pageReads;
+        QVariantList rows;
+        for (int i=first; i<qMin(first+limit,100000); ++i)
+            rows.append(QVariantMap{{"title",QString::number(i)}});
+        return rows;
+    });
+    ok &= check(pageReads == 0 && lazy.rowCount() == 100000, "Lazy model eagerly loaded all rows");
+    ok &= check(lazy.data(lazy.index(99999,0),TrackListModel::TitleRole).toString()=="99999" &&
+                lazy.data(lazy.index(99998,0),TrackListModel::TitleRole).toString()=="99998" &&
+                pageReads==1, "Page cache or random access failed");
     player.setLibraryFilter("track-04999");
     ok &= check(player.libraryModel()->rowCount() == 1, "C++ library filtering failed");
     player.setLibraryFilter("");

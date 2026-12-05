@@ -2,6 +2,8 @@
 #include <QAbstractListModel>
 #include <QVariantList>
 #include <QVariantMap>
+#include <QCache>
+#include <functional>
 
 // Shared by the queue, library, and selected playlist. Only visible delegates
 // request individual rows; compatibility snapshots remain available to plugins.
@@ -53,4 +55,49 @@ public:
     }
 private:
     QVariantList rows;
+};
+
+// Presents the full logical row count, but queries only pages requested by
+// views. Jumping to row 90,000 does not materialize rows 0..89,999.
+class PagedTrackModel final : public QAbstractListModel {
+public:
+    using FetchPage = std::function<QVariantList(int,int)>;
+    static constexpr int pageSize = 128;
+    static constexpr int cachedPages = 16;
+    explicit PagedTrackModel(QObject *parent = nullptr) : QAbstractListModel(parent), cache(cachedPages) {}
+    int rowCount(const QModelIndex &parent = {}) const override { return parent.isValid() ? 0 : count; }
+    QHash<int,QByteArray> roleNames() const override {
+        return {{TrackListModel::TrackDataRole,"trackData"},{TrackListModel::TitleRole,"trackTitle"},{TrackListModel::UrlRole,"trackUrl"}};
+    }
+    QVariant data(const QModelIndex &index, int role = Qt::DisplayRole) const override {
+        if (!index.isValid() || index.column() != 0 || index.row() < 0 || index.row() >= count || !fetch)
+            return {};
+        const int first = (index.row()/pageSize)*pageSize;
+        auto *page = cache.object(first);
+        if (!page) {
+            auto rows = fetch(first,pageSize);
+            if (rows.isEmpty()) return {};
+            cache.insert(first,new QVariantList(std::move(rows)));
+            page = cache.object(first);
+        }
+        const int offset = index.row()-first;
+        if (!page || offset >= page->size()) return {};
+        const auto &row = page->at(offset);
+        if (role == TrackListModel::TrackDataRole) return row;
+        const auto map = row.toMap();
+        if (role == TrackListModel::TitleRole || role == Qt::DisplayRole) return map.value("title");
+        if (role == TrackListModel::UrlRole) return map.value("url");
+        return {};
+    }
+    void setSource(int size, FetchPage source) {
+        beginResetModel();
+        cache.clear();
+        count = qMax(0,size);
+        fetch = std::move(source);
+        endResetModel();
+    }
+private:
+    int count = 0;
+    FetchPage fetch;
+    mutable QCache<int,QVariantList> cache;
 };
