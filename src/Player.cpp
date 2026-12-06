@@ -1,5 +1,6 @@
 #include "Player.h"
 #include "LibrarySearch.h"
+#include "LibrarySources.h"
 
 #include <QAudioBuffer>
 #include <QCoreApplication>
@@ -273,6 +274,10 @@ Player::Player(QObject *parent) : QObject(parent)
         m_librarySearchIndexed = younglion::installLibrarySearch(m_libraryDb);
         if (!m_librarySearchIndexed && !younglion::disableLibrarySearch(m_libraryDb)) {
             m_error = tr("The optional search index could not be disabled.");
+            m_libraryDb.close();
+        }
+        if (m_libraryDb.isOpen() && !younglion::installLibrarySources(m_libraryDb)) {
+            m_error = tr("Unable to migrate library source tracking.");
             m_libraryDb.close();
         }
         refreshLibrary();
@@ -1082,26 +1087,46 @@ struct LibraryResult {
     QString error;
 };
 
-QString writeLibrary(QSqlDatabase &db, const QList<QUrl> &tracks, LibraryImportControl *control = nullptr)
+QString writeLibrary(QSqlDatabase &db, const QList<QUrl> &tracks, LibraryImportControl *control = nullptr, const QString &source = QStringLiteral("manual"))
 {
     if (!db.transaction())
         return db.lastError().text();
-    QSqlQuery insert(db);
-    if (!insert.prepare("INSERT OR IGNORE INTO tracks (url, title) VALUES (?, ?)")) {
+    QSqlQuery insert(db), membership(db), fingerprint(db);
+    QSet<QString> seen;
+    if (!membership.prepare("INSERT OR IGNORE INTO library_sources(url,source) VALUES(?,?)") ||
+        !fingerprint.prepare("INSERT INTO library_fingerprints(url,size,modified) VALUES(?,?,?) ON CONFLICT(url) DO UPDATE SET size=excluded.size, modified=excluded.modified WHERE size<>excluded.size OR modified<>excluded.modified") ||
+        !insert.prepare("INSERT INTO tracks(url,title) VALUES(?,?) ON CONFLICT(url) DO UPDATE SET title=excluded.title WHERE title<>excluded.title")) {
         db.rollback();
         return insert.lastError().text();
     }
     for (const auto &url : tracks) {
         if (control && control->cancelled()) { db.rollback(); return QStringLiteral("cancelled"); }
-        insert.bindValue(0, url.toString(QUrl::FullyEncoded));
+        const auto key = url.toString(QUrl::FullyEncoded);
+        seen.insert(key);
+        insert.bindValue(0, key);
         insert.bindValue(1, labelFor(url));
         if (!insert.exec()) {
             db.rollback();
             return insert.lastError().text();
         }
+        if (!younglion::bindSource(membership,key,source)) {
+            db.rollback(); return membership.lastError().text();
+        }
+        if (url.isLocalFile()) {
+            const QFileInfo file(url.toLocalFile());
+            fingerprint.bindValue(0,key);
+            fingerprint.bindValue(1,file.size());
+            fingerprint.bindValue(2,file.lastModified().toMSecsSinceEpoch());
+            if (!fingerprint.exec()) { db.rollback(); return fingerprint.lastError().text(); }
+        }
         if (control) control->processed.fetch_add(1);
     }
     insert.finish();
+    membership.finish();
+    fingerprint.finish();
+    if (source != QStringLiteral("manual") && !younglion::reconcileMissingLocal(db,source,seen)) {
+        db.rollback(); return QStringLiteral("Library reconciliation failed.");
+    }
     if (control) {
         int writing = 1;
         if (!control->phase.compare_exchange_strong(writing, 2)) {
@@ -1188,7 +1213,10 @@ void Player::scanFolder(const QUrl &folder)
         emit libraryScanFinished(false);
         return;
     }
-    startLibraryImport([folder](LibraryImportControl *control) { return folderTracks(folder, true, control); });
+    const auto source = folder.isLocalFile()
+        ? QUrl::fromLocalFile(QFileInfo(folder.toLocalFile()).canonicalFilePath()).toString(QUrl::FullyEncoded)
+        : folder.toString(QUrl::FullyEncoded);
+    startLibraryImport([folder](LibraryImportControl *control) { return folderTracks(folder, true, control); }, source);
 }
 
 void Player::scanDeviceMusic()
@@ -1243,7 +1271,7 @@ void Player::cancelLibraryImport()
     emit libraryImportProgressChanged();
 }
 
-void Player::startLibraryImport(std::function<QList<QUrl>(LibraryImportControl *)> collect)
+void Player::startLibraryImport(std::function<QList<QUrl>(LibraryImportControl *)> collect, const QString &source)
 {
     if (m_libraryBusy)
         return;
@@ -1287,14 +1315,14 @@ void Player::startLibraryImport(std::function<QList<QUrl>(LibraryImportControl *
     });
     promise->start();
     watcher->setFuture(promise->future());
-    QThreadPool::globalInstance()->start([promise, databasePath, collect = std::move(collect), emptyError, cancelError, control] {
+    QThreadPool::globalInstance()->start([promise, databasePath, collect = std::move(collect), emptyError, cancelError, control, source] {
         LibraryResult result;
         const auto tracks = collect(control.get());
         control->found.store(int(tracks.size()));
         int collecting = 0;
         if (!control->phase.compare_exchange_strong(collecting, 1)) {
             result.error = cancelError;
-        } else if (tracks.isEmpty()) {
+        } else if (tracks.isEmpty() && !(QUrl(source).isLocalFile() && QFileInfo(QUrl(source).toLocalFile()).isDir() && QFileInfo(QUrl(source).toLocalFile()).isReadable())) {
             result.error = emptyError;
         } else {
             // SQLite connections belong to the thread that creates them.
@@ -1305,7 +1333,7 @@ void Player::startLibraryImport(std::function<QList<QUrl>(LibraryImportControl *
                 if (!db.open()) {
                     result.error = db.lastError().text();
                 } else {
-                    result.error = writeLibrary(db, tracks, control.get());
+                    result.error = writeLibrary(db, tracks, control.get(), source);
                     if (result.error.isEmpty())
                         result = countLibrary(db);
                     db.close();

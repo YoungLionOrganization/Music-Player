@@ -272,6 +272,13 @@ int main(int argc, char **argv)
     const auto librarySize = player.library().size();
     ok &= check(librarySize >= largeCount, "Large library dropped tracks");
     ok &= check(scanLarge() && player.library().size() == librarySize, "Repeated scan duplicated library tracks");
+    // A source scan removes only missing tracks which it owns.
+    const auto removedPath = largeSelection.first().toUrl().toLocalFile();
+    ok &= check(QFile::remove(removedPath) && scanLarge() && player.libraryCount() == librarySize-1,
+                "Incremental scan failed to remove missing source member");
+    { QFile restored(removedPath); if (!restored.open(QIODevice::WriteOnly)) return 1; restored.write("changed"); }
+    ok &= check(scanLarge() && player.libraryCount() == librarySize,
+                "Incremental scan failed to restore changed track");
     const auto cancelFolder = data.filePath("cancel-library");
     if (!QDir().mkpath(cancelFolder)) return 1;
     for (int i=0; i<1000; ++i) {

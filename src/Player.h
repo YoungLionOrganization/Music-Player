@@ -187,7 +187,7 @@ private:
     void select(int index);
     void refreshLibrary();
     void refreshLibraryModel();
-    void startLibraryImport(std::function<QList<QUrl>(LibraryImportControl *)> collect);
+    void startLibraryImport(std::function<QList<QUrl>(LibraryImportControl *)> collect, const QString &source = QStringLiteral("manual"));
     bool storeLibraryTracks(const QList<QUrl> &tracks);
     bool playlistError(const QString &message);
     bool playlistEdited();
