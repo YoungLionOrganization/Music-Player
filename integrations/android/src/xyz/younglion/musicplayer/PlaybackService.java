@@ -6,6 +6,9 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
+import android.content.BroadcastReceiver;
+import android.content.IntentFilter;
+import android.os.PowerManager;
 import android.content.Intent;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
@@ -57,6 +60,16 @@ public final class PlaybackService extends Service {
         });
     }
 
+    public static void activityResumed() {
+        MAIN.post(() -> {
+            if (controller != null && instance == null && !controller.startPending) {
+                controller.startAttempted = false;
+                if (controller.present && controller.state == PlaybackState.STATE_PLAYING)
+                    controller.startPlaybackService();
+            }
+        });
+    }
+
     public static void close() {
         MAIN.post(() -> {
             if (controller != null) {
@@ -86,11 +99,19 @@ public final class PlaybackService extends Service {
         } else {
             owner.startPending = false;
             // Satisfy startForegroundService even when pause arrived before onStartCommand.
-            startForeground(NOTIFICATION, owner.notification());
-            foreground = true;
+            try {
+                startForeground(NOTIFICATION, owner.notification());
+                foreground = true;
+            } catch (RuntimeException error) {
+                Log.w("YoungLion", "Foreground playback promotion failed", error);
+                nativeCommand(PAUSE, 0);
+                stopSelf(startId);
+                return START_NOT_STICKY;
+            }
             if (owner.present) {
                 owner.updateNotification();
                 owner.updateAudioFocus();
+                owner.updatePlaybackResources();
             } else {
                 owner.removeNotification();
             }
@@ -102,6 +123,7 @@ public final class PlaybackService extends Service {
     public void onDestroy() {
         if (instance == this) {
             instance = null;
+            if (controller != null) controller.updatePlaybackResources();
             if (stopping && controller != null && controller.present
                 && controller.state == PlaybackState.STATE_PLAYING) {
                 controller.startPlaybackService();
@@ -126,6 +148,9 @@ public final class PlaybackService extends Service {
         final AudioManager audioManager;
         final AudioManager.OnAudioFocusChangeListener focusListener;
         final AudioFocusRequest focusRequest;
+        final PowerManager.WakeLock wakeLock;
+        final BroadcastReceiver noisyReceiver;
+        boolean noisyRegistered;
         boolean hasAudioFocus;
         boolean focusRequested;
         boolean present;
@@ -141,6 +166,15 @@ public final class PlaybackService extends Service {
             this.context = context;
             notifications = context.getSystemService(NotificationManager.class);
             audioManager = context.getSystemService(AudioManager.class);
+            PowerManager power = context.getSystemService(PowerManager.class);
+            wakeLock = power == null ? null : power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "YoungLion:Playback");
+            if (wakeLock != null) wakeLock.setReferenceCounted(false);
+            noisyReceiver = new BroadcastReceiver() {
+                @Override public void onReceive(Context ignored, Intent intent) {
+                    if (AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction()) &&
+                        state == PlaybackState.STATE_PLAYING) nativeCommand(PAUSE, 0);
+                }
+            };
             focusListener = this::onAudioFocusChanged;
             focusRequest = Build.VERSION.SDK_INT >= 26
                 ? new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
@@ -223,6 +257,26 @@ public final class PlaybackService extends Service {
             if (notificationChanged && !startPending)
                 updateNotification();
             updateAudioFocus();
+            updatePlaybackResources();
+        }
+
+        private void updatePlaybackResources() {
+            boolean playing = present && state == PlaybackState.STATE_PLAYING;
+            boolean foregroundPlaying = playing && instance != null && instance.foreground;
+            if (wakeLock != null) {
+                if (foregroundPlaying && !wakeLock.isHeld()) wakeLock.acquire();
+                else if (!foregroundPlaying && wakeLock.isHeld()) wakeLock.release();
+            }
+            if (playing && !noisyRegistered) {
+                IntentFilter filter = new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY);
+                if (Build.VERSION.SDK_INT >= 33)
+                    context.registerReceiver(noisyReceiver,filter,Context.RECEIVER_NOT_EXPORTED);
+                else context.registerReceiver(noisyReceiver,filter);
+                noisyRegistered = true;
+            } else if (!playing && noisyRegistered) {
+                context.unregisterReceiver(noisyReceiver);
+                noisyRegistered = false;
+            }
         }
 
         private void onAudioFocusChanged(int change) {
@@ -273,7 +327,7 @@ public final class PlaybackService extends Service {
                 else
                     context.startService(service);
                 startPending = true;
-            } catch (IllegalStateException exception) {
+            } catch (RuntimeException exception) {
                 // The app may have moved to the background before it could promote the service.
                 Log.w("YoungLion", "Could not start the playback foreground service", exception);
             }
@@ -283,8 +337,13 @@ public final class PlaybackService extends Service {
             Notification notification = notification();
             if (instance != null && !instance.stopping) {
                 if (state == PlaybackState.STATE_PLAYING && !instance.foreground) {
-                    instance.startForeground(NOTIFICATION, notification);
-                    instance.foreground = true;
+                    try {
+                        instance.startForeground(NOTIFICATION, notification);
+                        instance.foreground = true;
+                    } catch (RuntimeException error) {
+                        Log.w("YoungLion", "Unable to resume foreground playback", error);
+                        nativeCommand(PAUSE, 0);
+                    }
                     return;
                 }
                 if (state != PlaybackState.STATE_PLAYING && instance.foreground)
@@ -338,6 +397,7 @@ public final class PlaybackService extends Service {
                 instance.stopping = true;
                 instance.stopSelf();
             }
+            updatePlaybackResources();
             notifications.cancel(NOTIFICATION);
         }
 

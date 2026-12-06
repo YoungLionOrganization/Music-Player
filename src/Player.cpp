@@ -6,6 +6,7 @@
 
 #include <QAudioBuffer>
 #include <QCoreApplication>
+#include <QGuiApplication>
 #include <QDir>
 #include <QDirIterator>
 #include <QFileInfo>
@@ -265,7 +266,15 @@ Player::Player(QObject *parent) : QObject(parent)
     connect(this, &Player::playlistsChanged, this, [this] {
         selectPlaylistModel(m_selectedPlaylist);
     });
-    connect(qApp, &QCoreApplication::aboutToQuit, this, &Player::save);
+    connect(qApp, &QCoreApplication::aboutToQuit, this, [this] { save(); m_settings.sync(); });
+    if (auto *gui = qobject_cast<QGuiApplication *>(QCoreApplication::instance())) {
+        connect(gui, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
+            if (state != Qt::ApplicationActive) {
+                save();
+                m_settings.sync();
+            }
+        });
+    }
     auto *checkpoint = new QTimer(this);
     checkpoint->setInterval(10000);
     connect(checkpoint, &QTimer::timeout, this, &Player::save);
