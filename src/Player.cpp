@@ -42,6 +42,7 @@ namespace {
 #ifdef Q_OS_ANDROID
 QMutex documentNamesMutex;
 QCache<QString, QString> documentNames(50000);
+QCache<QString, QString> documentIdentities(50000);
 
 QString documentKey(const QUrl &url)
 {
@@ -54,6 +55,13 @@ void rememberDocumentName(const QUrl &url, const QString &name)
         return;
     QMutexLocker lock(&documentNamesMutex);
     documentNames.insert(documentKey(url), new QString(name));
+}
+
+QString documentIdentity(const QUrl &url)
+{
+    QMutexLocker lock(&documentNamesMutex);
+    if (const auto *value = documentIdentities.object(documentKey(url))) return *value;
+    return {};
 }
 
 void persistDocument(const QUrl &url)
@@ -82,6 +90,11 @@ QList<QUrl> decodeAndroidTracks(const QJniObject &result)
             continue;
         const auto title = row.value("title").toString();
         rememberDocumentName(url, title);
+        const auto identity = row.value("identity").toString();
+        if (!identity.isEmpty()) {
+            QMutexLocker lock(&documentNamesMutex);
+            documentIdentities.insert(documentKey(url),new QString(identity));
+        }
         entries.append({url, title});
     }
     std::sort(entries.begin(), entries.end(), [](const Entry &a, const Entry &b) {
@@ -1180,9 +1193,11 @@ QString writeLibrary(QSqlDatabase &db, const QList<QUrl> &tracks, LibraryImportC
 {
     if (!db.transaction())
         return db.lastError().text();
-    QSqlQuery insert(db), membership(db), fingerprint(db);
+    QSqlQuery insert(db), membership(db), fingerprint(db), identityRead(db), identityWrite(db);
     QSet<QString> seen;
-    if (!membership.prepare("INSERT OR IGNORE INTO library_sources(url,source) VALUES(?,?)") ||
+    if (!identityRead.prepare("SELECT i.url FROM library_identities i JOIN tracks t ON t.url=i.url WHERE i.identity=?") ||
+        !identityWrite.prepare("INSERT OR IGNORE INTO library_identities(identity,url) VALUES(?,?)") ||
+        !membership.prepare("INSERT OR IGNORE INTO library_sources(url,source) VALUES(?,?)") ||
         !fingerprint.prepare("INSERT INTO library_fingerprints(url,size,modified) VALUES(?,?,?) ON CONFLICT(url) DO UPDATE SET size=excluded.size, modified=excluded.modified WHERE size<>excluded.size OR modified<>excluded.modified") ||
         !insert.prepare("INSERT INTO tracks(url,title) VALUES(?,?) ON CONFLICT(url) DO UPDATE SET title=excluded.title WHERE title<>excluded.title")) {
         db.rollback();
@@ -1190,13 +1205,28 @@ QString writeLibrary(QSqlDatabase &db, const QList<QUrl> &tracks, LibraryImportC
     }
     for (const auto &url : tracks) {
         if (control && control->cancelled()) { db.rollback(); return QStringLiteral("cancelled"); }
-        const auto key = url.toString(QUrl::FullyEncoded);
+        auto key = url.toString(QUrl::FullyEncoded);
+        QString identity;
+#ifdef Q_OS_ANDROID
+        if (url.scheme() == "content") identity = documentIdentity(url);
+#endif
+        if (!identity.isEmpty()) {
+            identityRead.bindValue(0,identity);
+            if (!identityRead.exec()) { db.rollback(); return identityRead.lastError().text(); }
+            if (identityRead.next()) key = identityRead.value(0).toString();
+            identityRead.finish();
+        }
         seen.insert(key);
         insert.bindValue(0, key);
         insert.bindValue(1, labelFor(url));
         if (!insert.exec()) {
             db.rollback();
             return insert.lastError().text();
+        }
+        if (!identity.isEmpty()) {
+            identityWrite.bindValue(0,identity);
+            identityWrite.bindValue(1,key);
+            if (!identityWrite.exec()) { db.rollback(); return identityWrite.lastError().text(); }
         }
         if (!younglion::bindSource(membership,key,source)) {
             db.rollback(); return membership.lastError().text();
@@ -1213,6 +1243,8 @@ QString writeLibrary(QSqlDatabase &db, const QList<QUrl> &tracks, LibraryImportC
     insert.finish();
     membership.finish();
     fingerprint.finish();
+    identityRead.finish();
+    identityWrite.finish();
     if (source != QStringLiteral("manual") && !younglion::reconcileMissingLocal(db,source,seen)) {
         db.rollback(); return QStringLiteral("Library reconciliation failed.");
     }

@@ -46,6 +46,20 @@ public final class AudioDocuments {
 
     private static native boolean reportScanProgress(long handle, int found);
 
+    // Android's provider mapping, not a filename/size heuristic. Do not
+    // assume a matching title refers to the same recording.
+    private static String mediaIdentity(Context context, Uri uri) {
+        if (Build.VERSION.SDK_INT < 29) return "";
+        try {
+            Uri media = "media".equals(uri.getAuthority()) ? uri
+                : MediaStore.getMediaUri(context, uri);
+            if (media == null || !"media".equals(media.getAuthority())) return "";
+            return media.toString();
+        } catch (RuntimeException error) {
+            return "";
+        }
+    }
+
     /** Read the OS music index; no broad filesystem traversal or audio decoding. */
     public static String scanMediaStore(Context context, long handle) {
         if (context == null) return null;
@@ -72,7 +86,9 @@ public final class AudioDocuments {
                         if (name == null || name.isEmpty()) name = cursor.getString(2);
                         if (name == null || name.isEmpty()) name = "Audio " + id;
                         JSONObject row = new JSONObject();
-                        row.put("url", ContentUris.withAppendedId(volume, id).toString());
+                        Uri uri = ContentUris.withAppendedId(volume, id);
+                        row.put("url", uri.toString());
+                        row.put("identity", mediaIdentity(context, uri));
                         row.put("title", name);
                         result.put(row);
                     }
@@ -125,6 +141,10 @@ public final class AudioDocuments {
                             JSONObject row = new JSONObject();
                             row.put("url", uri.toString());
                             row.put("title", name);
+                            // Only official document providers have a supported mapping.
+                            if ("com.android.externalstorage.documents".equals(uri.getAuthority()) ||
+                                "com.android.providers.media.documents".equals(uri.getAuthority()))
+                                row.put("identity", mediaIdentity(context,uri));
                             result.put(row);
                         }
                     }

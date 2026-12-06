@@ -18,6 +18,7 @@ inline bool installLibrarySources(QSqlDatabase &db)
         q.exec("CREATE INDEX IF NOT EXISTS library_sources_source ON library_sources(source,url)") &&
         q.exec("CREATE TABLE IF NOT EXISTS library_fingerprints(url TEXT PRIMARY KEY, size INTEGER NOT NULL, modified INTEGER NOT NULL)") &&
         q.exec("CREATE TABLE IF NOT EXISTS library_schema(key TEXT PRIMARY KEY)") &&
+        q.exec("CREATE TABLE IF NOT EXISTS library_identities(identity TEXT PRIMARY KEY, url TEXT NOT NULL)") &&
         q.exec("SELECT key FROM library_schema WHERE key='sources-v1'");
     if (ok) {
         const bool migrated = q.next();
