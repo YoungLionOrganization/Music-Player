@@ -313,12 +313,12 @@ Player::Player(QObject *parent) : QObject(parent)
     connect(&m_metadataProbe, &QMediaPlayer::mediaStatusChanged, this, [this](auto status) {
         if (m_metadataSource.isEmpty()) return;
         if (status == QMediaPlayer::LoadedMedia || status == QMediaPlayer::BufferedMedia)
-            QTimer::singleShot(0, this, [this, url=m_metadataSource] {
-                if (m_metadataSource == url) finishMetadataProbe(true);
+            QTimer::singleShot(0, this, [this, generation=m_metadataGeneration] {
+                if (m_metadataGeneration == generation) finishMetadataProbe(true);
             });
         else if (status == QMediaPlayer::InvalidMedia)
-            QTimer::singleShot(0, this, [this, url=m_metadataSource] {
-                if (m_metadataSource == url) finishMetadataProbe(false);
+            QTimer::singleShot(0, this, [this, generation=m_metadataGeneration] {
+                if (m_metadataGeneration == generation) finishMetadataProbe(false);
             });
     });
     const auto storedQueue = m_settings.value("queue").toStringList();
@@ -660,8 +660,69 @@ void Player::cacheTrackArtwork(const QUrl &url, const QMediaMetaData &metadata)
     });
 }
 
+QString Player::metadataIndexStatus() const
+{
+    return tr("Metadata: %1 indexed, %2 unreadable").arg(m_metadataIndexed).arg(m_metadataFailed);
+}
+
+void Player::startMetadataIndex()
+{
+    if (m_metadataIndexing || m_libraryBusy || !m_libraryDb.isOpen()) return;
+    if (!m_metadataSource.isEmpty()) return;
+    m_metadataIndexing = true;
+    m_metadataCursor.clear();
+    m_metadataIndexed = m_metadataFailed = 0;
+    emit metadataIndexingChanged();
+    QTimer::singleShot(0,this,&Player::nextMetadataProbe);
+}
+
+void Player::cancelMetadataIndex()
+{
+    if (!m_metadataIndexing) return;
+    m_metadataIndexing = false;
+    ++m_metadataGeneration;
+    m_metadataSource = QUrl();
+    m_metadataTimeout.stop();
+    m_metadataProbe.setSource(QUrl());
+    emit metadataIndexingChanged();
+}
+
+void Player::nextMetadataProbe()
+{
+    if (!m_metadataIndexing || !m_metadataSource.isEmpty()) return;
+    // Keyset iteration keeps the query and working set bounded. The scan
+    // fingerprints let us skip already-indexed, unchanged local tracks.
+    QSqlQuery q(m_libraryDb);
+    q.prepare("SELECT t.url FROM tracks t JOIN library_fingerprints f ON f.url=t.url "
+              "LEFT JOIN track_metadata m ON m.url=t.url WHERE t.url>? AND "
+              "(m.url IS NULL OR m.size<>f.size OR m.modified<>f.modified) ORDER BY t.url LIMIT 1");
+    q.addBindValue(m_metadataCursor);
+    if (!q.exec()) {
+        cancelMetadataIndex();
+        playlistError(tr("Metadata index query failed."));
+        return;
+    }
+    if (!q.next()) {
+        m_metadataIndexing = false;
+        emit metadataIndexingChanged();
+        return;
+    }
+    m_metadataCursor = q.value(0).toString();
+    q.finish();
+    const QUrl url(m_metadataCursor);
+    if (!url.isLocalFile() || !QFileInfo(url.toLocalFile()).isReadable()) {
+        ++m_metadataFailed;
+        emit metadataIndexingChanged();
+        QTimer::singleShot(0,this,&Player::nextMetadataProbe);
+        return;
+    }
+    beginMetadataProbe(url);
+}
+
 void Player::requestTrackMetadata(const QUrl &url)
 {
+    // Manual inspection takes priority over background indexing.
+    cancelMetadataIndex();
     // No network probing or playback; one asynchronous backend load at a time.
     if (!supported(url) || (!url.isLocalFile() && url.scheme() != "content")) {
         emit trackMetadataReady(url, {});
@@ -672,6 +733,12 @@ void Player::requestTrackMetadata(const QUrl &url)
         emit trackMetadataReady(url,cached);
         return;
     }
+    beginMetadataProbe(url);
+}
+
+void Player::beginMetadataProbe(const QUrl &url)
+{
+    ++m_metadataGeneration;
     m_metadataSource = QUrl();
     m_metadataProbe.setSource(QUrl());
     m_metadataSource = url;
@@ -683,14 +750,24 @@ void Player::finishMetadataProbe(bool success)
 {
     if (m_metadataSource.isEmpty()) return;
     const auto url = m_metadataSource;
+    ++m_metadataGeneration;
     m_metadataSource = QUrl();
     m_metadataTimeout.stop();
+    bool stored = false;
     if (success && m_metadataProbe.source() == url) {
-        younglion::storeMetadata(m_libraryDb,url,m_metadataProbe.metaData(),m_metadataProbe.duration());
+        stored = younglion::storeMetadata(m_libraryDb,url,m_metadataProbe.metaData(),m_metadataProbe.duration());
         cacheTrackArtwork(url,m_metadataProbe.metaData());
     }
     m_metadataProbe.setSource(QUrl());
-    emit trackMetadataReady(url,trackMetadata(url));
+    if (m_metadataIndexing) {
+        if (stored) ++m_metadataIndexed;
+        else ++m_metadataFailed;
+        emit metadataIndexingChanged();
+        // Yield between tracks; never schedule an unbounded set of decoders.
+        QTimer::singleShot(25,this,&Player::nextMetadataProbe);
+    } else {
+        emit trackMetadataReady(url,trackMetadata(url));
+    }
 }
 
 void Player::setLibraryFilter(const QString &query)
@@ -1411,6 +1488,7 @@ void Player::startLibraryImport(std::function<QList<QUrl>(LibraryImportControl *
         emit libraryScanFinished(false);
         return;
     }
+    cancelMetadataIndex();
     const auto databasePath = m_libraryDb.databaseName();
     const auto emptyError = tr("No supported audio files were found, or the folder is inaccessible.");
     const auto workerError = tr("The library import did not complete.");

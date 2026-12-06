@@ -863,6 +863,14 @@ Item {
                     ThemeMenuItem { text: qsTr("Add files to library…"); icon.source: shell.artwork("music"); onTriggered: addLibraryFiles.open() }
                     ThemeMenuItem { text: qsTr("Scan a folder…"); enabled: !shell.player.libraryBusy; icon.source: shell.artwork("folder-open"); onTriggered: openFolder.open() }
                     ThemeMenuItem {
+                        text: shell.player.metadataIndexing ? qsTr("Cancel metadata indexing") : qsTr("Index local track metadata")
+                        enabled: !shell.player.libraryBusy
+                        onTriggered: {
+                            if (shell.player.metadataIndexing) shell.player.cancelMetadataIndex()
+                            else { shell.switchSection(2); shell.player.startMetadataIndex() }
+                        }
+                    }
+                    ThemeMenuItem {
                         text: qsTr("Find music on this device…")
                         visible: Qt.platform.os === "android"
                         enabled: visible && !shell.player.libraryBusy
@@ -1279,6 +1287,13 @@ Item {
                             Accessible.name: text
                             onClicked: openFolder.open()
                         }
+                    }
+
+                    RowLayout {
+                        visible: shell.browserSection === 2 && !shell.settingsOpen && shell.player.metadataIndexing
+                        Layout.fillWidth: true
+                        Label { Layout.fillWidth: true; text: shell.player.metadataIndexStatus; elide: Text.ElideRight }
+                        Button { text: qsTr("Cancel"); onClicked: shell.player.cancelMetadataIndex() }
                     }
 
                     ColumnLayout {

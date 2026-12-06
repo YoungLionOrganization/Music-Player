@@ -45,6 +45,8 @@ class Player final : public QObject
     Q_PROPERTY(bool playlistBusy READ playlistBusy NOTIFY playlistBusyChanged)
     Q_PROPERTY(QVariantList library READ library NOTIFY libraryChanged)
     Q_PROPERTY(bool libraryBusy READ libraryBusy NOTIFY libraryBusyChanged)
+    Q_PROPERTY(bool metadataIndexing READ metadataIndexing NOTIFY metadataIndexingChanged)
+    Q_PROPERTY(QString metadataIndexStatus READ metadataIndexStatus NOTIFY metadataIndexingChanged)
     Q_PROPERTY(QString libraryImportStatus READ libraryImportStatus NOTIFY libraryImportProgressChanged)
     Q_PROPERTY(bool libraryImportCancelable READ libraryImportCancelable NOTIFY libraryImportProgressChanged)
     Q_PROPERTY(QString title READ title NOTIFY stateChanged)
@@ -150,6 +152,10 @@ public:
     Q_INVOKABLE void scanFolder(const QUrl &folder);
     Q_INVOKABLE void scanDeviceMusic();
     Q_INVOKABLE void requestTrackMetadata(const QUrl &url);
+    bool metadataIndexing() const { return m_metadataIndexing; }
+    QString metadataIndexStatus() const;
+    Q_INVOKABLE void startMetadataIndex();
+    Q_INVOKABLE void cancelMetadataIndex();
     Q_INVOKABLE QVariantMap trackMetadata(const QUrl &url) const;
     Q_INVOKABLE QUrl trackArtwork(const QUrl &url) const;
     void deviceMusicPermissionResult(bool granted);
@@ -176,6 +182,7 @@ signals:
     void libraryImportProgressChanged();
     void libraryScanFinished(bool success);
     void trackMetadataReady(const QUrl &url, const QVariantMap &metadata);
+    void metadataIndexingChanged();
     void trackArtworkReady(const QUrl &url, const QUrl &artwork);
     void playlistsChanged();
     void selectedPlaylistCountChanged();
@@ -193,6 +200,8 @@ private:
     void refreshLibrary();
     void refreshLibraryModel();
     void finishMetadataProbe(bool success);
+    void nextMetadataProbe();
+    void beginMetadataProbe(const QUrl &url);
     void cacheTrackArtwork(const QUrl &url, const QMediaMetaData &metadata);
     void startLibraryImport(std::function<QList<QUrl>(LibraryImportControl *)> collect, const QString &source = QStringLiteral("manual"));
     bool storeLibraryTracks(const QList<QUrl> &tracks);
@@ -221,6 +230,10 @@ private:
     QMediaPlayer m_metadataProbe;
     QTimer m_metadataTimeout;
     QUrl m_metadataSource;
+    bool m_metadataIndexing = false;
+    QString m_metadataCursor;
+    int m_metadataIndexed = 0, m_metadataFailed = 0;
+    quint64 m_metadataGeneration = 0;
     QMediaPlayer *m_media = &m_deckA;
     QAudioOutput *m_audio = &m_outputA;
     QTimer m_transitionTimer;
