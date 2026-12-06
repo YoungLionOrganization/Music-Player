@@ -1,6 +1,7 @@
 #include "Player.h"
 #include "LibrarySearch.h"
 #include "LibrarySources.h"
+#include "TrackMetadata.h"
 
 #include <QAudioBuffer>
 #include <QCoreApplication>
@@ -276,12 +277,26 @@ Player::Player(QObject *parent) : QObject(parent)
             m_error = tr("The optional search index could not be disabled.");
             m_libraryDb.close();
         }
-        if (m_libraryDb.isOpen() && !younglion::installLibrarySources(m_libraryDb)) {
+        if (m_libraryDb.isOpen() && (!younglion::installLibrarySources(m_libraryDb) || !younglion::installMetadata(m_libraryDb))) {
             m_error = tr("Unable to migrate library source tracking.");
             m_libraryDb.close();
         }
         refreshLibrary();
     }
+    m_metadataTimeout.setSingleShot(true);
+    m_metadataTimeout.setInterval(5000);
+    connect(&m_metadataTimeout, &QTimer::timeout, this, [this] { finishMetadataProbe(false); });
+    connect(&m_metadataProbe, &QMediaPlayer::mediaStatusChanged, this, [this](auto status) {
+        if (m_metadataSource.isEmpty()) return;
+        if (status == QMediaPlayer::LoadedMedia || status == QMediaPlayer::BufferedMedia)
+            QTimer::singleShot(0, this, [this, url=m_metadataSource] {
+                if (m_metadataSource == url) finishMetadataProbe(true);
+            });
+        else if (status == QMediaPlayer::InvalidMedia)
+            QTimer::singleShot(0, this, [this, url=m_metadataSource] {
+                if (m_metadataSource == url) finishMetadataProbe(false);
+            });
+    });
     const auto storedQueue = m_settings.value("queue").toStringList();
     const int storedIndex = m_settings.value("index", -1).toInt();
     int restoredIndex = -1;
@@ -350,7 +365,11 @@ void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
         emit stateChanged();
     });
     connect(media,&QMediaPlayer::playbackStateChanged,this,[this,media] {
-        if (media==m_media && !m_transitionGuard) emit stateChanged();
+        if (media==m_media && !m_transitionGuard) {
+            if (media->source().isLocalFile() || media->source().scheme() == "content")
+                younglion::storeMetadata(m_libraryDb,media->source(),media->metaData(),media->duration());
+            emit stateChanged();
+        }
     });
     connect(media,&QMediaPlayer::metaDataChanged,this,[this,media] {
         if (media==m_media && !m_transitionGuard) emit stateChanged();
@@ -579,6 +598,42 @@ QString Player::title() const
 {
     const auto metadata = m_media->metaData().stringValue(QMediaMetaData::Title);
     return metadata.isEmpty() ? labelFor(m_media->source()) : metadata;
+}
+
+QVariantMap Player::trackMetadata(const QUrl &url) const
+{
+    return younglion::cachedMetadata(m_libraryDb,url);
+}
+
+void Player::requestTrackMetadata(const QUrl &url)
+{
+    // No network probing or playback; one asynchronous backend load at a time.
+    if (!supported(url) || (!url.isLocalFile() && url.scheme() != "content")) {
+        emit trackMetadataReady(url, {});
+        return;
+    }
+    const auto cached = trackMetadata(url);
+    if (!cached.isEmpty() && url.isLocalFile()) {
+        emit trackMetadataReady(url,cached);
+        return;
+    }
+    m_metadataSource = QUrl();
+    m_metadataProbe.setSource(QUrl());
+    m_metadataSource = url;
+    m_metadataTimeout.start();
+    m_metadataProbe.setSource(url);
+}
+
+void Player::finishMetadataProbe(bool success)
+{
+    if (m_metadataSource.isEmpty()) return;
+    const auto url = m_metadataSource;
+    m_metadataSource = QUrl();
+    m_metadataTimeout.stop();
+    if (success && m_metadataProbe.source() == url)
+        younglion::storeMetadata(m_libraryDb,url,m_metadataProbe.metaData(),m_metadataProbe.duration());
+    m_metadataProbe.setSource(QUrl());
+    emit trackMetadataReady(url,trackMetadata(url));
 }
 
 void Player::setLibraryFilter(const QString &query)

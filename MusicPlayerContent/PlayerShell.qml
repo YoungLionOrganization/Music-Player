@@ -13,6 +13,41 @@ Item {
     required property var plugins
     property alias visualizationId: preferences.visualizationId
     property alias lowPowerMode: preferences.lowPowerMode
+
+    Dialog {
+        id: trackInfo
+        title: qsTr("Track information")
+        modal: true
+        anchors.centerIn: parent
+        width: Math.min(shell.width - 32, 420)
+        standardButtons: Dialog.Close
+        property url trackUrl
+        property var metadata: ({})
+        property bool loading: false
+        function inspect(url) {
+            trackUrl = url
+            metadata = ({})
+            loading = true
+            open()
+            shell.player.requestTrackMetadata(url)
+        }
+        Connections {
+            target: shell.player
+            function onTrackMetadataReady(url, data) {
+                if (String(url) !== String(trackInfo.trackUrl)) return
+                trackInfo.metadata = data
+                trackInfo.loading = false
+            }
+        }
+        ColumnLayout {
+            width: parent.width
+            BusyIndicator { running: trackInfo.loading; visible: running; Layout.alignment: Qt.AlignHCenter }
+            Label { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: trackInfo.metadata.title || qsTr("No embedded title") }
+            Label { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: qsTr("Artist: %1").arg(trackInfo.metadata.artist || qsTr("Unknown")) }
+            Label { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: qsTr("Album: %1").arg(trackInfo.metadata.album || qsTr("Unknown")) }
+            Label { Layout.fillWidth: true; text: qsTr("Duration: %1 s").arg(Math.round((trackInfo.metadata.duration || 0) / 1000)) }
+        }
+    }
     property int section: 0
     property int sectionBeforeQueue: 0
     property bool settingsOpen: false
@@ -1352,6 +1387,7 @@ Item {
                                         ThemeMenu {
                                             id: libraryTrackMenu
                                             ThemeMenuItem { text: qsTr("Add to queue"); onTriggered: shell.enqueueFromLibrary(track.trackData.url) }
+                                            ThemeMenuItem { text: qsTr("Track information…"); onTriggered: trackInfo.inspect(track.trackData.url) }
                                             ThemeMenuItem {
                                                 text: qsTr("Add to playlist…")
                                                 enabled: shell.player.playlists.length > 0
