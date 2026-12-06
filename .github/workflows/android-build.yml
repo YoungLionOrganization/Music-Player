@@ -4,16 +4,19 @@ on:
     inputs:
       prefix:
         type: string
-        required: true
+        default: ''
+      validate_only:
+        type: boolean
+        default: false
     secrets:
       ANDROID_KEYSTORE_BASE64:
-        required: true
+        required: false
       ANDROID_KEYSTORE_PASSWORD:
-        required: true
+        required: false
       ANDROID_KEY_ALIAS:
-        required: true
+        required: false
       ANDROID_KEY_PASSWORD:
-        required: true
+        required: false
 permissions:
   contents: read
 jobs:
@@ -24,11 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - {abi: arm64-v8a, qt_arch: android_arm64_v8a}
-          - {abi: armeabi-v7a, qt_arch: android_armv7}
-          - {abi: x86_64, qt_arch: android_x86_64}
-          - {abi: x86, qt_arch: android_x86}
+        include: ${{ fromJSON(inputs.validate_only && '[{"abi":"arm64-v8a","qt_arch":"android_arm64_v8a"}]' || '[{"abi":"arm64-v8a","qt_arch":"android_arm64_v8a"},{"abi":"armeabi-v7a","qt_arch":"android_armv7"},{"abi":"x86_64","qt_arch":"android_x86_64"},{"abi":"x86","qt_arch":"android_x86"}]') }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -91,7 +90,12 @@ jobs:
             export YOUNGLION_MAVEN_MIRROR=1
             sleep "$((attempt * 10))"
           done
+      - name: Verify unsigned APK exists
+        run: |
+          apk=$(find build -type f -name '*-release-unsigned.apk' -print -quit)
+          test -n "$apk"
       - name: Sign and verify APK
+        if: ${{ !inputs.validate_only }}
         shell: bash
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -100,6 +104,7 @@ jobs:
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           PACKAGE: ${{ inputs.prefix }}-android-${{ matrix.abi }}
         run: |
+          test -n "$KEYSTORE_BASE64" && test -n "$STORE_PASSWORD" && test -n "$KEY_ALIAS" && test -n "$KEY_PASSWORD" && test -n "${PACKAGE%-android-*}"
           umask 077
           keystore=$(mktemp)
           trap 'rm -- "$keystore"' EXIT
@@ -112,6 +117,7 @@ jobs:
             --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD --out "dist/$PACKAGE.apk" "$apk"
           "$signer" verify --verbose "dist/$PACKAGE.apk"
       - uses: actions/upload-artifact@v4
+        if: ${{ !inputs.validate_only }}
         with:
           name: package-android-${{ matrix.abi }}
           path: dist/*.apk

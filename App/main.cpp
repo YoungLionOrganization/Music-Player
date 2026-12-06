@@ -11,6 +11,7 @@
 #include <QSvgRenderer>
 #include <QEvent>
 #include <QEventLoop>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QKeyEvent>
 #include <QQmlApplicationEngine>
@@ -274,6 +275,15 @@ int main(int argc, char **argv)
             QTimer::singleShot(milliseconds, &loop, &QEventLoop::quit);
             loop.exec();
         };
+        // Offscreen Qt Quick frames are not synchronized with a fixed wall
+        // clock delay. Poll the actual state with a bounded deadline.
+        const auto waitUntil = [&settle](const auto &predicate, int timeout) {
+            QElapsedTimer deadline;
+            deadline.start();
+            while (!predicate() && deadline.elapsed() < timeout)
+                settle(10);
+            return predicate();
+        };
         theme->setProperty("reduceMotion", true);
         shell->setProperty("section", 2);
         settle(40);
@@ -365,18 +375,49 @@ int main(int argc, char **argv)
         }
         if (!spectrum->property("active").toBool() || waveform->property("active").toBool())
             ok = false;
-        theme->setProperty("visualSmoothing", true);
-        shell->setProperty("visualizationId", "builtin:waveform");
-        settle(100);
-        if (!spectrum->property("active").toBool() || !waveform->property("active").toBool()
-            || spectrum->property("opacity").toDouble() <= 0 || waveform->property("opacity").toDouble() >= 1) {
-            qCritical() << "Visualizer crossfade did not retain both layers";
+        shell->setProperty("lowPowerMode", true);
+        auto *lowPowerArtwork = findVisual(shell, QStringLiteral("lowPowerArtwork"));
+        if (!waitUntil([&] {
+                return !spectrum->property("active").toBool() && !waveform->property("active").toBool()
+                    && !player.visualizationActive() && lowPowerArtwork && lowPowerArtwork->property("visible").toBool();
+            }, 1000)) {
+            qCritical() << "Low-power mode did not unload visualizers or suspend analysis";
             ok = false;
         }
-        settle(450);
-        if (spectrum->property("active").toBool() || !waveform->property("active").toBool()
-            || std::abs(waveform->property("opacity").toDouble() - 1) > 0.001)
+        shell->setProperty("lowPowerMode", false);
+        if (!waitUntil([&] {
+                return spectrum->property("active").toBool() && !waveform->property("active").toBool()
+                    && std::abs(spectrum->property("opacity").toDouble() - 1) < 0.001;
+            }, 1000)) {
+            qCritical() << "Visualizer did not restore after low-power mode";
             ok = false;
+        }
+        // Use the longest supported transition for this overlap assertion.
+        // Slower CI hosts may render the first frame well after a 100 ms
+        // timer; the production/default duration has already been checked.
+        theme->setProperty("visualTransitionMs", 1200);
+        theme->setProperty("visualSmoothing", true);
+        shell->setProperty("visualizationId", "builtin:waveform");
+        if (!waitUntil([&] {
+                return spectrum->property("active").toBool() && waveform->property("active").toBool()
+                    && spectrum->property("opacity").toDouble() > 0.001
+                    && waveform->property("opacity").toDouble() > 0.001
+                    && waveform->property("opacity").toDouble() < 0.999;
+            }, 1500)) {
+            qCritical() << "Visualizer crossfade did not retain both layers"
+                        << "spectrum" << spectrum->property("active") << spectrum->property("opacity")
+                        << "waveform" << waveform->property("active") << waveform->property("opacity")
+                        << "duration" << theme->property("visualFadeDuration");
+            ok = false;
+        }
+        if (!waitUntil([&] {
+                return !spectrum->property("active").toBool() && waveform->property("active").toBool()
+                    && std::abs(waveform->property("opacity").toDouble() - 1) < 0.001;
+            }, 2000)) {
+            qCritical() << "Visualizer crossfade did not release outgoing layer";
+            ok = false;
+        }
+        theme->setProperty("visualTransitionMs", 400);
         auto *scopeView = findVisual(shell,QStringLiteral("waveformVisualizer"));
         if (!scopeView || scopeView->property("scopeFrameInterval").toInt() != 33) {
             qCritical() << "Waveform rendering budget failed";

@@ -1,4 +1,5 @@
 #include "Player.h"
+#include "LibrarySearch.h"
 
 #include <QCoreApplication>
 #include <QDebug>
@@ -46,11 +47,13 @@ int main(int argc, char **argv)
                                                later.toString(QUrl::FullyEncoded)});
         settings.setValue("index", 1);
         settings.setValue("position", 0);
+        settings.setValue("playlists", QVariantMap{{"Legacy migration", QStringList{restored.toString(QUrl::FullyEncoded), restored.toString(QUrl::FullyEncoded), "https://"}}, {"Legacy empty", QStringList{}}});
         settings.sync();
     }
     Player player;
     bool ok = check(player.queueSize() == 2 && player.index() == 0 && player.source() == restored,
                     "Filtering saved URLs shifted the restored selection");
+    ok &= check(player.playlists().contains("Legacy empty") && player.playlistTracks("Legacy migration").size() == 2, "Legacy playlist migration lost entries or duplicates");
     player.remove(1);
     player.remove(0);
     ok &= check(player.queueSize() == 0 && player.index() == -1, "Initial queue is not empty");
@@ -208,8 +211,15 @@ int main(int argc, char **argv)
         "Removing the last track deleted the saved playlist");
     QSettings persisted;
     const auto saved = persisted.value("playlists").toMap();
-    ok &= check(saved.contains("Album") && saved.value("sample").toStringList().size() == 4,
-        "Playlist persistence format changed");
+    ok &= check(saved.contains("Legacy migration") && player.playlistTracks("sample").size() == 4,
+        "Legacy backup or SQLite playlist content lost");
+    {
+        PlaylistStore reopened;
+        const auto path = QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)).filePath("playlists.sqlite");
+        ok &= check(reopened.open(path, saved, [](const QUrl &url){return url.fileName();}, [](const QUrl &){return true;}) &&
+            reopened.rows("Legacy migration").size() == 2 && reopened.rows("sample").size() == 4,
+            "SQLite restart or migration idempotency failed");
+    }
 
     player.setTransitionMode(3);
     player.setTransitionDuration(25000);
@@ -228,6 +238,115 @@ int main(int argc, char **argv)
     player.setTransitionDuration(0);
     ok &= check(player.transitionMode()==0 && player.transitionDuration()==500
         && std::abs(player.volume()-0.65)<0.001, "Transition settings changed master volume");
+    // Real large-folder enumeration, background SQLite transaction and
+    // repeat-scan deduplication. These files need not contain decodable audio.
+    const auto largeFolder = data.filePath("large-library");
+    if (!QDir().mkpath(largeFolder))
+        return 1;
+    constexpr int largeCount = 5000;
+    QVariantList largeSelection;
+    largeSelection.reserve(largeCount);
+    for (int i = 0; i < largeCount; ++i) {
+        const auto path = QDir(largeFolder).filePath(QString("track-%1.mp3").arg(i, 5, 10, QLatin1Char('0')));
+        QFile file(path);
+        if (!file.open(QIODevice::WriteOnly))
+            return 1;
+        file.close();
+        largeSelection.append(QUrl::fromLocalFile(path));
+    }
+    auto scanLarge = [&] {
+        QEventLoop loop;
+        bool succeeded = false;
+        const auto connection = QObject::connect(&player, &Player::libraryScanFinished, &loop, [&](bool success) {
+            succeeded = success;
+            loop.quit();
+        });
+        player.scanFolder(QUrl::fromLocalFile(largeFolder));
+        QTimer::singleShot(45000, &loop, &QEventLoop::quit);
+        if (player.libraryBusy())
+            loop.exec();
+        QObject::disconnect(connection);
+        return succeeded && !player.libraryBusy();
+    };
+    ok &= check(scanLarge(), "5000-track background library scan failed");
+    const auto librarySize = player.library().size();
+    ok &= check(librarySize >= largeCount, "Large library dropped tracks");
+    ok &= check(scanLarge() && player.library().size() == librarySize, "Repeated scan duplicated library tracks");
+    const auto cancelFolder = data.filePath("cancel-library");
+    if (!QDir().mkpath(cancelFolder)) return 1;
+    for (int i=0; i<1000; ++i) {
+        QFile file(QDir(cancelFolder).filePath(QString("cancel-%1.mp3").arg(i)));
+        if (!file.open(QIODevice::WriteOnly)) return 1;
+    }
+    QEventLoop cancelLoop;
+    bool cancelled = false;
+    const auto cancelConnection = QObject::connect(&player, &Player::libraryScanFinished, &cancelLoop, [&](bool success) { cancelled = !success; cancelLoop.quit(); });
+    player.scanFolder(QUrl::fromLocalFile(cancelFolder));
+    player.cancelLibraryImport();
+    QTimer::singleShot(45000, &cancelLoop, &QEventLoop::quit);
+    if (player.libraryBusy()) cancelLoop.exec();
+    QObject::disconnect(cancelConnection);
+    ok &= check(cancelled && !player.libraryBusy() && player.library().size() == librarySize, "Cancelled scan changed the library");
+
+    int bulkNotifications = 0;
+    const auto bulkConnection = QObject::connect(&player, &Player::queueChanged, &player, [&] { ++bulkNotifications; });
+    const auto oldQueueSize = player.queueSize();
+    player.enqueueMany(largeSelection);
+    player.enqueueMany(largeSelection);
+    QObject::disconnect(bulkConnection);
+    ok &= check(player.queueSize() == oldQueueSize + 2 * largeCount && bulkNotifications == 2,
+                "Bulk enqueue dropped entries or emitted a per-track notification");
+    ok &= check(player.savePlaylist("Large playlist") &&
+                player.playlistTracks("Large playlist").size() == player.queueSize(),
+                "10000-track playlist did not preserve all entries");
+    player.selectPlaylistModel("Large playlist");
+    ok &= check(player.selectedPlaylistModel()->rowCount() == player.queueSize() &&
+                player.queueModel()->rowCount() == player.queueSize(), "Large item model count differs from storage");
+    auto *paged = player.selectedPlaylistModel();
+    const auto last = paged->index(paged->rowCount()-1,0);
+    ok &= check(paged->data(last, TrackListModel::UrlRole).toUrl() ==
+                largeSelection.last().toUrl(), "Random access to last lazy playlist page failed");
+    int labelReads = 0;
+    QueueTrackModel queueModel;
+    queueModel.setLabel([&](const QUrl &url) { ++labelReads; return url.fileName(); });
+    QList<QUrl> urls;
+    urls.reserve(largeSelection.size());
+    for (const auto &item : largeSelection) urls.append(item.toUrl());
+    queueModel.setUrls(urls);
+    ok &= check(labelReads == 0 && queueModel.rowCount() == largeCount,
+                "Queue model eagerly formatted titles");
+    queueModel.data(queueModel.index(largeCount-1,0), TrackListModel::TitleRole);
+    ok &= check(labelReads == 1, "Queue delegate did not lazily format title");
+    int pageReads = 0;
+    PagedTrackModel lazy;
+    lazy.setSource(100000, [&](int first, int limit) {
+        ++pageReads;
+        QVariantList rows;
+        for (int i=first; i<qMin(first+limit,100000); ++i)
+            rows.append(QVariantMap{{"title",QString::number(i)}});
+        return rows;
+    });
+    ok &= check(pageReads == 0 && lazy.rowCount() == 100000, "Lazy model eagerly loaded all rows");
+    ok &= check(lazy.data(lazy.index(99999,0),TrackListModel::TitleRole).toString()=="99999" &&
+                lazy.data(lazy.index(99998,0),TrackListModel::TitleRole).toString()=="99998" &&
+                pageReads==1, "Page cache or random access failed");
+    ok &= check(player.libraryCount() == librarySize &&
+                player.libraryModel()->data(player.libraryModel()->index(librarySize-1,0), TrackListModel::UrlRole).toUrl().isValid(),
+                "Lazy library model count or final page failed");
+    // Test the fallback regardless of the SQLite build's optional FTS module.
+    ok &= check(younglion::librarySearchWhere("abc", false).contains("instr") &&
+                younglion::librarySearchWhere("ab", true).contains("instr"), "Search fallback failed");
+    player.setLibraryFilter(QStringLiteral("track-%"));
+    ok &= check(player.libraryModel()->rowCount() == 0, "Wildcard was not treated literally");
+    player.setLibraryFilter(QStringLiteral("track-\""));
+    ok &= check(player.libraryModel()->rowCount() == 0, "Quoted search syntax was not escaped");
+    player.setLibraryFilter("TRACK-04999");
+    ok &= check(player.libraryModel()->rowCount() == 1, "C++ library filtering failed");
+    player.setLibraryFilter("");
+    ok &= check(player.libraryModel()->rowCount() == librarySize, "Clearing model filter lost rows");
     player.save();
+    persisted.sync();
+    ok &= check(persisted.value("queue").toStringList().size() == player.queueSize(),
+                "Large queue checkpoint lost entries");
     return ok ? 0 : 1;
 }

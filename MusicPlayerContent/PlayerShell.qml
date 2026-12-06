@@ -12,6 +12,7 @@ Item {
     required property var player
     required property var plugins
     property alias visualizationId: preferences.visualizationId
+    property alias lowPowerMode: preferences.lowPowerMode
     property int section: 0
     property int sectionBeforeQueue: 0
     property bool settingsOpen: false
@@ -20,10 +21,7 @@ Item {
     readonly property bool showingPlaylists: section === 3 && !settingsOpen
     property string selectedPlaylist: ""
     readonly property color currentThemeAccent: Constants.accent
-    readonly property var selectedPlaylistTracks: {
-        const lists = player.playlistSummaries
-        return lists.some(item => item.name === selectedPlaylist) ? player.playlistTracks(selectedPlaylist) : []
-    }
+    onSelectedPlaylistChanged: player.selectPlaylistModel(selectedPlaylist)
     function openPlaylist(name) {
         selectedPlaylist = name || ""
         switchSection(3)
@@ -58,9 +56,10 @@ Item {
     function toggleQueue() {
         switchSection(showingQueue ? sectionBeforeQueue : 1)
     }
-    readonly property var libraryResults: {
-        const query = search.text.trim().toLowerCase()
-        return query ? player.library.filter(track => track.title.toLowerCase().includes(query)) : player.library
+    Timer {
+        id: librarySearchDelay
+        interval: 160
+        onTriggered: shell.player.setLibraryFilter(search.text)
     }
     readonly property string repeatLabel: [qsTr("Repeat off"), qsTr("Repeat all"), qsTr("Repeat one")][player.repeat]
     property string feedback: ""
@@ -71,6 +70,7 @@ Item {
         category: "Appearance"
         property bool lightTheme: false
         property bool reduceMotion: false
+        property bool lowPowerMode: false
         property string customLogoColor: ""
         property string visualizationId: "builtin:spectrum"
         onReduceMotionChanged: Constants.reduceMotion = reduceMotion
@@ -505,10 +505,7 @@ Item {
         nameFilters: Qt.platform.os === "android" ? []
                      : [qsTr("Audio files (*.mp3 *.flac *.ogg *.opus *.wav *.m4a *.aac *.wma *.aiff *.alac)"),
                         qsTr("All files (*)")]
-        onAccepted: {
-            for (const file of selectedFiles)
-                shell.player.enqueue(file)
-        }
+        onAccepted: shell.player.enqueueMany(selectedFiles)
     }
     FileDialog {
         id: addLibraryFiles
@@ -516,7 +513,7 @@ Item {
         fileMode: FileDialog.OpenFiles
         nameFilters: openTracks.nameFilters
         onAccepted: {
-            shell.playlistResult(shell.player.addLibraryTracks(selectedFiles), qsTr("Music added to library"))
+            shell.player.addLibraryTracksAsync(selectedFiles)
             shell.switchSection(2)
         }
     }
@@ -824,6 +821,14 @@ Item {
                     ThemeMenuItem { text: qsTr("Add files to queue…"); icon.source: shell.artwork("file-audio"); onTriggered: openTracks.open() }
                     ThemeMenuItem { text: qsTr("Add files to library…"); icon.source: shell.artwork("music"); onTriggered: addLibraryFiles.open() }
                     ThemeMenuItem { text: qsTr("Scan a folder…"); enabled: !shell.player.libraryBusy; icon.source: shell.artwork("folder-open"); onTriggered: openFolder.open() }
+                    ThemeMenuItem {
+                        text: qsTr("Find music on this device…")
+                        visible: Qt.platform.os === "android"
+                        enabled: visible && !shell.player.libraryBusy
+                        height: visible ? implicitHeight : 0
+                        icon.source: shell.artwork("music")
+                        onTriggered: { shell.switchSection(2); shell.player.scanDeviceMusic() }
+                    }
                     ThemeMenuItem { text: qsTr("Add a stream…"); onTriggered: streamDialog.open() }
                     MenuSeparator {}
                     ThemeMenuItem { text: qsTr("Playlists…"); icon.source: shell.artwork("playlist"); onTriggered: shell.openPlaylist("") }
@@ -1015,10 +1020,16 @@ Item {
                             objectName: "visualizerStack"
                             anchors.fill: parent
                             readonly property bool stageActive: visible && visualScene.visible && shell.player.index >= 0
-                            readonly property bool analysisActive: stageActive && Window.window !== null
+                            readonly property bool analysisActive: stageActive && !preferences.lowPowerMode && Window.window !== null
                                 && Window.window.visible && Window.window.visibility !== Window.Minimized
                                 && Qt.application.state !== Qt.ApplicationSuspended
                                 && Qt.application.state !== Qt.ApplicationHidden
+                            Binding {
+                                target: shell.player
+                                property: "visualizationActive"
+                                value: visualStack.analysisActive
+                                restoreMode: Binding.RestoreBindingOrValue
+                            }
                             // Exactly one analysis mode is allowed, including during fades.
                             Binding {
                                 target: shell.player
@@ -1052,6 +1063,15 @@ Item {
                                 id: nebulaEffect
                                 NebulaSphere { player: shell.player }
                             }
+                            Image {
+                                objectName: "lowPowerArtwork"
+                                anchors.centerIn: parent
+                                width: Math.min(parent.width, parent.height, 112)
+                                height: width
+                                source: shell.artwork(Constants.isDark ? "music" : "music-ink")
+                                fillMode: Image.PreserveAspectFit
+                                visible: visualStack.stageActive && preferences.lowPowerMode
+                            }
                             Repeater {
                                 // Each mode has its own instance while transitioning.
                                 // Outgoing built-ins freeze their final painted frame.
@@ -1059,17 +1079,17 @@ Item {
                                 delegate: Loader {
                                     id: visualLayer
                                     required property var modelData
-                                    readonly property bool selected: visualStack.stageActive && shell.visualEffect.key === modelData.key
+                                    readonly property bool selected: visualStack.stageActive && !preferences.lowPowerMode && shell.visualEffect.key === modelData.key
                                     readonly property bool builtin: modelData.key.indexOf("builtin:") === 0
                                     objectName: "visualLayer:" + modelData.key
                                     anchors.fill: parent
                                     z: selected ? 1 : 0
                                     opacity: selected ? 1 : 0
                                     Behavior on opacity {
-                                        enabled: Constants.smoothVisuals && visualStack.stageActive
+                                        enabled: Constants.smoothVisuals && visualStack.stageActive && !preferences.lowPowerMode
                                         NumberAnimation { duration: Constants.visualFadeDuration; easing.type: Easing.InOutCubic }
                                     }
-                                    active: visualStack.stageActive && (selected || opacity > 0.001)
+                                    active: visualStack.stageActive && !preferences.lowPowerMode && (selected || opacity > 0.001)
                                     visible: active
                                     sourceComponent: !builtin ? null
                                         : modelData.key === "builtin:spectrum" ? spectrumEffect
@@ -1181,7 +1201,7 @@ Item {
                         }
                         Label {
                             readonly property int trackCount: shell.browserSection === 1
-                                                              ? shell.player.queue.length : shell.player.library.length
+                                                              ? shell.player.queueCount : shell.player.libraryCount
                             text: trackCount === 1 ? qsTr("1 track") : qsTr("%1 tracks").arg(trackCount)
                             color: Constants.textSecondary
                         }
@@ -1192,6 +1212,7 @@ Item {
                         Layout.fillWidth: true
                         ThemeTextField {
                             id: search
+                            onTextChanged: librarySearchDelay.restart()
                             Keys.onDownPressed: {
                                 if (tracks.count > 0)
                                     tracks.focusTrack(tracks.currentIndex)
@@ -1205,6 +1226,7 @@ Item {
                         }
                         ArtworkButton {
                             icon.source: shell.artwork("plus")
+                            enabled: !shell.player.libraryBusy
                             Accessible.name: qsTr("Add files to library")
                             onClicked: addLibraryFiles.open()
                         }
@@ -1218,11 +1240,27 @@ Item {
                         }
                     }
 
-                    ProgressBar {
+                    ColumnLayout {
                         visible: shell.browserSection === 2 && !shell.settingsOpen && shell.player.libraryBusy
-                        indeterminate: true
                         Layout.fillWidth: true
-                        Accessible.name: qsTr("Scanning music library")
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Label {
+                                Layout.fillWidth: true
+                                text: shell.player.libraryImportStatus
+                                elide: Text.ElideRight
+                            }
+                            Button {
+                                text: qsTr("Cancel")
+                                enabled: shell.player.libraryImportCancelable
+                                onClicked: shell.player.cancelLibraryImport()
+                            }
+                        }
+                        ProgressBar {
+                            indeterminate: true
+                            Layout.fillWidth: true
+                            Accessible.name: qsTr("Scanning music library")
+                        }
                     }
 
                     Item {
@@ -1243,7 +1281,8 @@ Item {
 
                             anchors.fill: parent
                             clip: true
-                            model: shell.browserSection === 2 ? shell.libraryResults : shell.player.queue
+                            reuseItems: true
+                            model: shell.browserSection === 2 ? shell.player.libraryModel : shell.player.queueModel
                             ScrollBar.vertical: ScrollBar {}
 
                             delegate: ItemDelegate {
@@ -1264,13 +1303,13 @@ Item {
                                     else
                                         shell.transportAction.forceActiveFocus(Qt.TabFocusReason)
                                 }
-                                required property var modelData
+                                required property var trackData
                                 required property int index
                                 readonly property bool inLibrary: shell.browserSection === 2
                                 readonly property bool currentTrack: !inLibrary && index === shell.player.index
                                 width: ListView.view.width
                                 implicitHeight: 48
-                                Accessible.name: qsTr("Play %1").arg(modelData.title)
+                                Accessible.name: qsTr("Play %1").arg(trackData.title)
                                 background: Rectangle {
                                     radius: 10
                                     color: track.currentTrack ? Constants.surfaceSelected
@@ -1298,7 +1337,7 @@ Item {
                                         horizontalAlignment: Text.AlignHCenter
                                     }
                                     Label {
-                                        text: track.modelData.title
+                                        text: track.trackData.title
                                         Layout.fillWidth: true
                                         elide: Text.ElideRight
                                         font.weight: track.currentTrack ? Font.DemiBold : Font.Normal
@@ -1307,16 +1346,16 @@ Item {
                                         id: addTrackAction
                                         KeyNavigation.left: track
                                         visible: track.inLibrary
-                                        Accessible.name: qsTr("Actions for %1").arg(track.modelData.title)
+                                        Accessible.name: qsTr("Actions for %1").arg(track.trackData.title)
                                         onClicked: libraryTrackMenu.open()
                                         icon.source: shell.artwork("more-horizontal")
                                         ThemeMenu {
                                             id: libraryTrackMenu
-                                            ThemeMenuItem { text: qsTr("Add to queue"); onTriggered: shell.enqueueFromLibrary(track.modelData.url) }
+                                            ThemeMenuItem { text: qsTr("Add to queue"); onTriggered: shell.enqueueFromLibrary(track.trackData.url) }
                                             ThemeMenuItem {
                                                 text: qsTr("Add to playlist…")
                                                 enabled: shell.player.playlists.length > 0
-                                                onTriggered: { playlistPicker.trackUrl = track.modelData.url; playlistPicker.open() }
+                                                onTriggered: { playlistPicker.trackUrl = track.trackData.url; playlistPicker.open() }
                                             }
                                         }
                                     }
@@ -1325,7 +1364,7 @@ Item {
                                         KeyNavigation.left: track
                                         visible: !track.inLibrary
                                         icon.source: shell.artwork("more-horizontal")
-                                        Accessible.name: qsTr("Actions for %1").arg(track.modelData.title)
+                                        Accessible.name: qsTr("Actions for %1").arg(track.trackData.title)
                                         onClicked: trackMenu.open()
                                         ThemeMenu {
                                             id: trackMenu
@@ -1336,19 +1375,19 @@ Item {
                                             }
                                             ThemeMenuItem {
                                                 text: qsTr("Move down")
-                                                enabled: track.index + 1 < shell.player.queue.length
+                                                enabled: track.index + 1 < shell.player.queueCount
                                                 onTriggered: shell.player.move(track.index, track.index + 1)
                                             }
                                             ThemeMenuItem {
                                                 text: qsTr("Add to playlist…")
                                                 enabled: shell.player.playlists.length > 0
-                                                onTriggered: { playlistPicker.trackUrl = track.modelData.url; playlistPicker.open() }
+                                                onTriggered: { playlistPicker.trackUrl = track.trackData.url; playlistPicker.open() }
                                             }
                                             ThemeMenuItem { text: qsTr("Remove from queue"); onTriggered: shell.player.remove(track.index) }
                                         }
                                     }
                                 }
-                                onClicked: inLibrary ? shell.player.playLibraryTrack(modelData.url) : shell.player.playAt(index)
+                                onClicked: inLibrary ? shell.player.playLibraryTrack(trackData.url) : shell.player.playAt(index)
                             }
                         }
 
@@ -1415,7 +1454,7 @@ Item {
                                         ThemeMenuItem { text: qsTr("Empty playlist"); onTriggered: createPlaylistDialog.begin("empty") }
                                         ThemeMenuItem { text: qsTr("From folder…"); enabled: !shell.player.playlistBusy; onTriggered: createPlaylistDialog.begin("folder") }
                                         ThemeMenuItem { text: qsTr("Import playlist…"); onTriggered: createPlaylistDialog.begin("import") }
-                                        ThemeMenuItem { text: qsTr("Save current queue"); enabled: shell.player.queue.length > 0; onTriggered: createPlaylistDialog.begin("queue") }
+                                        ThemeMenuItem { text: qsTr("Save current queue"); enabled: shell.player.queueCount > 0; onTriggered: createPlaylistDialog.begin("queue") }
                                     }
                                 }
                             }
@@ -1520,14 +1559,14 @@ Item {
                                             ThemeMenu {
                                                 id: playlistActions
                                                 ThemeMenuItem { text: qsTr("Rename…"); onTriggered: { renamePlaylistDialog.targetName = shell.selectedPlaylist; renamePlaylistDialog.open() } }
-                                                ThemeMenuItem { text: qsTr("Append to queue"); enabled: shell.selectedPlaylistTracks.length > 0; onTriggered: shell.playlistResult(shell.player.appendPlaylist(shell.selectedPlaylist), qsTr("Tracks appended")) }
-                                                ThemeMenuItem { text: qsTr("Export…"); enabled: shell.selectedPlaylistTracks.length > 0; onTriggered: { exportPlaylistDialog.targetName = shell.selectedPlaylist; exportPlaylistDialog.open() } }
+                                                ThemeMenuItem { text: qsTr("Append to queue"); enabled: shell.player.selectedPlaylistCount > 0; onTriggered: shell.playlistResult(shell.player.appendPlaylist(shell.selectedPlaylist), qsTr("Tracks appended")) }
+                                                ThemeMenuItem { text: qsTr("Export…"); enabled: shell.player.selectedPlaylistCount > 0; onTriggered: { exportPlaylistDialog.targetName = shell.selectedPlaylist; exportPlaylistDialog.open() } }
                                                 ThemeMenuItem { text: qsTr("Delete…"); onTriggered: { playlistConfirm.targetName = shell.selectedPlaylist; playlistConfirm.open() } }
                                             }
                                         }
                                     }
                                     Label {
-                                        text: qsTr("%1 tracks").arg(shell.selectedPlaylistTracks.length)
+                                        text: qsTr("%1 tracks").arg(shell.player.selectedPlaylistCount)
                                         color: Constants.textSecondary
                                     }
                                     RowLayout {
@@ -1535,7 +1574,7 @@ Item {
                                         AccentButton {
                                             text: qsTr("Play")
                                             Layout.fillWidth: true
-                                            enabled: shell.selectedPlaylistTracks.length > 0
+                                            enabled: shell.player.selectedPlaylistCount > 0
                                             icon.source: shell.accentArtwork("play")
                                             onClicked: shell.playlistResult(shell.player.playPlaylistAt(shell.selectedPlaylist, 0), qsTr("Playing playlist"))
                                         }
@@ -1551,27 +1590,28 @@ Item {
                                         Layout.fillWidth: true
                                         Layout.fillHeight: true
                                         clip: true
-                                        model: shell.selectedPlaylistTracks
+                                        reuseItems: true
+                                        model: shell.player.selectedPlaylistModel
                                         ScrollBar.vertical: ScrollBar {}
                                         delegate: ItemDelegate {
                                             id: savedTrack
-                                            required property var modelData
+                                            required property var trackData
                                             required property int index
                                             width: ListView.view.width
                                             implicitHeight: 52
-                                            Accessible.name: qsTr("Play %1").arg(modelData.title)
+                                            Accessible.name: qsTr("Play %1").arg(trackData.title)
                                             contentItem: RowLayout {
                                                 Label { text: String(savedTrack.index + 1); color: Constants.textSecondary; Layout.preferredWidth: 32 }
-                                                Label { text: savedTrack.modelData.title; Layout.fillWidth: true; elide: Text.ElideRight }
+                                                Label { text: savedTrack.trackData.title; Layout.fillWidth: true; elide: Text.ElideRight }
                                                 ArtworkButton {
                                                     icon.source: shell.artwork("more-horizontal")
                                                     Accessible.name: qsTr("Track actions")
                                                     onClicked: savedTrackMenu.open()
                                                     ThemeMenu {
                                                         id: savedTrackMenu
-                                                        ThemeMenuItem { text: qsTr("Add to queue"); onTriggered: shell.enqueueFromLibrary(savedTrack.modelData.url) }
+                                                        ThemeMenuItem { text: qsTr("Add to queue"); onTriggered: shell.enqueueFromLibrary(savedTrack.trackData.url) }
                                                         ThemeMenuItem { text: qsTr("Move up"); enabled: savedTrack.index > 0; onTriggered: shell.player.movePlaylistTrack(shell.selectedPlaylist, savedTrack.index, savedTrack.index - 1) }
-                                                        ThemeMenuItem { text: qsTr("Move down"); enabled: savedTrack.index + 1 < shell.selectedPlaylistTracks.length; onTriggered: shell.player.movePlaylistTrack(shell.selectedPlaylist, savedTrack.index, savedTrack.index + 1) }
+                                                        ThemeMenuItem { text: qsTr("Move down"); enabled: savedTrack.index + 1 < shell.player.selectedPlaylistCount; onTriggered: shell.player.movePlaylistTrack(shell.selectedPlaylist, savedTrack.index, savedTrack.index + 1) }
                                                         ThemeMenuItem { text: qsTr("Remove from playlist"); onTriggered: shell.playlistResult(shell.player.removePlaylistTrack(shell.selectedPlaylist, savedTrack.index), qsTr("Track removed")) }
                                                     }
                                                 }
@@ -1914,6 +1954,17 @@ Item {
                                     text: qsTr("Visualizer motion")
                                     font.weight: Font.DemiBold
                                     Layout.topMargin: 8
+                                }
+                                Switch {
+                                    text: qsTr("Low-power mode")
+                                    checked: preferences.lowPowerMode
+                                    onToggled: preferences.lowPowerMode = checked
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    color: Constants.textSecondary
+                                    text: qsTr("Replace live visualizers with static artwork and suspend audio analysis. Playback quality is unchanged.")
                                 }
                                 Switch { text: qsTr("Reduce motion"); checked: preferences.reduceMotion; onToggled: preferences.reduceMotion = checked }
                                 Switch {

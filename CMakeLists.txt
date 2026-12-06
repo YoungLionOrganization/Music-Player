@@ -58,7 +58,7 @@ if(BUILD_TESTING AND NOT ANDROID AND NOT IOS)
         TIMEOUT 20)
     set_tests_properties(player-queue PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
-        TIMEOUT 20)
+        TIMEOUT 120)
 endif()
 if(BUILD_TESTING AND TARGET SpectrumExample)
     add_test(NAME plugin-startup COMMAND ${CMAKE_COMMAND}
