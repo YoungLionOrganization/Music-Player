@@ -9,6 +9,7 @@
 #include <QGuiApplication>
 #include <QDir>
 #include <QDirIterator>
+#include <QDebug>
 #include <QFileInfo>
 #include <QSet>
 #include <QFile>
@@ -1446,8 +1447,11 @@ void Player::startLibraryImport(std::function<QList<QUrl>(LibraryImportControl *
     promise->start();
     watcher->setFuture(promise->future());
     QThreadPool::globalInstance()->start([promise, databasePath, collect = std::move(collect), emptyError, cancelError, control, source] {
+        QElapsedTimer elapsed;
+        elapsed.start();
         LibraryResult result;
         const auto tracks = collect(control.get());
+        const auto collectMs = elapsed.elapsed();
         control->found.store(int(tracks.size()));
         int collecting = 0;
         if (!control->phase.compare_exchange_strong(collecting, 1)) {
@@ -1472,6 +1476,9 @@ void Player::startLibraryImport(std::function<QList<QUrl>(LibraryImportControl *
             QSqlDatabase::removeDatabase(connection);
         }
         if (control->cancelled()) result.error = cancelError;
+        qInfo().nospace() << "YLPerf library_import tracks=" << tracks.size()
+            << " collect_ms=" << collectMs << " total_ms=" << elapsed.elapsed()
+            << " success=" << result.error.isEmpty();
         promise->addResult(std::move(result));
         promise->finish();
     });

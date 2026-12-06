@@ -1,5 +1,7 @@
 #include "Player.h"
 #include "LibrarySearch.h"
+#include "TrackMetadata.h"
+#include "ArtworkCache.h"
 
 #include <QCoreApplication>
 #include <QDebug>
@@ -274,6 +276,35 @@ int main(int argc, char **argv)
     ok &= check(scanLarge() && player.library().size() == librarySize, "Repeated scan duplicated library tracks");
     // A source scan removes only missing tracks which it owns.
     const auto removedPath = largeSelection.first().toUrl().toLocalFile();
+    {
+        const auto url = QUrl::fromLocalFile(removedPath);
+        QMediaMetaData tags;
+        tags.insert(QMediaMetaData::Title, QStringLiteral("Test title"));
+        tags.insert(QMediaMetaData::AlbumTitle, QStringLiteral("Test album"));
+        const auto path = QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)).filePath("library.sqlite");
+        const auto connection = QStringLiteral("metadata-regression");
+        {
+            auto db = QSqlDatabase::addDatabase("QSQLITE",connection);
+            db.setDatabaseName(path);
+            ok &= check(db.open() && younglion::storeMetadata(db,url,tags,1234) &&
+                        younglion::cachedMetadata(db,url).value("title").toString() == "Test title",
+                        "Metadata persistence failed");
+            const auto oldArtwork = younglion::ArtworkCache::path(url);
+            { QFile changed(removedPath); if (!changed.open(QIODevice::Append)) return 1; changed.write("new"); }
+            ok &= check(younglion::cachedMetadata(db,url).isEmpty() &&
+                        younglion::ArtworkCache::path(url) != oldArtwork,
+                        "File modification did not invalidate metadata or artwork key");
+        }
+        QSqlDatabase::removeDatabase(connection);
+        QImage cover(1024,768,QImage::Format_RGB32);
+        cover.fill(Qt::red);
+        const auto coverUrl = younglion::ArtworkCache::store(younglion::ArtworkCache::path(url),cover);
+        const QImage cached(coverUrl.toLocalFile());
+        ok &= check(!cached.isNull() && cached.width() <= younglion::ArtworkCache::maxEdge &&
+                    cached.height() <= younglion::ArtworkCache::maxEdge && younglion::ArtworkCache::lookup(url) == coverUrl,
+                    "Artwork scaling or lookup failed");
+        QFile::remove(coverUrl.toLocalFile());
+    }
     ok &= check(QFile::remove(removedPath) && scanLarge() && player.libraryCount() == librarySize-1,
                 "Incremental scan failed to remove missing source member");
     { QFile restored(removedPath); if (!restored.open(QIODevice::WriteOnly)) return 1; restored.write("changed"); }
