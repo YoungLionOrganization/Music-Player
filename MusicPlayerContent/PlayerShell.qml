@@ -24,9 +24,11 @@ Item {
         property url trackUrl
         property var metadata: ({})
         property bool loading: false
+        property url artworkUrl
         function inspect(url) {
             trackUrl = url
             metadata = ({})
+            artworkUrl = shell.player.trackArtwork(url)
             loading = true
             open()
             shell.player.requestTrackMetadata(url)
@@ -38,9 +40,13 @@ Item {
                 trackInfo.metadata = data
                 trackInfo.loading = false
             }
+            function onTrackArtworkReady(url, artwork) {
+                if (String(url) === String(trackInfo.trackUrl)) trackInfo.artworkUrl = artwork
+            }
         }
         ColumnLayout {
             width: parent.width
+            Image { source: trackInfo.artworkUrl; visible: status === Image.Ready; Layout.preferredWidth: 144; Layout.preferredHeight: 144; Layout.alignment: Qt.AlignHCenter; asynchronous: true; fillMode: Image.PreserveAspectFit }
             BusyIndicator { running: trackInfo.loading; visible: running; Layout.alignment: Qt.AlignHCenter }
             Label { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: trackInfo.metadata.title || qsTr("No embedded title") }
             Label { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: qsTr("Artist: %1").arg(trackInfo.metadata.artist || qsTr("Unknown")) }

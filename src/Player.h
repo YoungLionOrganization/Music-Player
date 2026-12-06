@@ -151,6 +151,7 @@ public:
     Q_INVOKABLE void scanDeviceMusic();
     Q_INVOKABLE void requestTrackMetadata(const QUrl &url);
     Q_INVOKABLE QVariantMap trackMetadata(const QUrl &url) const;
+    Q_INVOKABLE QUrl trackArtwork(const QUrl &url) const;
     void deviceMusicPermissionResult(bool granted);
     Q_INVOKABLE bool addLibraryTracks(const QVariantList &urls);
     Q_INVOKABLE void addLibraryTracksAsync(const QVariantList &urls);
@@ -175,6 +176,7 @@ signals:
     void libraryImportProgressChanged();
     void libraryScanFinished(bool success);
     void trackMetadataReady(const QUrl &url, const QVariantMap &metadata);
+    void trackArtworkReady(const QUrl &url, const QUrl &artwork);
     void playlistsChanged();
     void selectedPlaylistCountChanged();
     void playlistBusyChanged();
@@ -191,6 +193,7 @@ private:
     void refreshLibrary();
     void refreshLibraryModel();
     void finishMetadataProbe(bool success);
+    void cacheTrackArtwork(const QUrl &url, const QMediaMetaData &metadata);
     void startLibraryImport(std::function<QList<QUrl>(LibraryImportControl *)> collect, const QString &source = QStringLiteral("manual"));
     bool storeLibraryTracks(const QList<QUrl> &tracks);
     bool playlistError(const QString &message);

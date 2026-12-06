@@ -2,6 +2,7 @@
 #include "LibrarySearch.h"
 #include "LibrarySources.h"
 #include "TrackMetadata.h"
+#include "ArtworkCache.h"
 
 #include <QAudioBuffer>
 #include <QCoreApplication>
@@ -366,8 +367,11 @@ void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
     });
     connect(media,&QMediaPlayer::playbackStateChanged,this,[this,media] {
         if (media==m_media && !m_transitionGuard) {
-            if (media->source().isLocalFile() || media->source().scheme() == "content")
+            if (media->source().isLocalFile() || media->source().scheme() == "content") {
                 younglion::storeMetadata(m_libraryDb,media->source(),media->metaData(),media->duration());
+                if (trackArtwork(media->source()).isEmpty())
+                    cacheTrackArtwork(media->source(),media->metaData());
+            }
             emit stateChanged();
         }
     });
@@ -605,6 +609,34 @@ QVariantMap Player::trackMetadata(const QUrl &url) const
     return younglion::cachedMetadata(m_libraryDb,url);
 }
 
+QUrl Player::trackArtwork(const QUrl &url) const
+{
+    return younglion::ArtworkCache::lookup(url);
+}
+
+void Player::cacheTrackArtwork(const QUrl &url, const QMediaMetaData &metadata)
+{
+    if (url.isEmpty()) return;
+    auto image = metadata.value(QMediaMetaData::CoverArtImage).value<QImage>();
+    if (image.isNull()) image = metadata.value(QMediaMetaData::ThumbnailImage).value<QImage>();
+    if (image.isNull()) return;
+    const auto file = younglion::ArtworkCache::path(url);
+    auto promise = std::make_shared<QPromise<QUrl>>();
+    auto *watcher = new QFutureWatcher<QUrl>(this);
+    connect(watcher, &QFutureWatcher<QUrl>::finished, this, [this, watcher, url] {
+        const auto future = watcher->future();
+        const auto artwork = future.resultCount() ? future.result() : QUrl();
+        watcher->deleteLater();
+        if (!artwork.isEmpty()) emit trackArtworkReady(url,artwork);
+    });
+    promise->start();
+    watcher->setFuture(promise->future());
+    QThreadPool::globalInstance()->start([promise, file, image=std::move(image)] {
+        promise->addResult(younglion::ArtworkCache::store(file,image));
+        promise->finish();
+    });
+}
+
 void Player::requestTrackMetadata(const QUrl &url)
 {
     // No network probing or playback; one asynchronous backend load at a time.
@@ -630,8 +662,10 @@ void Player::finishMetadataProbe(bool success)
     const auto url = m_metadataSource;
     m_metadataSource = QUrl();
     m_metadataTimeout.stop();
-    if (success && m_metadataProbe.source() == url)
+    if (success && m_metadataProbe.source() == url) {
         younglion::storeMetadata(m_libraryDb,url,m_metadataProbe.metaData(),m_metadataProbe.duration());
+        cacheTrackArtwork(url,m_metadataProbe.metaData());
+    }
     m_metadataProbe.setSource(QUrl());
     emit trackMetadataReady(url,trackMetadata(url));
 }
