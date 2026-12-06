@@ -13,6 +13,7 @@
 #include <functional>
 #include <memory>
 #include <atomic>
+#include <QHash>
 #include "PlaylistStore.h"
 #include "TrackListModel.h"
 #include "WaveformScope.h"
@@ -23,6 +24,8 @@ struct LibraryImportControl {
     std::atomic<int> phase{0};
     std::atomic<int> found{0};
     std::atomic<int> processed{0};
+    // Used only by the import worker; discarded with its control object.
+    QHash<QString,QVariantMap> providerTags;
     bool cancelled() const { return phase.load() == 3; }
     void cancel() {
         int expected = phase.load();

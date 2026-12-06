@@ -73,7 +73,8 @@ public final class AudioDocuments {
                 volumes.add(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI);
             }
             final String[] projection = {MediaStore.Audio.Media._ID, MediaStore.Audio.Media.DISPLAY_NAME,
-                MediaStore.Audio.Media.TITLE};
+                MediaStore.Audio.Media.TITLE, MediaStore.Audio.Media.ARTIST, MediaStore.Audio.Media.ALBUM,
+                MediaStore.Audio.Media.DURATION, MediaStore.Audio.Media.SIZE, MediaStore.Audio.Media.DATE_MODIFIED};
             for (Uri volume : volumes) {
                 if (handle != 0 && !reportScanProgress(handle, result.length())) return null;
                 try (Cursor cursor = context.getContentResolver().query(volume, projection, null, null, null)) {
@@ -90,6 +91,12 @@ public final class AudioDocuments {
                         row.put("url", uri.toString());
                         row.put("identity", mediaIdentity(context, uri));
                         row.put("title", name);
+                        row.put("tagTitle", cursor.getString(2));
+                        row.put("artist", cursor.getString(3));
+                        row.put("album", cursor.getString(4));
+                        row.put("duration", cursor.getLong(5));
+                        row.put("size", cursor.getLong(6));
+                        row.put("modified", cursor.getLong(7) * 1000L);
                         result.put(row);
                     }
                 }

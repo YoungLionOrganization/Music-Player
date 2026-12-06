@@ -77,7 +77,7 @@ void persistDocument(const QUrl &url)
             context.object(), QJniObject::fromString(documentKey(url)).object<jstring>());
 }
 
-QList<QUrl> decodeAndroidTracks(const QJniObject &result)
+QList<QUrl> decodeAndroidTracks(const QJniObject &result, LibraryImportControl *control)
 {
     if (!result.isValid())
         return {};
@@ -96,6 +96,12 @@ QList<QUrl> decodeAndroidTracks(const QJniObject &result)
         if (!identity.isEmpty()) {
             QMutexLocker lock(&documentNamesMutex);
             documentIdentities.insert(documentKey(url),new QString(identity));
+        }
+        if (control && row.contains("duration")) {
+            control->providerTags.insert(documentKey(url), QVariantMap{
+                {"title",row.value("tagTitle").toString()},{"artist",row.value("artist").toString()},
+                {"album",row.value("album").toString()},{"duration",row.value("duration").toVariant()},
+                {"size",row.value("size").toVariant()},{"modified",row.value("modified").toVariant()}});
         }
         entries.append({url, title});
     }
@@ -118,7 +124,7 @@ QList<QUrl> androidFolderTracks(const QUrl &folder, bool recursive, LibraryImpor
         "xyz/younglion/musicplayer/AudioDocuments", "scan",
         "(Landroid/content/Context;Ljava/lang/String;ZJ)Ljava/lang/String;",
         context.object(), QJniObject::fromString(documentKey(folder)).object<jstring>(),
-        jboolean(recursive), jlong(reinterpret_cast<quintptr>(control))));
+        jboolean(recursive), jlong(reinterpret_cast<quintptr>(control))), control);
 }
 
 QList<QUrl> androidDeviceTracks(LibraryImportControl *control)
@@ -128,7 +134,7 @@ QList<QUrl> androidDeviceTracks(LibraryImportControl *control)
     return decodeAndroidTracks(QJniObject::callStaticObjectMethod(
         "xyz/younglion/musicplayer/AudioDocuments", "scanMediaStore",
         "(Landroid/content/Context;J)Ljava/lang/String;",
-        context.object(), jlong(reinterpret_cast<quintptr>(control))));
+        context.object(), jlong(reinterpret_cast<quintptr>(control))), control);
 }
 #endif
 
@@ -1280,9 +1286,12 @@ QString writeLibrary(QSqlDatabase &db, const QList<QUrl> &tracks, LibraryImportC
 {
     if (!db.transaction())
         return db.lastError().text();
-    QSqlQuery insert(db), membership(db), fingerprint(db), identityRead(db), identityWrite(db);
+    QSqlQuery insert(db), membership(db), fingerprint(db), identityRead(db), identityWrite(db), tags(db);
     QSet<QString> seen;
-    if (!identityRead.prepare("SELECT i.url FROM library_identities i JOIN tracks t ON t.url=i.url WHERE i.identity=?") ||
+    if (!tags.prepare("INSERT INTO track_metadata(url,size,modified,title,artist,album,duration) VALUES(?,?,?,?,?,?,?) "
+                      "ON CONFLICT(url) DO UPDATE SET size=excluded.size,modified=excluded.modified,title=excluded.title,artist=excluded.artist,album=excluded.album,duration=excluded.duration "
+                      "WHERE size<>excluded.size OR modified<>excluded.modified") ||
+        !identityRead.prepare("SELECT i.url FROM library_identities i JOIN tracks t ON t.url=i.url WHERE i.identity=?") ||
         !identityWrite.prepare("INSERT OR IGNORE INTO library_identities(identity,url) VALUES(?,?)") ||
         !membership.prepare("INSERT OR IGNORE INTO library_sources(url,source) VALUES(?,?)") ||
         !fingerprint.prepare("INSERT INTO library_fingerprints(url,size,modified) VALUES(?,?,?) ON CONFLICT(url) DO UPDATE SET size=excluded.size, modified=excluded.modified WHERE size<>excluded.size OR modified<>excluded.modified") ||
@@ -1325,8 +1334,23 @@ QString writeLibrary(QSqlDatabase &db, const QList<QUrl> &tracks, LibraryImportC
             fingerprint.bindValue(2,file.lastModified().toMSecsSinceEpoch());
             if (!fingerprint.exec()) { db.rollback(); return fingerprint.lastError().text(); }
         }
-        if (control) control->processed.fetch_add(1);
+        if (control) {
+            const auto it = control->providerTags.constFind(url.toString(QUrl::FullyEncoded));
+            if (it != control->providerTags.cend()) {
+                const auto &row = it.value();
+                tags.bindValue(0,key);
+                tags.bindValue(1,row.value("size").toLongLong());
+                tags.bindValue(2,row.value("modified").toLongLong());
+                tags.bindValue(3,row.value("title"));
+                tags.bindValue(4,row.value("artist"));
+                tags.bindValue(5,row.value("album"));
+                tags.bindValue(6,row.value("duration").toLongLong());
+                if (!tags.exec()) { db.rollback(); return tags.lastError().text(); }
+            }
+            control->processed.fetch_add(1);
+        }
     }
+    tags.finish();
     insert.finish();
     membership.finish();
     fingerprint.finish();
