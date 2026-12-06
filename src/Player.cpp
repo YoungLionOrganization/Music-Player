@@ -670,7 +670,7 @@ void Player::startMetadataIndex()
     if (m_metadataIndexing || m_libraryBusy || !m_libraryDb.isOpen()) return;
     if (!m_metadataSource.isEmpty()) return;
     m_metadataIndexing = true;
-    m_metadataCursor.clear();
+    m_metadataCursor = QStringLiteral("");
     m_metadataIndexed = m_metadataFailed = 0;
     emit metadataIndexingChanged();
     QTimer::singleShot(0,this,&Player::nextMetadataProbe);
