@@ -1,10 +1,15 @@
 #include "Player.h"
 #include "LibrarySearch.h"
+#include "LibrarySources.h"
+#include "TrackMetadata.h"
+#include "ArtworkCache.h"
 
 #include <QAudioBuffer>
 #include <QCoreApplication>
+#include <QGuiApplication>
 #include <QDir>
 #include <QDirIterator>
+#include <QDebug>
 #include <QFileInfo>
 #include <QSet>
 #include <QFile>
@@ -39,6 +44,7 @@ namespace {
 #ifdef Q_OS_ANDROID
 QMutex documentNamesMutex;
 QCache<QString, QString> documentNames(50000);
+QCache<QString, QString> documentIdentities(50000);
 
 QString documentKey(const QUrl &url)
 {
@@ -53,6 +59,13 @@ void rememberDocumentName(const QUrl &url, const QString &name)
     documentNames.insert(documentKey(url), new QString(name));
 }
 
+QString documentIdentity(const QUrl &url)
+{
+    QMutexLocker lock(&documentNamesMutex);
+    if (const auto *value = documentIdentities.object(documentKey(url))) return *value;
+    return {};
+}
+
 void persistDocument(const QUrl &url)
 {
     if (url.scheme() != "content")
@@ -64,7 +77,7 @@ void persistDocument(const QUrl &url)
             context.object(), QJniObject::fromString(documentKey(url)).object<jstring>());
 }
 
-QList<QUrl> decodeAndroidTracks(const QJniObject &result)
+QList<QUrl> decodeAndroidTracks(const QJniObject &result, LibraryImportControl *control)
 {
     if (!result.isValid())
         return {};
@@ -79,6 +92,17 @@ QList<QUrl> decodeAndroidTracks(const QJniObject &result)
             continue;
         const auto title = row.value("title").toString();
         rememberDocumentName(url, title);
+        const auto identity = row.value("identity").toString();
+        if (!identity.isEmpty()) {
+            QMutexLocker lock(&documentNamesMutex);
+            documentIdentities.insert(documentKey(url),new QString(identity));
+        }
+        if (control && row.contains("duration")) {
+            control->providerTags.insert(documentKey(url), QVariantMap{
+                {"title",row.value("tagTitle").toString()},{"artist",row.value("artist").toString()},
+                {"album",row.value("album").toString()},{"duration",row.value("duration").toVariant()},
+                {"size",row.value("size").toVariant()},{"modified",row.value("modified").toVariant()}});
+        }
         entries.append({url, title});
     }
     std::sort(entries.begin(), entries.end(), [](const Entry &a, const Entry &b) {
@@ -100,7 +124,7 @@ QList<QUrl> androidFolderTracks(const QUrl &folder, bool recursive, LibraryImpor
         "xyz/younglion/musicplayer/AudioDocuments", "scan",
         "(Landroid/content/Context;Ljava/lang/String;ZJ)Ljava/lang/String;",
         context.object(), QJniObject::fromString(documentKey(folder)).object<jstring>(),
-        jboolean(recursive), jlong(reinterpret_cast<quintptr>(control))));
+        jboolean(recursive), jlong(reinterpret_cast<quintptr>(control))), control);
 }
 
 QList<QUrl> androidDeviceTracks(LibraryImportControl *control)
@@ -110,7 +134,7 @@ QList<QUrl> androidDeviceTracks(LibraryImportControl *control)
     return decodeAndroidTracks(QJniObject::callStaticObjectMethod(
         "xyz/younglion/musicplayer/AudioDocuments", "scanMediaStore",
         "(Landroid/content/Context;J)Ljava/lang/String;",
-        context.object(), jlong(reinterpret_cast<quintptr>(control))));
+        context.object(), jlong(reinterpret_cast<quintptr>(control))), control);
 }
 #endif
 
@@ -249,7 +273,15 @@ Player::Player(QObject *parent) : QObject(parent)
     connect(this, &Player::playlistsChanged, this, [this] {
         selectPlaylistModel(m_selectedPlaylist);
     });
-    connect(qApp, &QCoreApplication::aboutToQuit, this, &Player::save);
+    connect(qApp, &QCoreApplication::aboutToQuit, this, [this] { save(); m_settings.sync(); });
+    if (auto *gui = qobject_cast<QGuiApplication *>(QCoreApplication::instance())) {
+        connect(gui, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
+            if (state != Qt::ApplicationActive) {
+                save();
+                m_settings.sync();
+            }
+        });
+    }
     auto *checkpoint = new QTimer(this);
     checkpoint->setInterval(10000);
     connect(checkpoint, &QTimer::timeout, this, &Player::save);
@@ -275,8 +307,26 @@ Player::Player(QObject *parent) : QObject(parent)
             m_error = tr("The optional search index could not be disabled.");
             m_libraryDb.close();
         }
+        if (m_libraryDb.isOpen() && (!younglion::installLibrarySources(m_libraryDb) || !younglion::installMetadata(m_libraryDb))) {
+            m_error = tr("Unable to migrate library source tracking.");
+            m_libraryDb.close();
+        }
         refreshLibrary();
     }
+    m_metadataTimeout.setSingleShot(true);
+    m_metadataTimeout.setInterval(5000);
+    connect(&m_metadataTimeout, &QTimer::timeout, this, [this] { finishMetadataProbe(false); });
+    connect(&m_metadataProbe, &QMediaPlayer::mediaStatusChanged, this, [this](auto status) {
+        if (m_metadataSource.isEmpty()) return;
+        if (status == QMediaPlayer::LoadedMedia || status == QMediaPlayer::BufferedMedia)
+            QTimer::singleShot(0, this, [this, generation=m_metadataGeneration] {
+                if (m_metadataGeneration == generation) finishMetadataProbe(true);
+            });
+        else if (status == QMediaPlayer::InvalidMedia)
+            QTimer::singleShot(0, this, [this, generation=m_metadataGeneration] {
+                if (m_metadataGeneration == generation) finishMetadataProbe(false);
+            });
+    });
     const auto storedQueue = m_settings.value("queue").toStringList();
     const int storedIndex = m_settings.value("index", -1).toInt();
     int restoredIndex = -1;
@@ -345,7 +395,14 @@ void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
         emit stateChanged();
     });
     connect(media,&QMediaPlayer::playbackStateChanged,this,[this,media] {
-        if (media==m_media && !m_transitionGuard) emit stateChanged();
+        if (media==m_media && !m_transitionGuard) {
+            if (media->source().isLocalFile() || media->source().scheme() == "content") {
+                younglion::storeMetadata(m_libraryDb,media->source(),media->metaData(),media->duration());
+                if (trackArtwork(media->source()).isEmpty())
+                    cacheTrackArtwork(media->source(),media->metaData());
+            }
+            emit stateChanged();
+        }
     });
     connect(media,&QMediaPlayer::metaDataChanged,this,[this,media] {
         if (media==m_media && !m_transitionGuard) emit stateChanged();
@@ -574,6 +631,149 @@ QString Player::title() const
 {
     const auto metadata = m_media->metaData().stringValue(QMediaMetaData::Title);
     return metadata.isEmpty() ? labelFor(m_media->source()) : metadata;
+}
+
+QVariantMap Player::trackMetadata(const QUrl &url) const
+{
+    return younglion::cachedMetadata(m_libraryDb,url);
+}
+
+QUrl Player::trackArtwork(const QUrl &url) const
+{
+    return younglion::ArtworkCache::lookup(url);
+}
+
+void Player::cacheTrackArtwork(const QUrl &url, const QMediaMetaData &metadata)
+{
+    if (url.isEmpty()) return;
+    auto image = metadata.value(QMediaMetaData::CoverArtImage).value<QImage>();
+    if (image.isNull()) image = metadata.value(QMediaMetaData::ThumbnailImage).value<QImage>();
+    if (image.isNull()) return;
+    const auto file = younglion::ArtworkCache::path(url);
+    auto promise = std::make_shared<QPromise<QUrl>>();
+    auto *watcher = new QFutureWatcher<QUrl>(this);
+    connect(watcher, &QFutureWatcher<QUrl>::finished, this, [this, watcher, url] {
+        const auto future = watcher->future();
+        const auto artwork = future.resultCount() ? future.result() : QUrl();
+        watcher->deleteLater();
+        if (!artwork.isEmpty()) emit trackArtworkReady(url,artwork);
+    });
+    promise->start();
+    watcher->setFuture(promise->future());
+    QThreadPool::globalInstance()->start([promise, file, image=std::move(image)] {
+        promise->addResult(younglion::ArtworkCache::store(file,image));
+        promise->finish();
+    });
+}
+
+QString Player::metadataIndexStatus() const
+{
+    return tr("Metadata: %1 indexed, %2 unreadable").arg(m_metadataIndexed).arg(m_metadataFailed);
+}
+
+void Player::startMetadataIndex()
+{
+    if (m_metadataIndexing || m_libraryBusy || !m_libraryDb.isOpen()) return;
+    if (!m_metadataSource.isEmpty()) return;
+    m_metadataIndexing = true;
+    m_metadataCursor = QStringLiteral("");
+    m_metadataIndexed = m_metadataFailed = 0;
+    emit metadataIndexingChanged();
+    QTimer::singleShot(0,this,&Player::nextMetadataProbe);
+}
+
+void Player::cancelMetadataIndex()
+{
+    if (!m_metadataIndexing) return;
+    m_metadataIndexing = false;
+    ++m_metadataGeneration;
+    m_metadataSource = QUrl();
+    m_metadataTimeout.stop();
+    m_metadataProbe.setSource(QUrl());
+    emit metadataIndexingChanged();
+}
+
+void Player::nextMetadataProbe()
+{
+    if (!m_metadataIndexing || !m_metadataSource.isEmpty()) return;
+    // Keyset iteration keeps the query and working set bounded. The scan
+    // fingerprints let us skip already-indexed, unchanged local tracks.
+    QSqlQuery q(m_libraryDb);
+    q.prepare("SELECT t.url FROM tracks t JOIN library_fingerprints f ON f.url=t.url "
+              "LEFT JOIN track_metadata m ON m.url=t.url WHERE t.url>? AND "
+              "(m.url IS NULL OR m.size<>f.size OR m.modified<>f.modified) ORDER BY t.url LIMIT 1");
+    q.addBindValue(m_metadataCursor);
+    if (!q.exec()) {
+        cancelMetadataIndex();
+        playlistError(tr("Metadata index query failed."));
+        return;
+    }
+    if (!q.next()) {
+        m_metadataIndexing = false;
+        emit metadataIndexingChanged();
+        return;
+    }
+    m_metadataCursor = q.value(0).toString();
+    q.finish();
+    const QUrl url(m_metadataCursor);
+    if (!url.isLocalFile() || !QFileInfo(url.toLocalFile()).isReadable()) {
+        ++m_metadataFailed;
+        emit metadataIndexingChanged();
+        QTimer::singleShot(0,this,&Player::nextMetadataProbe);
+        return;
+    }
+    beginMetadataProbe(url);
+}
+
+void Player::requestTrackMetadata(const QUrl &url)
+{
+    // Manual inspection takes priority over background indexing.
+    cancelMetadataIndex();
+    // No network probing or playback; one asynchronous backend load at a time.
+    if (!supported(url) || (!url.isLocalFile() && url.scheme() != "content")) {
+        emit trackMetadataReady(url, {});
+        return;
+    }
+    const auto cached = trackMetadata(url);
+    if (!cached.isEmpty() && url.isLocalFile()) {
+        emit trackMetadataReady(url,cached);
+        return;
+    }
+    beginMetadataProbe(url);
+}
+
+void Player::beginMetadataProbe(const QUrl &url)
+{
+    ++m_metadataGeneration;
+    m_metadataSource = QUrl();
+    m_metadataProbe.setSource(QUrl());
+    m_metadataSource = url;
+    m_metadataTimeout.start();
+    m_metadataProbe.setSource(url);
+}
+
+void Player::finishMetadataProbe(bool success)
+{
+    if (m_metadataSource.isEmpty()) return;
+    const auto url = m_metadataSource;
+    ++m_metadataGeneration;
+    m_metadataSource = QUrl();
+    m_metadataTimeout.stop();
+    bool stored = false;
+    if (success && m_metadataProbe.source() == url) {
+        stored = younglion::storeMetadata(m_libraryDb,url,m_metadataProbe.metaData(),m_metadataProbe.duration());
+        cacheTrackArtwork(url,m_metadataProbe.metaData());
+    }
+    m_metadataProbe.setSource(QUrl());
+    if (m_metadataIndexing) {
+        if (stored) ++m_metadataIndexed;
+        else ++m_metadataFailed;
+        emit metadataIndexingChanged();
+        // Yield between tracks; never schedule an unbounded set of decoders.
+        QTimer::singleShot(25,this,&Player::nextMetadataProbe);
+    } else {
+        emit trackMetadataReady(url,trackMetadata(url));
+    }
 }
 
 void Player::setLibraryFilter(const QString &query)
@@ -1082,26 +1282,83 @@ struct LibraryResult {
     QString error;
 };
 
-QString writeLibrary(QSqlDatabase &db, const QList<QUrl> &tracks, LibraryImportControl *control = nullptr)
+QString writeLibrary(QSqlDatabase &db, const QList<QUrl> &tracks, LibraryImportControl *control = nullptr, const QString &source = QStringLiteral("manual"))
 {
     if (!db.transaction())
         return db.lastError().text();
-    QSqlQuery insert(db);
-    if (!insert.prepare("INSERT OR IGNORE INTO tracks (url, title) VALUES (?, ?)")) {
+    QSqlQuery insert(db), membership(db), fingerprint(db), identityRead(db), identityWrite(db), tags(db);
+    QSet<QString> seen;
+    if (!tags.prepare("INSERT INTO track_metadata(url,size,modified,title,artist,album,duration) VALUES(?,?,?,?,?,?,?) "
+                      "ON CONFLICT(url) DO UPDATE SET size=excluded.size,modified=excluded.modified,title=excluded.title,artist=excluded.artist,album=excluded.album,duration=excluded.duration "
+                      "WHERE size<>excluded.size OR modified<>excluded.modified") ||
+        !identityRead.prepare("SELECT i.url FROM library_identities i JOIN tracks t ON t.url=i.url WHERE i.identity=?") ||
+        !identityWrite.prepare("INSERT OR IGNORE INTO library_identities(identity,url) VALUES(?,?)") ||
+        !membership.prepare("INSERT OR IGNORE INTO library_sources(url,source) VALUES(?,?)") ||
+        !fingerprint.prepare("INSERT INTO library_fingerprints(url,size,modified) VALUES(?,?,?) ON CONFLICT(url) DO UPDATE SET size=excluded.size, modified=excluded.modified WHERE size<>excluded.size OR modified<>excluded.modified") ||
+        !insert.prepare("INSERT INTO tracks(url,title) VALUES(?,?) ON CONFLICT(url) DO UPDATE SET title=excluded.title WHERE title<>excluded.title")) {
         db.rollback();
         return insert.lastError().text();
     }
     for (const auto &url : tracks) {
         if (control && control->cancelled()) { db.rollback(); return QStringLiteral("cancelled"); }
-        insert.bindValue(0, url.toString(QUrl::FullyEncoded));
+        auto key = url.toString(QUrl::FullyEncoded);
+        QString identity;
+#ifdef Q_OS_ANDROID
+        if (url.scheme() == "content") identity = documentIdentity(url);
+#endif
+        if (!identity.isEmpty()) {
+            identityRead.bindValue(0,identity);
+            if (!identityRead.exec()) { db.rollback(); return identityRead.lastError().text(); }
+            if (identityRead.next()) key = identityRead.value(0).toString();
+            identityRead.finish();
+        }
+        seen.insert(key);
+        insert.bindValue(0, key);
         insert.bindValue(1, labelFor(url));
         if (!insert.exec()) {
             db.rollback();
             return insert.lastError().text();
         }
-        if (control) control->processed.fetch_add(1);
+        if (!identity.isEmpty()) {
+            identityWrite.bindValue(0,identity);
+            identityWrite.bindValue(1,key);
+            if (!identityWrite.exec()) { db.rollback(); return identityWrite.lastError().text(); }
+        }
+        if (!younglion::bindSource(membership,key,source)) {
+            db.rollback(); return membership.lastError().text();
+        }
+        if (url.isLocalFile()) {
+            const QFileInfo file(url.toLocalFile());
+            fingerprint.bindValue(0,key);
+            fingerprint.bindValue(1,file.size());
+            fingerprint.bindValue(2,file.lastModified().toMSecsSinceEpoch());
+            if (!fingerprint.exec()) { db.rollback(); return fingerprint.lastError().text(); }
+        }
+        if (control) {
+            const auto it = control->providerTags.constFind(url.toString(QUrl::FullyEncoded));
+            if (it != control->providerTags.cend()) {
+                const auto &row = it.value();
+                tags.bindValue(0,key);
+                tags.bindValue(1,row.value("size").toLongLong());
+                tags.bindValue(2,row.value("modified").toLongLong());
+                tags.bindValue(3,row.value("title"));
+                tags.bindValue(4,row.value("artist"));
+                tags.bindValue(5,row.value("album"));
+                tags.bindValue(6,row.value("duration").toLongLong());
+                if (!tags.exec()) { db.rollback(); return tags.lastError().text(); }
+            }
+            control->processed.fetch_add(1);
+        }
     }
+    tags.finish();
     insert.finish();
+    membership.finish();
+    fingerprint.finish();
+    identityRead.finish();
+    identityWrite.finish();
+    if (source != QStringLiteral("manual") && !younglion::reconcileMissingLocal(db,source,seen)) {
+        db.rollback(); return QStringLiteral("Library reconciliation failed.");
+    }
     if (control) {
         int writing = 1;
         if (!control->phase.compare_exchange_strong(writing, 2)) {
@@ -1188,7 +1445,10 @@ void Player::scanFolder(const QUrl &folder)
         emit libraryScanFinished(false);
         return;
     }
-    startLibraryImport([folder](LibraryImportControl *control) { return folderTracks(folder, true, control); });
+    const auto source = folder.isLocalFile()
+        ? QUrl::fromLocalFile(QFileInfo(folder.toLocalFile()).canonicalFilePath()).toString(QUrl::FullyEncoded)
+        : folder.toString(QUrl::FullyEncoded);
+    startLibraryImport([folder](LibraryImportControl *control) { return folderTracks(folder, true, control); }, source);
 }
 
 void Player::scanDeviceMusic()
@@ -1243,7 +1503,7 @@ void Player::cancelLibraryImport()
     emit libraryImportProgressChanged();
 }
 
-void Player::startLibraryImport(std::function<QList<QUrl>(LibraryImportControl *)> collect)
+void Player::startLibraryImport(std::function<QList<QUrl>(LibraryImportControl *)> collect, const QString &source)
 {
     if (m_libraryBusy)
         return;
@@ -1252,6 +1512,7 @@ void Player::startLibraryImport(std::function<QList<QUrl>(LibraryImportControl *
         emit libraryScanFinished(false);
         return;
     }
+    cancelMetadataIndex();
     const auto databasePath = m_libraryDb.databaseName();
     const auto emptyError = tr("No supported audio files were found, or the folder is inaccessible.");
     const auto workerError = tr("The library import did not complete.");
@@ -1287,14 +1548,17 @@ void Player::startLibraryImport(std::function<QList<QUrl>(LibraryImportControl *
     });
     promise->start();
     watcher->setFuture(promise->future());
-    QThreadPool::globalInstance()->start([promise, databasePath, collect = std::move(collect), emptyError, cancelError, control] {
+    QThreadPool::globalInstance()->start([promise, databasePath, collect = std::move(collect), emptyError, cancelError, control, source] {
+        QElapsedTimer elapsed;
+        elapsed.start();
         LibraryResult result;
         const auto tracks = collect(control.get());
+        const auto collectMs = elapsed.elapsed();
         control->found.store(int(tracks.size()));
         int collecting = 0;
         if (!control->phase.compare_exchange_strong(collecting, 1)) {
             result.error = cancelError;
-        } else if (tracks.isEmpty()) {
+        } else if (tracks.isEmpty() && !(QUrl(source).isLocalFile() && QFileInfo(QUrl(source).toLocalFile()).isDir() && QFileInfo(QUrl(source).toLocalFile()).isReadable())) {
             result.error = emptyError;
         } else {
             // SQLite connections belong to the thread that creates them.
@@ -1305,7 +1569,7 @@ void Player::startLibraryImport(std::function<QList<QUrl>(LibraryImportControl *
                 if (!db.open()) {
                     result.error = db.lastError().text();
                 } else {
-                    result.error = writeLibrary(db, tracks, control.get());
+                    result.error = writeLibrary(db, tracks, control.get(), source);
                     if (result.error.isEmpty())
                         result = countLibrary(db);
                     db.close();
@@ -1314,6 +1578,9 @@ void Player::startLibraryImport(std::function<QList<QUrl>(LibraryImportControl *
             QSqlDatabase::removeDatabase(connection);
         }
         if (control->cancelled()) result.error = cancelError;
+        qInfo().nospace() << "YLPerf library_import tracks=" << tracks.size()
+            << " collect_ms=" << collectMs << " total_ms=" << elapsed.elapsed()
+            << " success=" << result.error.isEmpty();
         promise->addResult(std::move(result));
         promise->finish();
     });

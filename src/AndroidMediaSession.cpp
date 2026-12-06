@@ -2,6 +2,7 @@
 #include "Player.h"
 
 #include <QCoreApplication>
+#include <QGuiApplication>
 #include <QJniObject>
 
 namespace {
@@ -42,6 +43,14 @@ AndroidMediaSession::AndroidMediaSession(Player &player)
     connect(&player, &Player::stateChanged, this, [this] { publish(true); });
     connect(&player, &Player::queueChanged, this, [this] { publish(true); });
     connect(&player, &Player::positionChanged, this, [this] { publish(); });
+    if (auto *gui = qobject_cast<QGuiApplication *>(QCoreApplication::instance())) {
+        connect(gui, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
+            if (state == Qt::ApplicationActive) {
+                QJniObject::callStaticMethod<void>(javaClass, "activityResumed", "()V");
+                publish(true);
+            }
+        });
+    }
     publish(true);
 }
 

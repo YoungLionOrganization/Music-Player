@@ -13,6 +13,47 @@ Item {
     required property var plugins
     property alias visualizationId: preferences.visualizationId
     property alias lowPowerMode: preferences.lowPowerMode
+
+    Dialog {
+        id: trackInfo
+        title: qsTr("Track information")
+        modal: true
+        anchors.centerIn: parent
+        width: Math.min(shell.width - 32, 420)
+        standardButtons: Dialog.Close
+        property url trackUrl
+        property var metadata: ({})
+        property bool loading: false
+        property url artworkUrl
+        function inspect(url) {
+            trackUrl = url
+            metadata = ({})
+            artworkUrl = shell.player.trackArtwork(url)
+            loading = true
+            open()
+            shell.player.requestTrackMetadata(url)
+        }
+        Connections {
+            target: shell.player
+            function onTrackMetadataReady(url, data) {
+                if (String(url) !== String(trackInfo.trackUrl)) return
+                trackInfo.metadata = data
+                trackInfo.loading = false
+            }
+            function onTrackArtworkReady(url, artwork) {
+                if (String(url) === String(trackInfo.trackUrl)) trackInfo.artworkUrl = artwork
+            }
+        }
+        ColumnLayout {
+            width: parent.width
+            Image { source: trackInfo.artworkUrl; visible: status === Image.Ready; Layout.preferredWidth: 144; Layout.preferredHeight: 144; Layout.alignment: Qt.AlignHCenter; asynchronous: true; fillMode: Image.PreserveAspectFit }
+            BusyIndicator { running: trackInfo.loading; visible: running; Layout.alignment: Qt.AlignHCenter }
+            Label { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: trackInfo.metadata.title || qsTr("No embedded title") }
+            Label { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: qsTr("Artist: %1").arg(trackInfo.metadata.artist || qsTr("Unknown")) }
+            Label { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: qsTr("Album: %1").arg(trackInfo.metadata.album || qsTr("Unknown")) }
+            Label { Layout.fillWidth: true; text: qsTr("Duration: %1 s").arg(Math.round((trackInfo.metadata.duration || 0) / 1000)) }
+        }
+    }
     property int section: 0
     property int sectionBeforeQueue: 0
     property bool settingsOpen: false
@@ -822,6 +863,14 @@ Item {
                     ThemeMenuItem { text: qsTr("Add files to library…"); icon.source: shell.artwork("music"); onTriggered: addLibraryFiles.open() }
                     ThemeMenuItem { text: qsTr("Scan a folder…"); enabled: !shell.player.libraryBusy; icon.source: shell.artwork("folder-open"); onTriggered: openFolder.open() }
                     ThemeMenuItem {
+                        text: shell.player.metadataIndexing ? qsTr("Cancel metadata indexing") : qsTr("Index local track metadata")
+                        enabled: !shell.player.libraryBusy
+                        onTriggered: {
+                            if (shell.player.metadataIndexing) shell.player.cancelMetadataIndex()
+                            else { shell.switchSection(2); shell.player.startMetadataIndex() }
+                        }
+                    }
+                    ThemeMenuItem {
                         text: qsTr("Find music on this device…")
                         visible: Qt.platform.os === "android"
                         enabled: visible && !shell.player.libraryBusy
@@ -1240,6 +1289,13 @@ Item {
                         }
                     }
 
+                    RowLayout {
+                        visible: shell.browserSection === 2 && !shell.settingsOpen && shell.player.metadataIndexing
+                        Layout.fillWidth: true
+                        Label { Layout.fillWidth: true; text: shell.player.metadataIndexStatus; elide: Text.ElideRight }
+                        Button { text: qsTr("Cancel"); onClicked: shell.player.cancelMetadataIndex() }
+                    }
+
                     ColumnLayout {
                         visible: shell.browserSection === 2 && !shell.settingsOpen && shell.player.libraryBusy
                         Layout.fillWidth: true
@@ -1352,6 +1408,7 @@ Item {
                                         ThemeMenu {
                                             id: libraryTrackMenu
                                             ThemeMenuItem { text: qsTr("Add to queue"); onTriggered: shell.enqueueFromLibrary(track.trackData.url) }
+                                            ThemeMenuItem { text: qsTr("Track information…"); onTriggered: trackInfo.inspect(track.trackData.url) }
                                             ThemeMenuItem {
                                                 text: qsTr("Add to playlist…")
                                                 enabled: shell.player.playlists.length > 0
