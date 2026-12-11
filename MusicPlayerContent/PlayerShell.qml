@@ -685,7 +685,7 @@ Item {
         standardButtons: Dialog.Ok | Dialog.Cancel
         contentItem: ThemeComboBox {
             id: playlistDestination
-            model: shell.player.playlists
+            model: shell.player.editablePlaylists
             Accessible.name: qsTr("Choose playlist")
         }
         onAccepted: shell.playlistResult(shell.player.addToPlaylist(playlistDestination.currentText, [trackUrl]), qsTr("Track added to playlist"))
@@ -1452,7 +1452,7 @@ Item {
                                             ThemeMenuItem { text: qsTr("Track information…"); onTriggered: trackInfo.inspect(track.trackData.url) }
                                             ThemeMenuItem {
                                                 text: qsTr("Add to playlist…")
-                                                enabled: shell.player.playlists.length > 0
+                                                enabled: shell.player.editablePlaylists.length > 0
                                                 onTriggered: { playlistPicker.trackUrl = track.trackData.url; playlistPicker.open() }
                                             }
                                         }
@@ -1478,7 +1478,7 @@ Item {
                                             }
                                             ThemeMenuItem {
                                                 text: qsTr("Add to playlist…")
-                                                enabled: shell.player.playlists.length > 0
+                                                enabled: shell.player.editablePlaylists.length > 0
                                                 onTriggered: { playlistPicker.trackUrl = track.trackData.url; playlistPicker.open() }
                                             }
                                             ThemeMenuItem { text: qsTr("Remove from queue"); onTriggered: shell.player.remove(track.index) }
@@ -1615,7 +1615,7 @@ Item {
                                                     Layout.fillWidth: true
                                                     spacing: 2
                                                     Label { Layout.fillWidth: true; text: playlistCard.modelData.name; font.weight: Font.DemiBold; elide: Text.ElideRight }
-                                                    Label { Layout.fillWidth: true; text: qsTr("%1 tracks").arg(playlistCard.modelData.count); color: Constants.textSecondary; elide: Text.ElideRight }
+                                                    Label { Layout.fillWidth: true; text: playlistCard.modelData.smart ? qsTr("Automatic · %1 tracks").arg(playlistCard.modelData.count) : qsTr("%1 tracks").arg(playlistCard.modelData.count); color: Constants.textSecondary; elide: Text.ElideRight }
                                                 }
                                                 Label { text: "›"; color: Constants.accent; font.pixelSize: 22 }
                                             }
@@ -1656,15 +1656,15 @@ Item {
                                             onClicked: playlistActions.open()
                                             ThemeMenu {
                                                 id: playlistActions
-                                                ThemeMenuItem { text: qsTr("Rename…"); onTriggered: { renamePlaylistDialog.targetName = shell.selectedPlaylist; renamePlaylistDialog.open() } }
+                                                ThemeMenuItem { text: qsTr("Rename…"); enabled: !shell.player.isSmartPlaylist(shell.selectedPlaylist); onTriggered: { renamePlaylistDialog.targetName = shell.selectedPlaylist; renamePlaylistDialog.open() } }
                                                 ThemeMenuItem { text: qsTr("Append to queue"); enabled: shell.player.selectedPlaylistCount > 0; onTriggered: shell.playlistResult(shell.player.appendPlaylist(shell.selectedPlaylist), qsTr("Tracks appended")) }
                                                 ThemeMenuItem { text: qsTr("Export…"); enabled: shell.player.selectedPlaylistCount > 0; onTriggered: { exportPlaylistDialog.targetName = shell.selectedPlaylist; exportPlaylistDialog.open() } }
-                                                ThemeMenuItem { text: qsTr("Delete…"); onTriggered: { playlistConfirm.targetName = shell.selectedPlaylist; playlistConfirm.open() } }
+                                                ThemeMenuItem { text: qsTr("Delete…"); enabled: !shell.player.isSmartPlaylist(shell.selectedPlaylist); onTriggered: { playlistConfirm.targetName = shell.selectedPlaylist; playlistConfirm.open() } }
                                             }
                                         }
                                     }
                                     Label {
-                                        text: qsTr("%1 tracks").arg(shell.player.selectedPlaylistCount)
+                                        text: shell.player.isSmartPlaylist(shell.selectedPlaylist) ? qsTr("Automatically synchronized · %1 tracks").arg(shell.player.selectedPlaylistCount) : qsTr("%1 tracks").arg(shell.player.selectedPlaylistCount)
                                         color: Constants.textSecondary
                                     }
                                     RowLayout {
@@ -1678,6 +1678,7 @@ Item {
                                         }
                                         ThemeButton {
                                             text: qsTr("Add tracks…")
+                                            visible: !shell.player.isSmartPlaylist(shell.selectedPlaylist)
                                             Layout.fillWidth: true
                                             onClicked: { addPlaylistFiles.targetName = shell.selectedPlaylist; addPlaylistFiles.open() }
                                         }
@@ -1708,9 +1709,9 @@ Item {
                                                     ThemeMenu {
                                                         id: savedTrackMenu
                                                         ThemeMenuItem { text: qsTr("Add to queue"); onTriggered: shell.enqueueFromLibrary(savedTrack.trackData.url) }
-                                                        ThemeMenuItem { text: qsTr("Move up"); enabled: savedTrack.index > 0; onTriggered: shell.player.movePlaylistTrack(shell.selectedPlaylist, savedTrack.index, savedTrack.index - 1) }
-                                                        ThemeMenuItem { text: qsTr("Move down"); enabled: savedTrack.index + 1 < shell.player.selectedPlaylistCount; onTriggered: shell.player.movePlaylistTrack(shell.selectedPlaylist, savedTrack.index, savedTrack.index + 1) }
-                                                        ThemeMenuItem { text: qsTr("Remove from playlist"); onTriggered: shell.playlistResult(shell.player.removePlaylistTrack(shell.selectedPlaylist, savedTrack.index), qsTr("Track removed")) }
+                                                        ThemeMenuItem { text: qsTr("Move up"); enabled: !shell.player.isSmartPlaylist(shell.selectedPlaylist) && savedTrack.index > 0; onTriggered: shell.player.movePlaylistTrack(shell.selectedPlaylist, savedTrack.index, savedTrack.index - 1) }
+                                                        ThemeMenuItem { text: qsTr("Move down"); enabled: !shell.player.isSmartPlaylist(shell.selectedPlaylist) && savedTrack.index + 1 < shell.player.selectedPlaylistCount; onTriggered: shell.player.movePlaylistTrack(shell.selectedPlaylist, savedTrack.index, savedTrack.index + 1) }
+                                                        ThemeMenuItem { text: qsTr("Remove from playlist"); enabled: !shell.player.isSmartPlaylist(shell.selectedPlaylist); onTriggered: shell.playlistResult(shell.player.removePlaylistTrack(shell.selectedPlaylist, savedTrack.index), qsTr("Track removed")) }
                                                     }
                                                 }
                                             }

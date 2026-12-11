@@ -436,6 +436,13 @@ int main(int argc, char **argv)
     ok &= check(publish(QJsonArray{two,one,one}) && waitFor([&] {
         return !player.libraryBusy() && player.trackMetadata(secondUrl).value("title").toString() == "Second generated song";
     }), "Atomic Studio history replacement was not detected");
+    const auto smart = player.resonancePlaylistName();
+    player.selectPlaylistModel(smart);
+    ok &= check(player.playlists().contains(smart) && !player.editablePlaylists().contains(smart) &&
+                player.selectedPlaylistCount() == 2 && player.playlistTracks(smart).first().toMap().value("url").toUrl() == secondUrl,
+                "Resonance smart playlist did not follow manifest order");
+    ok &= check(!player.removePlaylist(smart) && !player.addToPlaylist(smart, {studioUrl}) &&
+                !player.renamePlaylist(smart, "Other"), "Automatic playlist accepted a manual edit");
     ok &= check(player.libraryCount() == beforeStudio + 2 && player.queueSize() == 0,
                 "Studio import duplicated tracks or modified queue");
     player.playLibraryTrack(studioUrl);

@@ -50,6 +50,8 @@ class Player final : public QObject
     Q_PROPERTY(int libraryCount READ libraryCount NOTIFY libraryChanged)
     Q_PROPERTY(int selectedPlaylistCount READ selectedPlaylistCount NOTIFY selectedPlaylistCountChanged)
     Q_PROPERTY(QStringList playlists READ playlists NOTIFY playlistsChanged)
+    Q_PROPERTY(QStringList editablePlaylists READ editablePlaylists NOTIFY playlistsChanged)
+    Q_PROPERTY(QString resonancePlaylistName READ resonancePlaylistName CONSTANT)
     Q_PROPERTY(QVariantList playlistSummaries READ playlistSummaries NOTIFY playlistsChanged)
     Q_PROPERTY(bool playlistBusy READ playlistBusy NOTIFY playlistBusyChanged)
     Q_PROPERTY(QVariantList library READ library NOTIFY libraryChanged)
@@ -96,6 +98,9 @@ public:
     Q_INVOKABLE void setLibraryFilter(const QString &query);
     Q_INVOKABLE void selectPlaylistModel(const QString &name);
     QStringList playlists() const;
+    QStringList editablePlaylists() const { return m_playlistStore.names(); }
+    QString resonancePlaylistName() const { return m_resonancePlaylistName; }
+    Q_INVOKABLE bool isSmartPlaylist(const QString &name) const { return name == m_resonancePlaylistName; }
     QVariantList playlistSummaries() const;
     bool playlistBusy() const { return m_playlistBusy; }
     QVariantList library() const;
@@ -228,6 +233,8 @@ private:
     bool storeLibraryTracks(const QList<QUrl> &tracks);
     bool playlistError(const QString &message);
     bool playlistEdited();
+    int resonancePlaylistCount() const;
+    QVariantList resonancePlaylistRows(int first = 0, int limit = -1) const;
     bool storePlaylist(const QString &name, const QList<QUrl> &tracks, bool overwrite, bool allowEmpty = false);
     QList<QUrl> readPlaylist(const QString &name) const;
     void replaceQueue(const QList<QUrl> &tracks, int index, bool startPlaying);
@@ -277,6 +284,7 @@ private:
     int m_libraryCount = 0;
     bool m_librarySearchIndexed = false;
     QString m_selectedPlaylist;
+    QString m_resonancePlaylistName = QStringLiteral("YoungLion Resonance Studio");
     QList<QUrl> m_queue;
     QVariantList m_waveform;
     QVariantMap m_scopeFrame;

@@ -28,9 +28,32 @@ inline bool installLibrarySources(QSqlDatabase &db)
                  q.exec("INSERT INTO library_schema VALUES('sources-v1')");
     }
     q.finish();
+    // A separate ordered snapshot is necessary: ordinary library provenance
+    // is intentionally additive, while the smart playlist follows Studio.
+    if (ok) ok = q.exec("CREATE TABLE IF NOT EXISTS resonance_playlist(position INTEGER PRIMARY KEY, url TEXT NOT NULL UNIQUE)") &&
+        q.exec("SELECT key FROM library_schema WHERE key='resonance-playlist-v1'");
+    if (ok) {
+        const bool migrated = q.next();
+        q.finish();
+        if (!migrated)
+            ok = q.exec("INSERT INTO resonance_playlist(url) SELECT t.url FROM tracks t JOIN library_sources s ON s.url=t.url WHERE s.source='resonance-studio' ORDER BY t.title COLLATE NOCASE,t.url") &&
+                 q.exec("INSERT INTO library_schema VALUES('resonance-playlist-v1')");
+    }
+    q.finish();
     if (ok && db.commit()) return true;
     db.rollback();
     return false;
+}
+inline bool replaceResonancePlaylist(QSqlDatabase &db, const QList<QUrl> &tracks, bool complete)
+{
+    QSqlQuery q(db);
+    if (complete && !q.exec("DELETE FROM resonance_playlist")) return false;
+    if (!q.prepare("INSERT OR IGNORE INTO resonance_playlist(url) VALUES(?)")) return false;
+    for (const auto &url : tracks) {
+        q.bindValue(0, url.toString(QUrl::FullyEncoded));
+        if (!q.exec()) return false;
+    }
+    return true;
 }
 inline bool bindSource(QSqlQuery &q, const QString &url, const QString &source)
 {

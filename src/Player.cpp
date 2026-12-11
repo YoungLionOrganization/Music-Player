@@ -297,6 +297,10 @@ Player::Player(QObject *parent) : QObject(parent)
     QDir().mkpath(data);
     if (!m_playlistStore.open(QDir(data).filePath("playlists.sqlite"), m_settings.value("playlists").toMap(), labelFor, supported))
         m_error = tr("The playlist database could not be opened or migrated. Existing settings were retained.");
+    m_resonancePlaylistName = m_settings.value("resonance/playlistName", m_resonancePlaylistName).toString();
+    if (m_resonancePlaylistName.isEmpty()) m_resonancePlaylistName = QStringLiteral("YoungLion Resonance Studio");
+    while (m_playlistStore.contains(m_resonancePlaylistName)) m_resonancePlaylistName += QStringLiteral(" (automatic)");
+    m_settings.setValue("resonance/playlistName", m_resonancePlaylistName);
     m_libraryDb = QSqlDatabase::addDatabase("QSQLITE", "music-library");
     m_libraryDb.setDatabaseName(QDir(data).filePath("library.sqlite"));
     if (m_libraryDb.open()) {
@@ -798,9 +802,9 @@ void Player::setLibraryFilter(const QString &query)
 void Player::selectPlaylistModel(const QString &name)
 {
     m_selectedPlaylist = name;
-    const int count = name.isEmpty() ? 0 : m_playlistStore.size(name);
+    const int count = isSmartPlaylist(name) ? resonancePlaylistCount() : (name.isEmpty() ? 0 : m_playlistStore.size(name));
     m_playlistModel.setSource(count, [this, name](int first, int limit) {
-        return m_playlistStore.page(name, first, limit);
+        return isSmartPlaylist(name) ? resonancePlaylistRows(first, limit) : m_playlistStore.page(name, first, limit);
     });
     emit selectedPlaylistCountChanged();
 }
@@ -861,12 +865,37 @@ void Player::enqueueStream(const QString &address)
 
 QStringList Player::playlists() const
 {
-    return m_playlistStore.names();
+    auto names = m_playlistStore.names();
+    names.prepend(m_resonancePlaylistName);
+    return names;
 }
 
 QVariantList Player::playlistSummaries() const
 {
-    return m_playlistStore.summaries();
+    auto summaries = m_playlistStore.summaries();
+    summaries.prepend(QVariantMap{{"name",m_resonancePlaylistName},{"count",resonancePlaylistCount()},{"smart",true}});
+    return summaries;
+}
+
+int Player::resonancePlaylistCount() const
+{
+    if (!m_libraryDb.isOpen()) return 0;
+    QSqlQuery q(m_libraryDb);
+    return q.exec("SELECT COUNT(*) FROM resonance_playlist p JOIN tracks t ON t.url=p.url") && q.next()
+        ? q.value(0).toInt() : 0;
+}
+
+QVariantList Player::resonancePlaylistRows(int first, int limit) const
+{
+    QVariantList rows;
+    if (!m_libraryDb.isOpen()) return rows;
+    QSqlQuery q(m_libraryDb);
+    q.prepare("SELECT t.url,t.title FROM resonance_playlist p JOIN tracks t ON t.url=p.url ORDER BY p.position LIMIT ? OFFSET ?");
+    q.addBindValue(limit);
+    q.addBindValue(first);
+    if (q.exec()) while (q.next())
+        rows.append(QVariantMap{{"url",QUrl(q.value(0).toString())},{"title",q.value(1)}});
+    return rows;
 }
 
 bool Player::playlistError(const QString &message)
@@ -888,7 +917,7 @@ bool Player::playlistEdited()
 QList<QUrl> Player::readPlaylist(const QString &name) const
 {
     QList<QUrl> result;
-    const auto rows = m_playlistStore.rows(name);
+    const auto rows = playlistTracks(name);
     result.reserve(rows.size());
     for (const auto &row : rows) {
         const auto map = row.toMap();
@@ -905,7 +934,7 @@ QList<QUrl> Player::readPlaylist(const QString &name) const
 
 QVariantList Player::playlistTracks(const QString &name) const
 {
-    return m_playlistStore.rows(name);
+    return isSmartPlaylist(name) ? resonancePlaylistRows() : m_playlistStore.rows(name);
 }
 
 bool Player::storePlaylist(const QString &name, const QList<QUrl> &tracks, bool overwrite, bool allowEmpty)
@@ -913,6 +942,8 @@ bool Player::storePlaylist(const QString &name, const QList<QUrl> &tracks, bool 
     const auto title = name.trimmed();
     if (title.isEmpty())
         return playlistError(tr("Enter a playlist name."));
+    if (isSmartPlaylist(title))
+        return playlistError(tr("This automatic playlist is read-only."));
     if (tracks.isEmpty() && !allowEmpty)
         return playlistError(tr("The playlist has no supported tracks."));
     if (!overwrite && m_playlistStore.contains(title))
@@ -934,6 +965,7 @@ bool Player::createPlaylist(const QString &name)
 
 bool Player::addToPlaylist(const QString &name, const QVariantList &urls)
 {
+    if (isSmartPlaylist(name)) return playlistError(tr("This automatic playlist is read-only."));
     QList<QUrl> tracks;
     tracks.reserve(urls.size());
     for (const auto &value : urls) {
@@ -954,6 +986,7 @@ bool Player::addToPlaylist(const QString &name, const QVariantList &urls)
 
 bool Player::removePlaylistTrack(const QString &name, int index)
 {
+    if (isSmartPlaylist(name)) return playlistError(tr("This automatic playlist is read-only."));
     if (!m_playlistStore.removeTrack(name, index))
         return playlistError(tr("Select an existing track."));
     return playlistEdited();
@@ -961,6 +994,7 @@ bool Player::removePlaylistTrack(const QString &name, int index)
 
 bool Player::movePlaylistTrack(const QString &name, int from, int to)
 {
+    if (isSmartPlaylist(name)) return playlistError(tr("This automatic playlist is read-only."));
     if (!m_playlistStore.moveTrack(name, from, to))
         return playlistError(tr("Select a valid track position."));
     return playlistEdited();
@@ -1053,6 +1087,7 @@ bool Player::loadPlaylist(const QString &name, bool startPlaying)
 bool Player::renamePlaylist(const QString &name, const QString &newName)
 {
     const QString title = newName.trimmed();
+    if (isSmartPlaylist(name) || isSmartPlaylist(title)) return playlistError(tr("This automatic playlist is read-only."));
     if (!m_playlistStore.contains(name) || title.isEmpty())
         return playlistError(tr("Select a playlist and enter a new name."));
     if (title == name)
@@ -1064,6 +1099,7 @@ bool Player::renamePlaylist(const QString &name, const QString &newName)
 
 bool Player::removePlaylist(const QString &name)
 {
+    if (isSmartPlaylist(name)) return playlistError(tr("This automatic playlist is read-only."));
     if (!m_playlistStore.remove(name))
         return playlistError(tr("Select an existing playlist."));
     return playlistEdited();
@@ -1377,6 +1413,10 @@ QString writeLibrary(QSqlDatabase &db, const QList<QUrl> &tracks, LibraryImportC
     fingerprint.finish();
     identityRead.finish();
     identityWrite.finish();
+    if (source == QStringLiteral("resonance-studio") && control &&
+        !younglion::replaceResonancePlaylist(db, tracks, control->resonanceInvalid == 0)) {
+        db.rollback(); return QStringLiteral("Unable to update the Resonance smart playlist.");
+    }
     if (source != QStringLiteral("manual") && !younglion::reconcileMissingLocal(db,source,seen)) {
         db.rollback(); return QStringLiteral("Library reconciliation failed.");
     }
@@ -1775,6 +1815,7 @@ void Player::startLibraryImport(std::function<QList<QUrl>(LibraryImportControl *
             emit libraryChanged();
             if (source == QStringLiteral("resonance-studio")) {
                 m_queueModel.refreshLabels();
+                emit playlistsChanged();
                 setResonanceStatus(tr("Resonance Studio: %1 tracks, %2 unavailable, %3 invalid histories.")
                     .arg(control->found.load()).arg(control->resonanceSkipped).arg(control->resonanceInvalid));
             }
