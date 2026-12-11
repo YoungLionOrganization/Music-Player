@@ -487,10 +487,13 @@ int main(int argc, char **argv)
         shell->setProperty("section", 3);
         shell->setProperty("selectedPlaylist", "Visible playlist");
         QTimer::singleShot(150, &app, [&] {
+            QVariant geometry;
+            const bool geometryOk = QMetaObject::invokeMethod(shell, "verifyPlaylistRowGeometry", Q_RETURN_ARG(QVariant, geometry))
+                && geometry.toBool();
             const bool ok = lists->property("count").toInt() == originalCount + 1
                 && tracks->property("count").toInt() == 1
                 && tracks->property("visible").toBool()
-                && player.queueSize() == 0;
+                && player.queueSize() == 0 && geometryOk;
             if (!ok)
                 qCritical() << "Saved playlist is not visible independently of the active queue";
             app.exit(ok ? 0 : 1);
