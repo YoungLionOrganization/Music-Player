@@ -44,14 +44,31 @@ inline bool installLibrarySources(QSqlDatabase &db)
     db.rollback();
     return false;
 }
-inline bool replaceResonancePlaylist(QSqlDatabase &db, const QList<QUrl> &tracks, bool complete)
+inline bool replaceResonancePlaylist(QSqlDatabase &db, const QList<QUrl> &tracks, bool complete, bool &changed)
 {
     QSqlQuery q(db);
-    if (complete && !q.exec("DELETE FROM resonance_playlist")) return false;
+    changed = false;
+    if (complete) {
+        if (!q.exec("SELECT url FROM resonance_playlist ORDER BY position")) return false;
+        qsizetype index = 0;
+        bool identical = true;
+        while (q.next()) {
+            if (index >= tracks.size() || q.value(0).toString() != tracks.at(index).toString(QUrl::FullyEncoded)) {
+                identical = false;
+                break;
+            }
+            ++index;
+        }
+        q.finish();
+        if (identical && index == tracks.size()) return true;
+        if (!q.exec("DELETE FROM resonance_playlist")) return false;
+        changed = true;
+    }
     if (!q.prepare("INSERT OR IGNORE INTO resonance_playlist(url) VALUES(?)")) return false;
     for (const auto &url : tracks) {
         q.bindValue(0, url.toString(QUrl::FullyEncoded));
         if (!q.exec()) return false;
+        if (q.numRowsAffected() > 0) changed = true;
     }
     return true;
 }

@@ -506,9 +506,23 @@ int main(int argc, char **argv)
                 waitFor([&] { return !player.libraryBusy() && player.playlistTracks(smart).size() == 3 &&
                     player.queueGroups().at(1).toMap().value("count").toInt() == 3; }) &&
                 player.source() == currentBeforeStudio, "Studio event did not update its live queue group");
-    player.removeQueueGroup(1);
-    ok &= check(player.queueGroups().size() == 2 && player.queueSize() == 3,
-                "Removing a queue group modified unrelated groups");
+    player.moveQueueGroup(0,2);
+    ok &= check(player.queueGroups().last().toMap().value("playlist").toString() == "Renamed live" &&
+                player.source() == currentBeforeStudio && player.index() == 4,
+                "Moving a group changed the active track");
+    player.save();
+    persisted.sync();
+    const auto savedGroups = persisted.value("queueGroups").toList();
+    ok &= check(savedGroups.size() == 3 &&
+                savedGroups.last().toMap().value("playlist").toString() == "Renamed live",
+                "Queue group links were not persisted");
+    player.removeQueueGroup(0);
+    ok &= check(player.queueGroups().size() == 2 && player.queueSize() == 3 &&
+                player.source() == currentBeforeStudio, "Removing a queue group modified unrelated groups");
+    player.unlinkQueueGroup(1);
+    ok &= check(!player.queueGroups().last().toMap().value("linked").toBool() &&
+                player.addToPlaylist("Renamed live",{studioUrl}) && player.queueSize() == 3,
+                "Unlinked group continued receiving playlist changes");
     player.clearQueue();
     ok &= check(player.appendPlaylist("Independent") && player.queueSize() == 0 && player.queueGroups().size() == 1 &&
                 player.addToPlaylist("Independent",{studioUrl}) && player.queueSize() == 1,

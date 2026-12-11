@@ -988,6 +988,38 @@ void Player::removeQueueGroup(int group)
     rebuildQueueGroups({}, group);
 }
 
+void Player::moveQueueGroup(int from, int to)
+{
+    if (from < 0 || to < 0 || from >= m_queueGroups.size() || to >= m_queueGroups.size() || from == to) return;
+    const int activeGroup = queueGroupIndex(m_index);
+    int activeOffset = m_index;
+    QList<QList<QUrl>> segments;
+    int offset = 0;
+    for (int i = 0; i < m_queueGroups.size(); ++i) {
+        if (i == activeGroup) activeOffset -= offset;
+        segments.append(m_queue.mid(offset, m_queueGroups.at(i).count));
+        offset += m_queueGroups.at(i).count;
+    }
+    int nextActive = activeGroup;
+    if (activeGroup == from) nextActive = to;
+    else if (from < activeGroup && activeGroup <= to) --nextActive;
+    else if (to <= activeGroup && activeGroup < from) ++nextActive;
+    cancelTransition();
+    segments.move(from,to);
+    m_queueGroups.move(from,to);
+    QList<QUrl> next;
+    next.reserve(m_queue.size());
+    for (int i = 0; i < segments.size(); ++i) {
+        if (i == nextActive) m_index = int(next.size()) + activeOffset;
+        next.append(segments.at(i));
+    }
+    m_queue = std::move(next);
+    m_autoAttempted = false;
+    emit queueChanged();
+    emit stateChanged();
+    save();
+}
+
 void Player::unlinkQueueGroup(int group)
 {
     if (group < 0 || group >= m_queueGroups.size() || m_queueGroups.at(group).playlist.isEmpty()) return;
@@ -1566,6 +1598,8 @@ QString writeLibrary(QSqlDatabase &db, const QList<QUrl> &tracks, LibraryImportC
             db.rollback();
             return insert.lastError().text();
         }
+        if (control && source == QStringLiteral("resonance-studio") && insert.numRowsAffected() > 0)
+            control->resonanceTitlesChanged = true;
         if (!identity.isEmpty()) {
             identityWrite.bindValue(0,identity);
             identityWrite.bindValue(1,key);
@@ -1604,7 +1638,7 @@ QString writeLibrary(QSqlDatabase &db, const QList<QUrl> &tracks, LibraryImportC
     identityRead.finish();
     identityWrite.finish();
     if (source == QStringLiteral("resonance-studio") && control &&
-        !younglion::replaceResonancePlaylist(db, tracks, control->resonanceInvalid == 0)) {
+        !younglion::replaceResonancePlaylist(db, tracks, control->resonanceInvalid == 0, control->resonanceMembershipChanged)) {
         db.rollback(); return QStringLiteral("Unable to update the Resonance smart playlist.");
     }
     if (source != QStringLiteral("manual") && !younglion::reconcileMissingLocal(db,source,seen)) {
@@ -2004,9 +2038,9 @@ void Player::startLibraryImport(std::function<QList<QUrl>(LibraryImportControl *
             m_error.clear();
             emit libraryChanged();
             if (source == QStringLiteral("resonance-studio")) {
-                syncQueuedPlaylist(m_resonancePlaylistName);
-                m_queueModel.refreshLabels();
-                emit playlistsChanged();
+                if (control->resonanceMembershipChanged) syncQueuedPlaylist(m_resonancePlaylistName);
+                if (control->resonanceTitlesChanged) m_queueModel.refreshLabels();
+                if (control->resonanceMembershipChanged || control->resonanceTitlesChanged) emit playlistsChanged();
                 setResonanceStatus(tr("Resonance Studio: %1 tracks, %2 unavailable, %3 invalid histories.")
                     .arg(control->found.load()).arg(control->resonanceSkipped).arg(control->resonanceInvalid));
             }

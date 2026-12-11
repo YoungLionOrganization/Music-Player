@@ -32,6 +32,8 @@ struct LibraryImportControl {
     QString collectionError;
     int resonanceSkipped = 0;
     int resonanceInvalid = 0;
+    bool resonanceMembershipChanged = false;
+    bool resonanceTitlesChanged = false;
     bool cancelled() const { return phase.load() == 3; }
     void cancel() {
         int expected = phase.load();
@@ -93,6 +95,7 @@ public:
     QVariantList queue() const;
     QVariantList queueGroups() const;
     Q_INVOKABLE void removeQueueGroup(int group);
+    Q_INVOKABLE void moveQueueGroup(int from, int to);
     Q_INVOKABLE void unlinkQueueGroup(int group);
     Q_INVOKABLE bool canMoveQueueTrack(int from, int to) const;
     Q_INVOKABLE bool canRemoveQueueTrack(int row) const;

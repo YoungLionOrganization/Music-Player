@@ -56,3 +56,7 @@ not independently editable until unlinked, preventing a queue-only edit from
 silently changing a saved playlist or being undone on its next synchronization.
 Manual tracks can be reordered within their own groups. No periodic playlist
 refresh or filesystem polling is used.
+
+Groups can be moved as whole units without restarting the active track. Unchanged
+Studio membership snapshots do not rewrite the ordered playlist table or trigger
+unnecessary playlist/queue refreshes.

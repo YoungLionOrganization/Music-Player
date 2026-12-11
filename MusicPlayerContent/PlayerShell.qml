@@ -585,6 +585,18 @@ Item {
                         Label { color: Constants.textSecondary; text: queueGroupItem.modelData.linked ? qsTr("Live · %1 tracks").arg(queueGroupItem.modelData.count) : qsTr("%1 tracks").arg(queueGroupItem.modelData.count) }
                     }
                     ToolButton {
+                        text: "↑"
+                        enabled: queueGroupItem.index > 0
+                        Accessible.name: qsTr("Move queue group up")
+                        onClicked: shell.player.moveQueueGroup(queueGroupItem.index, queueGroupItem.index - 1)
+                    }
+                    ToolButton {
+                        text: "↓"
+                        enabled: queueGroupItem.index + 1 < shell.player.queueGroups.length
+                        Accessible.name: qsTr("Move queue group down")
+                        onClicked: shell.player.moveQueueGroup(queueGroupItem.index, queueGroupItem.index + 1)
+                    }
+                    ToolButton {
                         visible: queueGroupItem.modelData.linked
                         text: qsTr("Unlink")
                         onClicked: shell.player.unlinkQueueGroup(queueGroupItem.index)
