@@ -667,7 +667,6 @@ void Player::cacheTrackArtwork(const QUrl &url, const QMediaMetaData &metadata)
 {
     if (url.isEmpty()) return;
     auto image = metadata.value(QMediaMetaData::CoverArtImage).value<QImage>();
-    if (image.isNull()) image = metadata.value(QMediaMetaData::ThumbnailImage).value<QImage>();
     if (image.isNull()) return;
     const auto file = younglion::ArtworkCache::path(url);
     auto promise = std::make_shared<QPromise<QUrl>>();

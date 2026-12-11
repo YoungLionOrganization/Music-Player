@@ -1567,7 +1567,14 @@ Item {
                                                 enabled: shell.player.editablePlaylists.length > 0
                                                 onTriggered: { playlistPicker.trackUrl = track.trackData.url; playlistPicker.open() }
                                             }
-                                            ThemeMenuItem { text: qsTr("Remove from queue"); enabled: { const groups = shell.player.queueGroups; return shell.player.canRemoveQueueTrack(track.index) }; onTriggered: shell.player.remove(track.index) }
+                                            ThemeMenuItem {
+                                                text: qsTr("Remove from queue")
+                                                enabled: {
+                                                    const groups = shell.player.queueGroups
+                                                    return shell.player.canRemoveQueueTrack(track.index)
+                                                }
+                                                onTriggered: shell.player.remove(track.index)
+                                            }
                                         }
                                     }
                                 }
