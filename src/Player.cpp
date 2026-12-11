@@ -14,6 +14,10 @@
 #include <QSet>
 #include <QFile>
 #include <QSaveFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QDateTime>
 #include <QStringDecoder>
 #include <QRegularExpression>
 #include <QMap>
@@ -265,7 +269,7 @@ Player::Player(QObject *parent) : QObject(parent)
     connect(&m_transitionTimer,&QTimer::timeout,this,&Player::tickTransition);
     connectDeck(&m_deckA,&m_tapA);
     connectDeck(&m_deckB,&m_tapB);
-    m_queueModel.setLabel(labelFor);
+    m_queueModel.setLabel([this](const QUrl &url) { return displayLabel(url); });
     connect(this, &Player::queueChanged, this, [this] {
         m_queueDirty = true;
         m_queueModel.setUrls(m_queue);
@@ -356,6 +360,7 @@ Player::Player(QObject *parent) : QObject(parent)
         }
     }
     m_queueModel.setUrls(m_queue);
+    initializeResonanceDiscovery();
 }
 
 Player::~Player()
@@ -629,13 +634,18 @@ void Player::stop()
 
 QString Player::title() const
 {
+    const auto studioTitle = resonanceTitle(m_media->source());
+    if (!studioTitle.isEmpty()) return studioTitle;
     const auto metadata = m_media->metaData().stringValue(QMediaMetaData::Title);
     return metadata.isEmpty() ? labelFor(m_media->source()) : metadata;
 }
 
 QVariantMap Player::trackMetadata(const QUrl &url) const
 {
-    return younglion::cachedMetadata(m_libraryDb,url);
+    auto metadata = younglion::cachedMetadata(m_libraryDb,url);
+    const auto studioTitle = resonanceTitle(url);
+    if (!studioTitle.isEmpty()) metadata.insert("title", studioTitle);
+    return metadata;
 }
 
 QUrl Player::trackArtwork(const QUrl &url) const
@@ -735,7 +745,8 @@ void Player::requestTrackMetadata(const QUrl &url)
         return;
     }
     const auto cached = trackMetadata(url);
-    if (!cached.isEmpty() && url.isLocalFile()) {
+    if (!cached.isEmpty() && url.isLocalFile() &&
+        (resonanceTitle(url).isEmpty() || cached.value("duration").toLongLong() > 0)) {
         emit trackMetadataReady(url,cached);
         return;
     }
@@ -799,7 +810,7 @@ QVariantList Player::queue() const
     QVariantList rows;
     rows.reserve(m_queue.size());
     for (const auto &url : m_queue)
-        rows.append(QVariantMap{{"title", labelFor(url)}, {"url", url}});
+        rows.append(QVariantMap{{"title", displayLabel(url)}, {"url", url}});
     return rows;
 }
 
@@ -1295,7 +1306,9 @@ QString writeLibrary(QSqlDatabase &db, const QList<QUrl> &tracks, LibraryImportC
         !identityWrite.prepare("INSERT OR IGNORE INTO library_identities(identity,url) VALUES(?,?)") ||
         !membership.prepare("INSERT OR IGNORE INTO library_sources(url,source) VALUES(?,?)") ||
         !fingerprint.prepare("INSERT INTO library_fingerprints(url,size,modified) VALUES(?,?,?) ON CONFLICT(url) DO UPDATE SET size=excluded.size, modified=excluded.modified WHERE size<>excluded.size OR modified<>excluded.modified") ||
-        !insert.prepare("INSERT INTO tracks(url,title) VALUES(?,?) ON CONFLICT(url) DO UPDATE SET title=excluded.title WHERE title<>excluded.title")) {
+        !insert.prepare("INSERT INTO tracks(url,title) VALUES(?,?) ON CONFLICT(url) DO UPDATE SET title=excluded.title "
+                         "WHERE title<>excluded.title AND (? OR NOT EXISTS(SELECT 1 FROM library_sources "
+                         "WHERE url=tracks.url AND source='resonance-studio'))")) {
         db.rollback();
         return insert.lastError().text();
     }
@@ -1314,7 +1327,9 @@ QString writeLibrary(QSqlDatabase &db, const QList<QUrl> &tracks, LibraryImportC
         }
         seen.insert(key);
         insert.bindValue(0, key);
-        insert.bindValue(1, labelFor(url));
+        const auto studioTitle = control ? control->resonanceTitles.value(url.toString(QUrl::FullyEncoded)) : QString();
+        insert.bindValue(1, studioTitle.isEmpty() ? labelFor(url) : studioTitle);
+        insert.bindValue(2, source == QStringLiteral("resonance-studio") ? 1 : 0);
         if (!insert.exec()) {
             db.rollback();
             return insert.lastError().text();
@@ -1436,6 +1451,142 @@ bool Player::storeLibraryTracks(const QList<QUrl> &tracks)
     return true;
 }
 
+QString Player::resonanceTitle(const QUrl &url) const
+{
+    if (!m_libraryDb.isOpen() || !url.isLocalFile()) return {};
+    QSqlQuery q(m_libraryDb);
+    q.prepare("SELECT t.title FROM tracks t JOIN library_sources s ON t.url=s.url "
+              "WHERE t.url=? AND s.source='resonance-studio'");
+    q.addBindValue(url.toString(QUrl::FullyEncoded));
+    return q.exec() && q.next() ? q.value(0).toString() : QString();
+}
+
+QString Player::displayLabel(const QUrl &url) const
+{
+    const auto title = resonanceTitle(url);
+    return title.isEmpty() ? labelFor(url) : title;
+}
+
+void Player::initializeResonanceDiscovery()
+{
+    if (!m_libraryDb.isOpen()) return;
+    const auto override = qEnvironmentVariable("YOUNGLION_RESONANCE_HISTORY");
+    if (!override.isEmpty()) {
+        m_resonanceCandidates.append(QFileInfo(override).absoluteFilePath());
+    } else {
+#if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
+        // Other applications' private storage cannot be read on mobile.
+        return;
+#else
+        if (QStandardPaths::isTestModeEnabled()) return;
+        // AppDataLocation on Windows is roaming; GenericDataLocation can be local.
+        // The sibling application path preserves Qt's platform-specific layout.
+        const auto own = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+        if (!own.isEmpty())
+            m_resonanceCandidates.append(QDir(QFileInfo(own).absolutePath()).filePath("Resonance Studio/history.json"));
+        for (const auto &root : QStandardPaths::standardLocations(QStandardPaths::GenericDataLocation))
+            if (!root.isEmpty())
+                m_resonanceCandidates.append(QDir(root).filePath("YoungLion/Resonance Studio/history.json"));
+        m_resonanceCandidates.removeDuplicates();
+#endif
+    }
+    m_resonanceDebounce.setSingleShot(true);
+    m_resonanceDebounce.setInterval(180);
+    connect(&m_resonanceDebounce, &QTimer::timeout, this, &Player::syncResonanceLibrary);
+    connect(&m_resonanceWatcher, &QFileSystemWatcher::directoryChanged, this, [this] {
+        m_resonanceDebounce.start();
+    });
+    connect(&m_resonanceWatcher, &QFileSystemWatcher::fileChanged, this, [this] {
+        m_resonanceDirty = true;
+        m_resonanceDebounce.start();
+    });
+    connect(this, &Player::libraryBusyChanged, this, [this] {
+        if (!m_libraryBusy && m_resonanceDirty) m_resonanceDebounce.start();
+    });
+    // Initial discovery only; there is no recurring timer or filesystem walk.
+    QTimer::singleShot(0, this, &Player::syncResonanceLibrary);
+}
+
+void Player::syncResonanceLibrary()
+{
+    QString manifest;
+    QSet<QString> desired;
+    for (const auto &candidate : m_resonanceCandidates) {
+        const QFileInfo info(candidate);
+        // Watch the nearest existing ancestor to discover a newly installed or
+        // first-run Studio. Never create directories in another application's data.
+        auto parent = info.absolutePath();
+        while (!QFileInfo(parent).isDir()) {
+            const auto next = QFileInfo(parent).absolutePath();
+            if (next == parent) break;
+            parent = next;
+        }
+        if (QFileInfo(parent).isDir()) desired.insert(parent);
+        if (manifest.isEmpty() && info.isFile() && info.isReadable()) {
+            manifest = candidate;
+            desired.insert(candidate);
+        }
+    }
+    const auto oldPaths = m_resonanceWatcher.files() + m_resonanceWatcher.directories();
+    // QSaveFile replaces the inode, so Qt may remove the old file watch.
+    if (!manifest.isEmpty() && manifest == m_resonanceManifest && !oldPaths.contains(manifest))
+        m_resonanceDirty = true;
+    for (const auto &path : oldPaths)
+        if (!desired.contains(path)) m_resonanceWatcher.removePath(path);
+    for (const auto &path : desired)
+        if (!oldPaths.contains(path)) m_resonanceWatcher.addPath(path);
+    if (manifest.isEmpty()) {
+        m_resonanceManifest.clear();
+        m_resonanceSize = m_resonanceModified = -1;
+        m_resonanceDirty = false;
+        return;
+    }
+    const QFileInfo info(manifest);
+    const auto modified = info.lastModified().toMSecsSinceEpoch();
+    if (manifest != m_resonanceManifest || info.size() != m_resonanceSize || modified != m_resonanceModified)
+        m_resonanceDirty = true;
+    if (!m_resonanceDirty || m_libraryBusy) return;
+    m_resonanceManifest = manifest;
+    m_resonanceSize = info.size();
+    m_resonanceModified = modified;
+    m_resonanceDirty = false;
+    startLibraryImport([manifest](LibraryImportControl *control) {
+        QList<QUrl> tracks;
+        QFile file(manifest);
+        if (!file.open(QIODevice::ReadOnly)) {
+            control->collectionError = file.errorString();
+            return tracks;
+        }
+        QJsonParseError error;
+        const auto document = QJsonDocument::fromJson(file.readAll(), &error);
+        if (error.error != QJsonParseError::NoError || !document.isArray()) {
+            control->collectionError = QStringLiteral("Invalid Resonance history manifest");
+            return tracks;
+        }
+        QSet<QString> seen;
+        const QDir base(QFileInfo(manifest).absolutePath());
+        for (const auto &entry : document.array()) {
+            if (control->cancelled()) break;
+            const auto record = entry.toObject();
+            const auto path = record.value("path").toString();
+            if (path.isEmpty()) continue;
+            const QFileInfo audio(base.absoluteFilePath(path));
+            if (!audio.isFile() || !audio.isReadable()) continue;
+            const auto canonical = audio.canonicalFilePath();
+            if (canonical.isEmpty() || seen.contains(canonical)) continue;
+            static const QSet<QString> extensions{"wav","mp3","flac","ogg","opus","m4a","aac","aiff","aif","wma","alac"};
+            if (!extensions.contains(audio.suffix().toLower())) continue;
+            seen.insert(canonical);
+            const auto url = QUrl::fromLocalFile(canonical);
+            auto title = record.value("title").toString().trimmed();
+            if (title.isEmpty()) title = audio.completeBaseName();
+            control->resonanceTitles.insert(url.toString(QUrl::FullyEncoded), title);
+            tracks.append(url);
+        }
+        return tracks;
+    }, QStringLiteral("resonance-studio"));
+}
+
 void Player::scanFolder(const QUrl &folder)
 {
     if (m_libraryBusy)
@@ -1525,7 +1676,7 @@ void Player::startLibraryImport(std::function<QList<QUrl>(LibraryImportControl *
     emit libraryImportProgressChanged();
     auto promise = std::make_shared<QPromise<LibraryResult>>();
     auto *watcher = new QFutureWatcher<LibraryResult>(this);
-    connect(watcher, &QFutureWatcher<LibraryResult>::finished, this, [this, watcher, workerError] {
+    connect(watcher, &QFutureWatcher<LibraryResult>::finished, this, [this, watcher, workerError, source] {
         const auto future = watcher->future();
         auto result = future.resultCount() > 0 ? future.result() : LibraryResult{0, workerError};
         watcher->deleteLater();
@@ -1535,7 +1686,11 @@ void Player::startLibraryImport(std::function<QList<QUrl>(LibraryImportControl *
             refreshLibraryModel();
             m_error.clear();
             emit libraryChanged();
+            if (source == QStringLiteral("resonance-studio")) m_queueModel.refreshLabels();
             emit stateChanged();
+        } else if (source == QStringLiteral("resonance-studio")) {
+            // A corrupt or inaccessible external manifest must not disrupt playback.
+            qWarning() << "Resonance library import:" << result.error;
         } else {
             playlistError(result.error);
         }
@@ -1558,7 +1713,9 @@ void Player::startLibraryImport(std::function<QList<QUrl>(LibraryImportControl *
         int collecting = 0;
         if (!control->phase.compare_exchange_strong(collecting, 1)) {
             result.error = cancelError;
-        } else if (tracks.isEmpty() && !(QUrl(source).isLocalFile() && QFileInfo(QUrl(source).toLocalFile()).isDir() && QFileInfo(QUrl(source).toLocalFile()).isReadable())) {
+        } else if (!control->collectionError.isEmpty()) {
+            result.error = control->collectionError;
+        } else if (tracks.isEmpty() && source != QStringLiteral("resonance-studio") && !(QUrl(source).isLocalFile() && QFileInfo(QUrl(source).toLocalFile()).isDir() && QFileInfo(QUrl(source).toLocalFile()).isReadable())) {
             result.error = emptyError;
         } else {
             // SQLite connections belong to the thread that creates them.

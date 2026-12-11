@@ -78,6 +78,7 @@ public:
         return {};
     }
     void setLabel(Label source) { label = std::move(source); }
+    void refreshLabels() { if (rowCount() > 0) emit dataChanged(index(0,0), index(rowCount()-1,0), {TrackListModel::TitleRole, TrackListModel::TrackDataRole, Qt::DisplayRole}); }
     void setUrls(const QList<QUrl> &next) {
         const int oldSize = rowCount(), newSize = int(next.size());
         int prefix = 0;
