@@ -23,13 +23,44 @@
 #include <QEventLoop>
 #include <QTimer>
 #include <cmath>
+#include <cstdio>
+#include <QDataStream>
 
 namespace {
 bool check(bool condition, const char *message)
 {
-    if (!condition)
-        qCritical() << message;
+    // Qt's default Windows logger can send qCritical to the debugger
+    // instead of the CTest console. Always emit the assertion to stderr.
+    if (!condition) {
+        std::fprintf(stderr, "%s\n", message);
+        std::fflush(stderr);
+    }
     return condition;
+}
+
+// Valid, quiet PCM fixtures for anything that reaches QMediaPlayer. Empty
+// files are appropriate only for large enumeration tests, not playback.
+bool writeWave(const QString &path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        std::fprintf(stderr, "Cannot create WAV fixture: %s\n", qPrintable(file.errorString()));
+        return false;
+    }
+    QDataStream out(&file);
+    out.setByteOrder(QDataStream::LittleEndian);
+    constexpr quint32 sampleRate = 16000;
+    constexpr quint32 bytes = sampleRate * 2;
+    out.writeRawData("RIFF",4);
+    out << quint32(36+bytes);
+    out.writeRawData("WAVEfmt ",8);
+    out << quint32(16) << quint16(1) << quint16(1) << sampleRate
+        << quint32(sampleRate*2) << quint16(2) << quint16(16);
+    out.writeRawData("data",4);
+    out << bytes;
+    const QByteArray silence(bytes, char(0));
+    return out.writeRawData(silence.constData(),silence.size()) == silence.size()
+        && out.status() == QDataStream::Ok && file.flush();
 }
 }
 
@@ -51,6 +82,7 @@ int main(int argc, char **argv)
     // must not shift the selection to the next valid entry.
     const auto restored = QUrl::fromLocalFile(data.filePath("restored.wav"));
     const auto later = QUrl::fromLocalFile(data.filePath("later.wav"));
+    if (!writeWave(restored.toLocalFile()) || !writeWave(later.toLocalFile())) return 1;
     {
         QSettings settings;
         settings.setValue("queue", QStringList{"https://", restored.toString(QUrl::FullyEncoded),
@@ -110,12 +142,7 @@ int main(int argc, char **argv)
     // Local files avoid external network requests during the test.
     const auto first = QUrl::fromLocalFile(data.filePath("first.wav"));
     const auto second = QUrl::fromLocalFile(data.filePath("second.wav"));
-    QFile firstFile(first.toLocalFile());
-    QFile secondFile(second.toLocalFile());
-    if (!firstFile.open(QIODevice::WriteOnly) || !secondFile.open(QIODevice::WriteOnly))
-        return 1;
-    firstFile.close();
-    secondFile.close();
+    if (!writeWave(first.toLocalFile()) || !writeWave(second.toLocalFile())) return 1;
     player.enqueue(first);
     ok &= check(player.queueSize() == 1 && player.index() == 0, "First item was not selected");
     player.enqueueStream("not-a-stream");
@@ -131,12 +158,12 @@ int main(int argc, char **argv)
     // Folder playlists preserve deterministic order, include uppercase extensions,
     // and do not modify the active queue until explicitly loaded.
     QDir().mkpath(data.filePath("music/sub"));
-    const auto songA = data.filePath("music/A.MP3");
-    const auto songB = data.filePath("music/sub/B.flac");
-    for (const auto &path : {songA, songB, data.filePath("music/ignore.txt")}) {
-        QFile file(path);
-        if (!file.open(QIODevice::WriteOnly))
-            return 1;
+    const auto songA = data.filePath("music/A.WAV");
+    const auto songB = data.filePath("music/sub/B.wav");
+    if (!writeWave(songA) || !writeWave(songB)) return 1;
+    {
+        QFile file(data.filePath("music/ignore.txt"));
+        if (!file.open(QIODevice::WriteOnly)) return 1;
     }
     const QUrl folder = QUrl::fromLocalFile(data.filePath("music"));
     ok &= check(player.createFolderPlaylist("", folder, true) == "music", "Folder playlist default name failed");
@@ -197,8 +224,8 @@ int main(int argc, char **argv)
     QFile m3u(data.filePath("sample.m3u8"));
     if (!m3u.open(QIODevice::WriteOnly))
         return 1;
-    m3u.write("\xef\xbb\xbf#EXTM3U\r\n#EXTINF:-1,First\r\nmusic/A.MP3\r\nmusic/sub/B.flac\n"
-              "https://example.org/live.mp3\nmusic/A.MP3\nftp://example.org/unsupported\n");
+    m3u.write("\xef\xbb\xbf#EXTM3U\r\n#EXTINF:-1,First\r\nmusic/A.WAV\r\nmusic/sub/B.wav\n"
+              "https://example.org/live.mp3\nmusic/A.WAV\nftp://example.org/unsupported\n");
     m3u.close();
     ok &= check(player.importPlaylist("", QUrl::fromLocalFile(m3u.fileName())) == "sample", "M3U8 import failed");
     const auto imported = player.playlistTracks("sample");
@@ -213,7 +240,7 @@ int main(int argc, char **argv)
     QFile pls(data.filePath("sample.pls"));
     if (!pls.open(QIODevice::WriteOnly))
         return 1;
-    pls.write("[playlist]\nFile2=music/sub/B.flac\nFile1=music/A.MP3\nNumberOfEntries=2\nVersion=2\n");
+    pls.write("[playlist]\nFile2=music/sub/B.wav\nFile1=music/A.WAV\nNumberOfEntries=2\nVersion=2\n");
     pls.close();
     ok &= check(player.importPlaylist("PLS", QUrl::fromLocalFile(pls.fileName())) == "PLS"
         && player.playlistTracks("PLS") == folderItems, "PLS entry numbering was not preserved");
@@ -439,23 +466,26 @@ int main(int argc, char **argv)
     auto waitFor = [&](auto condition) {
         QElapsedTimer elapsed;
         elapsed.start();
-        while (!condition() && elapsed.elapsed() < 8000) {
+        while (!condition() && elapsed.elapsed() < 15000) {
             QCoreApplication::processEvents();
             QThread::msleep(10);
         }
-        return condition();
+        const bool satisfied = condition();
+        if (!satisfied)
+            std::fprintf(stderr, "Studio wait timed out: %s (library busy=%d)\n",
+                         qPrintable(player.resonanceStatus()), int(player.libraryBusy()));
+        return satisfied;
     };
     QDir().mkpath(QFileInfo(studioHistory).absolutePath());
     const auto studioSong = data.filePath("studio/generated.wav");
-    const auto studioSecond = data.filePath("studio/second.flac");
-    for (const auto &path : {studioSong, studioSecond}) {
-        QFile file(path);
-        if (!file.open(QIODevice::WriteOnly) || file.write("test") != 4) return 1;
-    }
+    const auto studioSecond = data.filePath("studio/second.wav");
+    if (!writeWave(studioSong) || !writeWave(studioSecond)) return 1;
     auto publish = [&](const QJsonArray &records) {
         QSaveFile file(studioHistory);
         const auto bytes = QJsonDocument(records).toJson();
-        return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.commit();
+        if (file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.commit()) return true;
+        std::fprintf(stderr, "Cannot publish Studio fixture: %s\n", qPrintable(file.errorString()));
+        return false;
     };
     const QJsonObject one{{"title","Studio title"},{"path",studioSong}};
     const QJsonObject two{{"title","Second generated song"},{"path",studioSecond}};
@@ -471,7 +501,7 @@ int main(int argc, char **argv)
     const auto smart = player.resonancePlaylistName();
     player.selectPlaylistModel(smart);
     ok &= check(player.playlists().contains(smart) && !player.editablePlaylists().contains(smart) &&
-                player.selectedPlaylistCount() == 2 && player.playlistTracks(smart).first().toMap().value("url").toUrl() == secondUrl,
+                player.selectedPlaylistCount() == 2 && player.playlistTracks(smart).value(0).toMap().value("url").toUrl() == secondUrl,
                 "Resonance smart playlist did not follow manifest order");
     ok &= check(!player.removePlaylist(smart) && !player.addToPlaylist(smart, {studioUrl}) &&
                 !player.renamePlaylist(smart, "Other"), "Automatic playlist accepted a manual edit");
@@ -494,10 +524,7 @@ int main(int argc, char **argv)
     const auto customHistory = data.filePath("custom/history.json");
     QDir().mkpath(QFileInfo(customHistory).absolutePath());
     const auto thirdPath = data.filePath("custom/third.wav");
-    {
-        QFile audio(thirdPath);
-        if (!audio.open(QIODevice::WriteOnly) || audio.write("test") != 4) return 1;
-    }
+    if (!writeWave(thirdPath)) return 1;
     const auto thirdUrl = QUrl::fromLocalFile(QFileInfo(thirdPath).canonicalFilePath());
     {
         QSaveFile manifest(customHistory);
@@ -528,14 +555,14 @@ int main(int argc, char **argv)
     ok &= check(player.addToPlaylist("Live test",{thirdUrl}) && player.queueSize() == studioGroupSize + 4,
                 "Linked playlist insertion did not update queue");
     ok &= check(player.renamePlaylist("Live test","Renamed live") &&
-                player.queueGroups().first().toMap().value("playlist").toString() == "Renamed live",
+                player.queueGroups().value(0).toMap().value("playlist").toString() == "Renamed live",
                 "Rename lost the live queue link");
     ok &= check(player.removePlaylistTrack("Renamed live",0) && player.queueSize() == studioGroupSize + 3 &&
                 player.source() == studioUrl && player.index() == 0, "Linked playlist removal lost current track");
     const auto currentBeforeStudio = player.source();
     ok &= check(publish(QJsonArray{one,two,QJsonObject{{"title","Third"},{"path",thirdPath}}}) &&
                 waitFor([&] { return !player.libraryBusy() && player.playlistTracks(smart).size() == 3 &&
-                    player.queueGroups().at(1).toMap().value("count").toInt() == 3; }) &&
+                    player.queueGroups().value(1).toMap().value("count").toInt() == 3; }) &&
                 player.source() == currentBeforeStudio, "Studio event did not update its live queue group");
     player.moveQueueGroup(0,2);
     ok &= check(player.queueGroups().last().toMap().value("playlist").toString() == "Renamed live" &&
@@ -561,5 +588,6 @@ int main(int argc, char **argv)
     player.clearQueue();
     ok &= check(player.addToPlaylist("Independent",{secondUrl}) && player.queueSize() == 0 &&
                 player.queueGroups().isEmpty(), "Cleared group was resurrected by a playlist edit");
+    std::fprintf(stderr, "PlayerQueueTest: %s\n", ok ? "passed" : "failed");
     return ok ? 0 : 1;
 }

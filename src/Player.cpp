@@ -1883,9 +1883,15 @@ void Player::initializeResonanceDiscovery()
     m_resonanceDebounce.setSingleShot(true);
     m_resonanceDebounce.setInterval(180);
     connect(&m_resonanceDebounce, &QTimer::timeout, this, &Player::syncResonanceLibrary);
-    connect(&m_resonanceWatcher, &QFileSystemWatcher::directoryChanged, this, [this] {
-        // Directory events detect atomic replacement even if a backend drops
-        // the old file watch without delivering fileChanged first.
+    connect(&m_resonanceWatcher, &QFileSystemWatcher::directoryChanged, this, [this](const QString &path) {
+        // Windows can report a same-size, same-timestamp atomic replacement
+        // only through its directory watch. Re-read on relevant directory
+        // notifications; identical snapshots are already a no-op in SQLite.
+        for (const auto &candidate : m_resonanceCandidates)
+            if (QFileInfo(candidate).absolutePath() == path) {
+                m_resonanceDirty = true;
+                break;
+            }
         m_resonanceDebounce.start();
     });
     connect(&m_resonanceWatcher, &QFileSystemWatcher::fileChanged, this, [this] {

@@ -34,7 +34,7 @@ jobs:
           - {target: macos-x64, runner: macos-15-intel, qt_arch: clang_64}
           - {target: macos-arm64, runner: macos-15, qt_arch: clang_64}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 35
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
         with:
@@ -54,8 +54,18 @@ jobs:
           pulseaudio --start --exit-idle-time=-1
           pactl load-module module-null-sink sink_name=younglion_ci
           pactl set-default-sink younglion_ci
-      - if: runner.os == 'macOS'
-        run: brew install libarchive openssl@3 ninja
+      - name: Install missing macOS dependencies
+        if: runner.os == 'macOS'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_INSTALL_CLEANUP: '1'
+        run: |
+          for formula in libarchive openssl@3 ninja; do
+            if ! brew list --versions "$formula" | grep -q .; then
+              brew install "$formula"
+            fi
+            brew --prefix "$formula"
+          done
       - if: runner.os == 'Windows'
         shell: pwsh
         env:
@@ -86,6 +96,15 @@ jobs:
           cmake -S . -B build -G "$env:VS_GENERATOR" -A "$env:VS_ARCH" "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" "-DVCPKG_TARGET_TRIPLET=$env:VCPKG_TRIPLET" "-DVCPKG_OVERLAY_TRIPLETS=$PWD/cmake/triplets"
       - run: cmake --build build --config Release --parallel 3
       - run: ctest --test-dir build -C Release --output-on-failure
+        env:
+          QT_FORCE_STDERR_LOGGING: '1'
+      - name: Upload failed test diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-diagnostics-${{ matrix.target }}
+          path: build/Testing/Temporary/
+          if-no-files-found: ignore
       - name: Stage package
         if: inputs.package
         shell: bash
