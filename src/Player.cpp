@@ -272,7 +272,7 @@ Player::Player(QObject *parent) : QObject(parent)
     m_queueModel.setLabel([this](const QUrl &url) { return displayLabel(url); });
     connect(this, &Player::queueChanged, this, [this] {
         m_queueDirty = true;
-        m_queueModel.setUrls(m_queue);
+        refreshQueueModel();
     });
     connect(this, &Player::playlistsChanged, this, [this] {
         selectPlaylistModel(m_selectedPlaylist);
@@ -363,7 +363,13 @@ Player::Player(QObject *parent) : QObject(parent)
             }
         }
     }
-    m_queueModel.setUrls(m_queue);
+    restoreQueueGroups(int(storedQueue.size()));
+    refreshQueueModel();
+    const auto restoredGroups = m_queueGroups;
+    QSet<QString> restoredPlaylists;
+    for (const auto &group : restoredGroups)
+        if (!group.playlist.isEmpty()) restoredPlaylists.insert(group.playlist);
+    for (const auto &name : restoredPlaylists) syncQueuedPlaylist(name);
     initializeResonanceDiscovery();
 }
 
@@ -818,6 +824,179 @@ QVariantList Player::queue() const
     return rows;
 }
 
+QVariantList Player::queueGroups() const
+{
+    QVariantList rows;
+    for (const auto &group : m_queueGroups)
+        rows.append(QVariantMap{{"playlist",group.playlist},{"name",group.playlist.isEmpty() ? tr("Individual tracks") : group.playlist},
+                                {"count",group.count},{"linked",!group.playlist.isEmpty()}});
+    return rows;
+}
+
+void Player::appendQueueGroup(const QString &playlist, int count)
+{
+    if (playlist.isEmpty()) {
+        if (count <= 0) return;
+        if (!m_queueGroups.isEmpty() && m_queueGroups.last().playlist.isEmpty()) {
+            m_queueGroups.last().count += count;
+            return;
+        }
+    }
+    m_queueGroups.append(QueueGroup{playlist,count});
+}
+
+int Player::queueGroupIndex(int row) const
+{
+    if (row < 0 || row >= m_queue.size()) return -1;
+    int end = 0;
+    for (int i = 0; i < m_queueGroups.size(); ++i) {
+        end += m_queueGroups.at(i).count;
+        if (row < end) return i;
+    }
+    return -1;
+}
+
+bool Player::canRemoveQueueTrack(int row) const
+{
+    const int group = queueGroupIndex(row);
+    return group >= 0 && m_queueGroups.at(group).playlist.isEmpty();
+}
+
+bool Player::canMoveQueueTrack(int from, int to) const
+{
+    const int group = queueGroupIndex(from);
+    return group >= 0 && group == queueGroupIndex(to) && m_queueGroups.at(group).playlist.isEmpty();
+}
+
+void Player::refreshQueueModel()
+{
+    QStringList keys;
+    QList<int> ends;
+    int end = 0;
+    for (int i = 0; i < m_queueGroups.size(); ++i) {
+        const auto &group = m_queueGroups.at(i);
+        end += group.count;
+        if (group.count == 0) continue;
+        keys.append(QString::number(i) + "|" + (group.playlist.isEmpty() ? tr("Individual tracks") : group.playlist));
+        ends.append(end);
+    }
+    m_queueModel.setUrls(m_queue);
+    m_queueModel.setGroups(keys, ends);
+}
+
+void Player::restoreQueueGroups(int storedCount)
+{
+    m_queueGroups.clear();
+    // Old releases stored only a flat queue. Invalid or partially filtered
+    // snapshots are safely treated as manual tracks, not guessed memberships.
+    if (storedCount == m_queue.size()) {
+        const auto stored = m_settings.value("queueGroups").toList();
+        qint64 sum = 0;
+        bool valid = !stored.isEmpty();
+        for (const auto &value : stored) {
+            const auto row = value.toMap();
+            bool ok = false;
+            const int count = row.value("count").toInt(&ok);
+            const auto name = row.value("playlist").toString();
+            if (!ok || count < 0 || (count == 0 && name.isEmpty()) || sum + count > storedCount) {
+                valid = false;
+                break;
+            }
+            sum += count;
+            m_queueGroups.append(QueueGroup{name,count});
+        }
+        if (valid && sum == storedCount) return;
+    }
+    m_queueGroups.clear();
+    appendQueueGroup({}, int(m_queue.size()));
+}
+
+void Player::syncQueuedPlaylist(const QString &name)
+{
+    if (name.isEmpty()) return;
+    bool linked = false;
+    for (const auto &group : m_queueGroups)
+        if (group.playlist == name) { linked = true; break; }
+    if (linked) rebuildQueueGroups(name);
+}
+
+void Player::rebuildQueueGroups(const QString &playlist, int removedGroup)
+{
+    const bool sourceExists = removedGroup >= 0 || isSmartPlaylist(playlist) || m_playlistStore.contains(playlist);
+    const auto replacement = removedGroup < 0 && sourceExists ? readPlaylist(playlist) : QList<QUrl>();
+    QList<QUrl> next;
+    next.reserve(m_queue.size());
+    QList<QueueGroup> groups;
+    groups.reserve(m_queueGroups.size());
+    int oldStart = 0, newIndex = -1, fallback = -1;
+    bool changed = false, retainedCurrent = false;
+    const bool wasPlaying = playing();
+    for (int i = 0; i < m_queueGroups.size(); ++i) {
+        const auto &group = m_queueGroups.at(i);
+        const bool target = removedGroup >= 0 ? i == removedGroup : group.playlist == playlist;
+        const bool drop = target && (removedGroup >= 0 || !sourceExists);
+        const auto previous = m_queue.mid(oldStart, group.count);
+        const auto tracks = target ? (drop ? QList<QUrl>() : replacement) : previous;
+        const int newStart = int(next.size());
+        if (target && (drop || tracks != previous)) changed = true;
+        if (m_index >= oldStart && m_index < oldStart + group.count) {
+            const int offset = m_index - oldStart;
+            if (!target) {
+                newIndex = newStart + offset;
+                retainedCurrent = true;
+            } else {
+                const auto current = previous.at(offset);
+                int occurrence = 0;
+                for (int j = 0; j < offset; ++j)
+                    if (previous.at(j) == current) ++occurrence;
+                for (int j = 0; j < tracks.size(); ++j) {
+                    if (tracks.at(j) == current && occurrence-- == 0) {
+                        newIndex = newStart + j;
+                        retainedCurrent = true;
+                        break;
+                    }
+                }
+                fallback = newStart + qMin(offset, qMax(0,int(tracks.size())-1));
+            }
+        }
+        if (!drop) groups.append(QueueGroup{group.playlist,int(tracks.size())});
+        next.append(tracks);
+        oldStart += group.count;
+    }
+    if (!changed) return;
+    // Pending crossfade indices refer to the old flattened queue. Cancel only
+    // when the queue actually changes; the active decoder/position is retained
+    // if its exact occurrence still exists.
+    cancelTransition();
+    m_queue = std::move(next);
+    m_queueGroups = std::move(groups);
+    if (retainedCurrent) {
+        m_index = newIndex;
+        m_autoAttempted = false;
+        emit stateChanged();
+    } else {
+        select(m_queue.isEmpty() ? -1 : qBound(0, fallback, int(m_queue.size())-1));
+        if (wasPlaying && m_index >= 0) play();
+    }
+    emit queueChanged();
+    save();
+}
+
+void Player::removeQueueGroup(int group)
+{
+    if (group < 0 || group >= m_queueGroups.size()) return;
+    rebuildQueueGroups({}, group);
+}
+
+void Player::unlinkQueueGroup(int group)
+{
+    if (group < 0 || group >= m_queueGroups.size() || m_queueGroups.at(group).playlist.isEmpty()) return;
+    if (m_queueGroups.at(group).count == 0) m_queueGroups.removeAt(group);
+    else m_queueGroups[group].playlist.clear();
+    emit queueChanged();
+    save();
+}
+
 void Player::enqueue(QUrl url)
 {
     enqueueMany({QVariant::fromValue(url)});
@@ -843,6 +1022,7 @@ void Player::enqueueMany(const QVariantList &urls)
     }
     m_error.clear();
     m_queue.append(accepted);
+    appendQueueGroup({}, int(accepted.size()));
     if (m_index < 0)
         select(0);
     else
@@ -905,9 +1085,10 @@ bool Player::playlistError(const QString &message)
     return false;
 }
 
-bool Player::playlistEdited()
+bool Player::playlistEdited(const QString &name)
 {
     m_error.clear();
+    syncQueuedPlaylist(name);
     emit playlistsChanged();
     emit libraryChanged(); // Retain compatibility with existing extensions.
     emit stateChanged();
@@ -950,7 +1131,7 @@ bool Player::storePlaylist(const QString &name, const QList<QUrl> &tracks, bool 
         return playlistError(tr("A playlist with this name already exists."));
     if (!m_playlistStore.store(title, tracks, overwrite, labelFor))
         return playlistError(tr("The playlist could not be saved."));
-    return playlistEdited();
+    return playlistEdited(title);
 }
 
 bool Player::savePlaylist(const QString &name)
@@ -981,7 +1162,7 @@ bool Player::addToPlaylist(const QString &name, const QVariantList &urls)
         return playlistError(tr("No supported tracks were selected."));
     if (!m_playlistStore.append(name, tracks, labelFor))
         return playlistError(tr("The playlist could not be updated."));
-    return playlistEdited();
+    return playlistEdited(name);
 }
 
 bool Player::removePlaylistTrack(const QString &name, int index)
@@ -989,7 +1170,7 @@ bool Player::removePlaylistTrack(const QString &name, int index)
     if (isSmartPlaylist(name)) return playlistError(tr("This automatic playlist is read-only."));
     if (!m_playlistStore.removeTrack(name, index))
         return playlistError(tr("Select an existing track."));
-    return playlistEdited();
+    return playlistEdited(name);
 }
 
 bool Player::movePlaylistTrack(const QString &name, int from, int to)
@@ -997,14 +1178,16 @@ bool Player::movePlaylistTrack(const QString &name, int from, int to)
     if (isSmartPlaylist(name)) return playlistError(tr("This automatic playlist is read-only."));
     if (!m_playlistStore.moveTrack(name, from, to))
         return playlistError(tr("Select a valid track position."));
-    return playlistEdited();
+    return playlistEdited(name);
 }
 
-void Player::replaceQueue(const QList<QUrl> &tracks, int index, bool startPlaying)
+void Player::replaceQueue(const QList<QUrl> &tracks, int index, bool startPlaying, const QString &playlist)
 {
     cancelTransition();
     m_media->stop();
     m_queue = tracks;
+    m_queueGroups.clear();
+    appendQueueGroup(playlist, int(tracks.size()));
     select(index);
     emit queueChanged();
     if (startPlaying)
@@ -1017,7 +1200,7 @@ bool Player::playPlaylistAt(const QString &name, int index)
     const auto tracks = readPlaylist(name);
     if (index < 0 || index >= tracks.size())
         return playlistError(tr("Select an existing track."));
-    replaceQueue(tracks, index, true);
+    replaceQueue(tracks, index, true, name);
     return true;
 }
 
@@ -1044,6 +1227,7 @@ void Player::playLibraryTrack(const QUrl &url)
         cancelTransition();
         index = m_queue.size();
         m_queue.append(url);
+        appendQueueGroup({}, 1);
         select(index);
         emit queueChanged();
         play();
@@ -1062,12 +1246,13 @@ bool Player::updatePlaylist(const QString &name)
 
 bool Player::appendPlaylist(const QString &name)
 {
+    if (!isSmartPlaylist(name) && !m_playlistStore.contains(name))
+        return playlistError(tr("Select an existing playlist."));
     const auto tracks = readPlaylist(name);
-    if (tracks.isEmpty())
-        return playlistError(tr("The selected playlist has no supported tracks."));
     m_error.clear();
     m_queue.append(tracks);
-    if (m_index < 0)
+    appendQueueGroup(name, int(tracks.size()));
+    if (m_index < 0 && !m_queue.isEmpty())
         select(0);
     emit queueChanged();
     emit stateChanged();
@@ -1077,10 +1262,10 @@ bool Player::appendPlaylist(const QString &name)
 
 bool Player::loadPlaylist(const QString &name, bool startPlaying)
 {
+    if (!isSmartPlaylist(name) && !m_playlistStore.contains(name))
+        return playlistError(tr("Select an existing playlist."));
     const auto tracks = readPlaylist(name);
-    if (tracks.isEmpty())
-        return playlistError(tr("The selected playlist has no supported tracks."));
-    replaceQueue(tracks, 0, startPlaying);
+    replaceQueue(tracks, tracks.isEmpty() ? -1 : 0, startPlaying, name);
     return true;
 }
 
@@ -1094,7 +1279,12 @@ bool Player::renamePlaylist(const QString &name, const QString &newName)
         return true;
     if (!m_playlistStore.rename(name, title))
         return playlistError(tr("The playlist could not be renamed."));
-    return playlistEdited();
+    bool linked = false;
+    for (auto &group : m_queueGroups) {
+        if (group.playlist == name) { group.playlist = title; linked = true; }
+    }
+    if (linked) { emit queueChanged(); save(); }
+    return playlistEdited(title);
 }
 
 bool Player::removePlaylist(const QString &name)
@@ -1102,7 +1292,7 @@ bool Player::removePlaylist(const QString &name)
     if (isSmartPlaylist(name)) return playlistError(tr("This automatic playlist is read-only."));
     if (!m_playlistStore.remove(name))
         return playlistError(tr("Select an existing playlist."));
-    return playlistEdited();
+    return playlistEdited(name);
 }
 
 QString Player::createFolderPlaylist(const QString &name, const QUrl &folder, bool recursive)
@@ -1814,6 +2004,7 @@ void Player::startLibraryImport(std::function<QList<QUrl>(LibraryImportControl *
             m_error.clear();
             emit libraryChanged();
             if (source == QStringLiteral("resonance-studio")) {
+                syncQueuedPlaylist(m_resonancePlaylistName);
                 m_queueModel.refreshLabels();
                 emit playlistsChanged();
                 setResonanceStatus(tr("Resonance Studio: %1 tracks, %2 unavailable, %3 invalid histories.")
@@ -1957,8 +2148,7 @@ void Player::playAt(int index)
 
 void Player::move(int from, int to)
 {
-    if (from < 0 || to < 0 || from >= m_queue.size() || to >= m_queue.size() || from == to)
-        return;
+    if (from == to || !canMoveQueueTrack(from, to)) return;
     cancelTransition();
     m_queue.move(from, to);
     if (m_index == from)
@@ -1974,11 +2164,12 @@ void Player::move(int from, int to)
 
 void Player::remove(int index)
 {
-    if (index < 0 || index >= m_queue.size())
-        return;
+    if (!canRemoveQueueTrack(index)) return;
+    const int group = queueGroupIndex(index);
     cancelTransition();
     const bool wasPlaying = playing();
     m_queue.removeAt(index);
+    if (--m_queueGroups[group].count == 0) m_queueGroups.removeAt(group);
     if (index == m_index) {
         select(m_queue.isEmpty() ? -1 : qMin(index, int(m_queue.size()) - 1));
         if (wasPlaying)
@@ -1993,7 +2184,7 @@ void Player::remove(int index)
 
 void Player::clearQueue()
 {
-    if (m_queue.isEmpty()) return;
+    if (m_queue.isEmpty() && m_queueGroups.isEmpty()) return;
     replaceQueue({}, -1, false);
     m_settings.sync();
 }
@@ -2079,6 +2270,10 @@ void Player::save()
         for (const auto &url : m_queue)
             urls.append(url.toString(QUrl::FullyEncoded));
         m_settings.setValue("queue", urls);
+        QVariantList groups;
+        for (const auto &group : m_queueGroups)
+            groups.append(QVariantMap{{"playlist",group.playlist},{"count",group.count}});
+        m_settings.setValue("queueGroups", groups);
         m_queueDirty = false;
     }
     m_settings.setValue("index", m_index);

@@ -34,3 +34,25 @@ Android document-provider folders and playlist files represented by content URIs
 ## Appearance
 
 Open **Settings → Appearance → Theme color**. Choose Gold, Blue, Teal, Green, Violet, Rose, Orange or a custom RGB color. The chosen color updates the full application palette: backgrounds, panels, neutral controls, text tints, outlines, selections, focus indicators, sliders and every bundled visualizer without restarting. Both dark and light modes derive custom palettes from neutral bases; resetting restores the original Gold color tokens. Native operating-system file and color dialogs may retain their system appearance. It is saved across sessions. **Reset** restores the original YoungLion Gold palette. The separate logo override remains available; select **Use theme color** to make the logo follow the overall accent. Third-party plugins with hardcoded colors may not follow the theme.
+
+## Live playlist groups
+
+The Resonance Studio playlist is automatic and read-only; its ordered snapshot
+is updated in the same transaction as Studio library imports. The library
+itself remains additive. Partial/invalid manifest reads preserve previously
+known playlist membership; a complete readable manifest updates membership.
+
+Play or append a playlist to link it to a distinct queue group. The flat
+playback queue remains compatible with existing transport and plugin APIs.
+Every successful playlist edit updates only linked groups of that playlist;
+Studio imports use the same mechanism. The active occurrence and decoder
+position are preserved when that occurrence survives an edit. Empty linked
+playlists remain subscribed until their group is removed or the queue cleared.
+Group links are persisted alongside the queue. Legacy flat snapshots become
+individual tracks. Rename preserves links; deleting a playlist removes its
+linked groups, not its source audio. The queue group manager can remove a
+whole group or unlink it into individual tracks. Individual linked rows are
+not independently editable until unlinked, preventing a queue-only edit from
+silently changing a saved playlist or being undone on its next synchronization.
+Manual tracks can be reordered within their own groups. No periodic playlist
+refresh or filesystem polling is used.

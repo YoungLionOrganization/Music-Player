@@ -47,6 +47,7 @@ class Player final : public QObject
     Q_PROPERTY(QAbstractItemModel* libraryModel READ libraryModel CONSTANT)
     Q_PROPERTY(QAbstractItemModel* selectedPlaylistModel READ selectedPlaylistModel CONSTANT)
     Q_PROPERTY(int queueCount READ queueSize NOTIFY queueChanged)
+    Q_PROPERTY(QVariantList queueGroups READ queueGroups NOTIFY queueChanged)
     Q_PROPERTY(int libraryCount READ libraryCount NOTIFY libraryChanged)
     Q_PROPERTY(int selectedPlaylistCount READ selectedPlaylistCount NOTIFY selectedPlaylistCountChanged)
     Q_PROPERTY(QStringList playlists READ playlists NOTIFY playlistsChanged)
@@ -90,6 +91,11 @@ public:
     explicit Player(QObject *parent = nullptr);
     ~Player() override;
     QVariantList queue() const;
+    QVariantList queueGroups() const;
+    Q_INVOKABLE void removeQueueGroup(int group);
+    Q_INVOKABLE void unlinkQueueGroup(int group);
+    Q_INVOKABLE bool canMoveQueueTrack(int from, int to) const;
+    Q_INVOKABLE bool canRemoveQueueTrack(int row) const;
     QAbstractItemModel *queueModel() { return &m_queueModel; }
     QAbstractItemModel *libraryModel() { return &m_libraryModel; }
     QAbstractItemModel *selectedPlaylistModel() { return &m_playlistModel; }
@@ -232,12 +238,18 @@ private:
     void startLibraryImport(std::function<QList<QUrl>(LibraryImportControl *)> collect, const QString &source = QStringLiteral("manual"));
     bool storeLibraryTracks(const QList<QUrl> &tracks);
     bool playlistError(const QString &message);
-    bool playlistEdited();
+    bool playlistEdited(const QString &name);
+    void appendQueueGroup(const QString &playlist, int count);
+    int queueGroupIndex(int row) const;
+    void refreshQueueModel();
+    void restoreQueueGroups(int storedCount);
+    void syncQueuedPlaylist(const QString &name);
+    void rebuildQueueGroups(const QString &playlist, int removedGroup = -1);
     int resonancePlaylistCount() const;
     QVariantList resonancePlaylistRows(int first = 0, int limit = -1) const;
     bool storePlaylist(const QString &name, const QList<QUrl> &tracks, bool overwrite, bool allowEmpty = false);
     QList<QUrl> readPlaylist(const QString &name) const;
-    void replaceQueue(const QList<QUrl> &tracks, int index, bool startPlaying);
+    void replaceQueue(const QList<QUrl> &tracks, int index, bool startPlaying, const QString &playlist = {});
     void analyze(const QAudioBuffer &buffer);
     void clearAnalysis();
     void connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap);
@@ -285,6 +297,8 @@ private:
     bool m_librarySearchIndexed = false;
     QString m_selectedPlaylist;
     QString m_resonancePlaylistName = QStringLiteral("YoungLion Resonance Studio");
+    struct QueueGroup { QString playlist; int count = 0; };
+    QList<QueueGroup> m_queueGroups;
     QList<QUrl> m_queue;
     QVariantList m_waveform;
     QVariantMap m_scopeFrame;

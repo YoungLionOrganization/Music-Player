@@ -562,6 +562,41 @@ Item {
         id: openFolder
         onAccepted: shell.player.scanFolder(selectedFolder)
     }
+    ThemeDialog {
+        id: queueGroupsDialog
+        anchors.centerIn: parent
+        title: qsTr("Queue groups")
+        width: Math.min(parent.width - 24, 480)
+        standardButtons: Dialog.Close
+        contentItem: ListView {
+            implicitHeight: Math.min(360, Math.max(60, contentHeight))
+            clip: true
+            model: shell.player.queueGroups
+            ScrollBar.vertical: ScrollBar {}
+            delegate: ItemDelegate {
+                id: queueGroupItem
+                required property var modelData
+                required property int index
+                width: ListView.view.width
+                contentItem: RowLayout {
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Label { Layout.fillWidth: true; text: queueGroupItem.modelData.name; elide: Text.ElideRight }
+                        Label { color: Constants.textSecondary; text: queueGroupItem.modelData.linked ? qsTr("Live · %1 tracks").arg(queueGroupItem.modelData.count) : qsTr("%1 tracks").arg(queueGroupItem.modelData.count) }
+                    }
+                    ToolButton {
+                        visible: queueGroupItem.modelData.linked
+                        text: qsTr("Unlink")
+                        onClicked: shell.player.unlinkQueueGroup(queueGroupItem.index)
+                    }
+                    ToolButton {
+                        text: qsTr("Remove")
+                        onClicked: shell.player.removeQueueGroup(queueGroupItem.index)
+                    }
+                }
+            }
+        }
+    }
     FileDialog {
         id: openResonanceHistory
         title: qsTr("Select Resonance Studio history.json")
@@ -1261,9 +1296,16 @@ Item {
                             text: trackCount === 1 ? qsTr("1 track") : qsTr("%1 tracks").arg(trackCount)
                             color: Constants.textSecondary
                         }
+                        ArtworkButton {
+                            visible: shell.showingQueue
+                            enabled: shell.player.queueGroups.length > 0
+                            icon.source: shell.artwork("playlist")
+                            Accessible.name: qsTr("Manage queue groups")
+                            onClicked: queueGroupsDialog.open()
+                        }
                         Button {
                             visible: shell.showingQueue
-                            enabled: shell.player.queueCount > 0
+                            enabled: shell.player.queueGroups.length > 0
                             text: qsTr("Clear queue")
                             Accessible.name: text
                             onClicked: shell.player.clearQueue()
@@ -1380,6 +1422,38 @@ Item {
                             clip: true
                             reuseItems: true
                             model: shell.browserSection === 2 ? shell.player.libraryModel : shell.player.queueModel
+                            section.property: shell.browserSection === 1 ? "queueGroup" : ""
+                            section.criteria: ViewSection.FullString
+                            section.delegate: Rectangle {
+                                id: queueSection
+                                required property string section
+                                readonly property int groupIndex: Number(section.substring(0,section.indexOf("|")))
+                                readonly property var groupData: shell.player.queueGroups[groupIndex]
+                                width: tracks.width
+                                height: 38
+                                radius: 6
+                                color: Constants.surfaceSelected
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 8
+                                    anchors.rightMargin: 8
+                                    Label {
+                                        Layout.fillWidth: true
+                                        font.weight: Font.DemiBold
+                                        text: queueSection.groupData ? queueSection.groupData.name : ""
+                                        elide: Text.ElideRight
+                                    }
+                                    Label {
+                                        color: Constants.textSecondary
+                                        text: queueSection.groupData ? (queueSection.groupData.linked ? qsTr("Live · %1").arg(queueSection.groupData.count) : String(queueSection.groupData.count)) : ""
+                                    }
+                                    ToolButton {
+                                        text: "×"
+                                        Accessible.name: qsTr("Remove queue group")
+                                        onClicked: shell.player.removeQueueGroup(queueSection.groupIndex)
+                                    }
+                                }
+                            }
                             ScrollBar.vertical: ScrollBar {}
 
                             delegate: ItemDelegate {
@@ -1468,12 +1542,12 @@ Item {
                                             id: trackMenu
                                             ThemeMenuItem {
                                                 text: qsTr("Move up")
-                                                enabled: track.index > 0
+                                                enabled: { const groups = shell.player.queueGroups; return shell.player.canMoveQueueTrack(track.index, track.index - 1) }
                                                 onTriggered: shell.player.move(track.index, track.index - 1)
                                             }
                                             ThemeMenuItem {
                                                 text: qsTr("Move down")
-                                                enabled: track.index + 1 < shell.player.queueCount
+                                                enabled: { const groups = shell.player.queueGroups; return shell.player.canMoveQueueTrack(track.index, track.index + 1) }
                                                 onTriggered: shell.player.move(track.index, track.index + 1)
                                             }
                                             ThemeMenuItem {
@@ -1481,7 +1555,7 @@ Item {
                                                 enabled: shell.player.editablePlaylists.length > 0
                                                 onTriggered: { playlistPicker.trackUrl = track.trackData.url; playlistPicker.open() }
                                             }
-                                            ThemeMenuItem { text: qsTr("Remove from queue"); onTriggered: shell.player.remove(track.index) }
+                                            ThemeMenuItem { text: qsTr("Remove from queue"); enabled: { const groups = shell.player.queueGroups; return shell.player.canRemoveQueueTrack(track.index) }; onTriggered: shell.player.remove(track.index) }
                                         }
                                     }
                                 }
@@ -1497,7 +1571,7 @@ Item {
                             Label {
                                 Layout.fillWidth: true
                                 horizontalAlignment: Text.AlignHCenter
-                                text: shell.browserSection === 1 ? qsTr("Your queue is empty")
+                                text: shell.browserSection === 1 ? (shell.player.queueGroups.length ? qsTr("Waiting for tracks in linked playlists") : qsTr("Your queue is empty"))
                                     : shell.player.libraryBusy ? qsTr("Scanning music library…")
                                     : search.text.trim() ? qsTr("No matching tracks") : qsTr("Your library is empty")
                                 font.weight: Font.DemiBold
@@ -1657,7 +1731,7 @@ Item {
                                             ThemeMenu {
                                                 id: playlistActions
                                                 ThemeMenuItem { text: qsTr("Rename…"); enabled: !shell.player.isSmartPlaylist(shell.selectedPlaylist); onTriggered: { renamePlaylistDialog.targetName = shell.selectedPlaylist; renamePlaylistDialog.open() } }
-                                                ThemeMenuItem { text: qsTr("Append to queue"); enabled: shell.player.selectedPlaylistCount > 0; onTriggered: shell.playlistResult(shell.player.appendPlaylist(shell.selectedPlaylist), qsTr("Tracks appended")) }
+                                                ThemeMenuItem { text: qsTr("Append live playlist to queue"); onTriggered: shell.playlistResult(shell.player.appendPlaylist(shell.selectedPlaylist), qsTr("Tracks appended")) }
                                                 ThemeMenuItem { text: qsTr("Export…"); enabled: shell.player.selectedPlaylistCount > 0; onTriggered: { exportPlaylistDialog.targetName = shell.selectedPlaylist; exportPlaylistDialog.open() } }
                                                 ThemeMenuItem { text: qsTr("Delete…"); enabled: !shell.player.isSmartPlaylist(shell.selectedPlaylist); onTriggered: { playlistConfirm.targetName = shell.selectedPlaylist; playlistConfirm.open() } }
                                             }

@@ -5,6 +5,7 @@
 #include <QCache>
 #include <QUrl>
 #include <functional>
+#include <algorithm>
 
 // Shared by the queue, library, and selected playlist. Only visible delegates
 // request individual rows; compatibility snapshots remain available to plugins.
@@ -63,14 +64,20 @@ private:
 class QueueTrackModel final : public QAbstractListModel {
 public:
     using Label = std::function<QString(const QUrl &)>;
+    enum { GroupRole = TrackListModel::UrlRole + 1 };
     explicit QueueTrackModel(QObject *parent = nullptr) : QAbstractListModel(parent) {}
     int rowCount(const QModelIndex &parent = {}) const override { return parent.isValid() ? 0 : int(urls.size()); }
     QHash<int,QByteArray> roleNames() const override {
-        return {{TrackListModel::TrackDataRole,"trackData"},{TrackListModel::TitleRole,"trackTitle"},{TrackListModel::UrlRole,"trackUrl"}};
+        return {{TrackListModel::TrackDataRole,"trackData"},{TrackListModel::TitleRole,"trackTitle"},{TrackListModel::UrlRole,"trackUrl"},{GroupRole,"queueGroup"}};
     }
     QVariant data(const QModelIndex &index, int role = Qt::DisplayRole) const override {
         if (!index.isValid() || index.column() != 0 || index.row() < 0 || index.row() >= urls.size()) return {};
         const auto &url = urls.at(index.row());
+        if (role == GroupRole) {
+            const auto it = std::upper_bound(groupEnds.cbegin(),groupEnds.cend(),index.row());
+            const auto group = it - groupEnds.cbegin();
+            return group < groupKeys.size() ? groupKeys.at(group) : QString();
+        }
         if (role == TrackListModel::UrlRole) return url;
         if (role == TrackListModel::TitleRole || role == Qt::DisplayRole) return label ? label(url) : url.fileName();
         if (role == TrackListModel::TrackDataRole)
@@ -79,6 +86,12 @@ public:
     }
     void setLabel(Label source) { label = std::move(source); }
     void refreshLabels() { if (rowCount() > 0) emit dataChanged(index(0,0), index(rowCount()-1,0), {TrackListModel::TitleRole, TrackListModel::TrackDataRole, Qt::DisplayRole}); }
+    void setGroups(const QStringList &keys, const QList<int> &ends) {
+        if (keys == groupKeys && ends == groupEnds) return;
+        groupKeys = keys;
+        groupEnds = ends;
+        if (rowCount() > 0) emit dataChanged(index(0,0),index(rowCount()-1,0),{GroupRole});
+    }
     void setUrls(const QList<QUrl> &next) {
         const int oldSize = rowCount(), newSize = int(next.size());
         int prefix = 0;
@@ -100,6 +113,8 @@ public:
     }
 private:
     QList<QUrl> urls;
+    QStringList groupKeys;
+    QList<int> groupEnds;
     Label label;
 };
 

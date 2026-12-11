@@ -122,7 +122,8 @@ int main(int argc, char **argv)
     ok &= check(player.loadPlaylist("Album", false) && player.queueSize() == 2 && player.index() == 0
         && !player.playing(), "Load playlist failed");
     ok &= check(player.appendPlaylist("top only") && player.queueSize() == 3, "Append playlist failed");
-    ok &= check(player.updatePlaylist("Album") && player.playlistTracks("Album").size() == 3, "Update playlist failed");
+    ok &= check(player.updatePlaylist("Album") && player.playlistTracks("Album").size() == 3 &&
+                player.queueSize() == 4 && player.queueGroups().size() == 2, "Update playlist did not synchronize its linked group");
 
     QEventLoop waitForScan;
     QString asyncName;
@@ -482,6 +483,38 @@ int main(int argc, char **argv)
             "Custom Studio history path was not persisted");
     player.setResonanceHistory(QUrl());
     ok &= check(waitFor([&] { return !player.libraryBusy() &&
-            !player.resonanceStatus().isEmpty(); }), "Reset to automatic Studio discovery failed");
+            player.playlistTracks(smart).size() == 2; }), "Reset to automatic Studio discovery failed");
+    player.clearQueue();
+    ok &= check(player.createPlaylist("Live test") && player.addToPlaylist("Live test",{studioUrl,secondUrl}) &&
+                player.appendPlaylist("Live test") && player.appendPlaylist(smart), "Unable to link multiple playlists");
+    player.enqueue(thirdUrl);
+    const int studioGroupSize = player.playlistTracks(smart).size();
+    ok &= check(player.queueSize() == studioGroupSize + 3 && player.queueGroups().size() == 3 &&
+                player.index() == 0 && player.source() == studioUrl, "Queue grouping failed");
+    ok &= check(player.movePlaylistTrack("Live test",0,1) && player.index() == 1 &&
+                player.source() == studioUrl && player.queueSize() == studioGroupSize + 3,
+                "Reordering a live playlist interrupted or lost the current track");
+    ok &= check(player.addToPlaylist("Live test",{thirdUrl}) && player.queueSize() == studioGroupSize + 4,
+                "Linked playlist insertion did not update queue");
+    ok &= check(player.renamePlaylist("Live test","Renamed live") &&
+                player.queueGroups().first().toMap().value("playlist").toString() == "Renamed live",
+                "Rename lost the live queue link");
+    ok &= check(player.removePlaylistTrack("Renamed live",0) && player.queueSize() == studioGroupSize + 3 &&
+                player.source() == studioUrl && player.index() == 0, "Linked playlist removal lost current track");
+    const auto currentBeforeStudio = player.source();
+    ok &= check(publish(QJsonArray{one,two,QJsonObject{{"title","Third"},{"path",thirdPath}}}) &&
+                waitFor([&] { return !player.libraryBusy() && player.playlistTracks(smart).size() == 3 &&
+                    player.queueGroups().at(1).toMap().value("count").toInt() == 3; }) &&
+                player.source() == currentBeforeStudio, "Studio event did not update its live queue group");
+    player.removeQueueGroup(1);
+    ok &= check(player.queueGroups().size() == 2 && player.queueSize() == 3,
+                "Removing a queue group modified unrelated groups");
+    player.clearQueue();
+    ok &= check(player.appendPlaylist("Independent") && player.queueSize() == 0 && player.queueGroups().size() == 1 &&
+                player.addToPlaylist("Independent",{studioUrl}) && player.queueSize() == 1,
+                "An empty linked playlist did not receive new tracks");
+    player.clearQueue();
+    ok &= check(player.addToPlaylist("Independent",{secondUrl}) && player.queueSize() == 0 &&
+                player.queueGroups().isEmpty(), "Cleared group was resurrected by a playlist edit");
     return ok ? 0 : 1;
 }
