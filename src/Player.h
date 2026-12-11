@@ -30,6 +30,8 @@ struct LibraryImportControl {
     QHash<QString,QVariantMap> providerTags;
     QHash<QString,QString> resonanceTitles;
     QString collectionError;
+    int resonanceSkipped = 0;
+    int resonanceInvalid = 0;
     bool cancelled() const { return phase.load() == 3; }
     void cancel() {
         int expected = phase.load();
@@ -52,6 +54,7 @@ class Player final : public QObject
     Q_PROPERTY(bool playlistBusy READ playlistBusy NOTIFY playlistBusyChanged)
     Q_PROPERTY(QVariantList library READ library NOTIFY libraryChanged)
     Q_PROPERTY(bool libraryBusy READ libraryBusy NOTIFY libraryBusyChanged)
+    Q_PROPERTY(QString resonanceStatus READ resonanceStatus NOTIFY resonanceStatusChanged)
     Q_PROPERTY(bool metadataIndexing READ metadataIndexing NOTIFY metadataIndexingChanged)
     Q_PROPERTY(QString metadataIndexStatus READ metadataIndexStatus NOTIFY metadataIndexingChanged)
     Q_PROPERTY(QString libraryImportStatus READ libraryImportStatus NOTIFY libraryImportProgressChanged)
@@ -157,6 +160,9 @@ public:
     Q_INVOKABLE QString importPlaylist(const QString &name, const QUrl &file);
     Q_INVOKABLE bool exportPlaylist(const QString &name, const QUrl &file);
     Q_INVOKABLE void scanFolder(const QUrl &folder);
+    QString resonanceStatus() const { return m_resonanceStatus; }
+    Q_INVOKABLE void setResonanceHistory(const QUrl &file);
+    Q_INVOKABLE void refreshResonanceHistory();
     Q_INVOKABLE void scanDeviceMusic();
     Q_INVOKABLE void requestTrackMetadata(const QUrl &url);
     bool metadataIndexing() const { return m_metadataIndexing; }
@@ -187,6 +193,7 @@ signals:
     void queueChanged();
     void libraryChanged();
     void libraryBusyChanged();
+    void resonanceStatusChanged();
     void libraryImportProgressChanged();
     void libraryScanFinished(bool success);
     void trackMetadataReady(const QUrl &url, const QVariantMap &metadata);
@@ -207,6 +214,8 @@ private:
     void select(int index);
     void refreshLibrary();
     void initializeResonanceDiscovery();
+    void rebuildResonanceCandidates();
+    void setResonanceStatus(const QString &status);
     void syncResonanceLibrary();
     QString resonanceTitle(const QUrl &url) const;
     QString displayLabel(const QUrl &url) const;
@@ -297,8 +306,8 @@ private:
     QFileSystemWatcher m_resonanceWatcher;
     QTimer m_resonanceDebounce;
     QStringList m_resonanceCandidates;
-    QString m_resonanceManifest;
-    qint64 m_resonanceSize = -1, m_resonanceModified = -1;
+    QHash<QString,QPair<qint64,qint64>> m_resonanceFingerprints;
+    QString m_resonanceStatus;
     bool m_resonanceDirty = false;
     bool m_queueDirty = true;
 };

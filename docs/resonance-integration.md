@@ -30,3 +30,25 @@ No mobile cross-app compatibility is claimed.
 The queue's Clear queue action stops playback, cancels transitions, clears
 selection and persists the empty queue. The library and saved playlists are
 not modified.
+
+## Discovery and troubleshooting
+
+The player checks the native application-data sibling, Qt generic data/config
+locations, XDG and Windows app-data roots, and the real home directory when
+exposed by a packaged environment. Current and historical Studio names are
+supported; all readable matching manifests are combined instead of allowing an
+empty manifest to shadow another one. The Library displays a Studio import
+status, including unreadable audio and invalid histories. Use its Studio menu
+to select a custom history.json, refresh on demand, or restore automatic
+discovery. The custom path persists and takes priority over the environment
+variable. Only file events, application activation and explicit refresh
+trigger rechecks. The Studio is not modified.
+
+Flatpak permits read-only access to the native Studio data directory; audio
+stored elsewhere still requires read access to its actual directory. Strict
+Snap confinement can block hidden host paths even when the home plug is
+connected. Use a permitted shared location or a native installation; selecting
+a manifest does not grant access to every file referenced by it.
+
+Library playback now queries only the requested track: it selects an existing
+queue entry or appends that single track. It never expands the whole library.

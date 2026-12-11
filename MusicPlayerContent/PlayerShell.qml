@@ -563,6 +563,13 @@ Item {
         onAccepted: shell.player.scanFolder(selectedFolder)
     }
     FileDialog {
+        id: openResonanceHistory
+        title: qsTr("Select Resonance Studio history.json")
+        fileMode: FileDialog.OpenFile
+        nameFilters: [qsTr("JSON files (*.json)"), qsTr("All files (*)")]
+        onAccepted: shell.player.setResonanceHistory(selectedFile)
+    }
+    FileDialog {
         id: openManifest
         nameFilters: [qsTr("Plugin manifest (*.json)")]
         onAccepted: shell.plugins.loadManifest(selectedFile)
@@ -1293,6 +1300,33 @@ Item {
                             icon.source: shell.artwork("folder-open")
                             Accessible.name: text
                             onClicked: openFolder.open()
+                        }
+                    }
+
+                    RowLayout {
+                        visible: shell.browserSection === 2 && !shell.settingsOpen &&
+                                 Qt.platform.os !== "android" && Qt.platform.os !== "ios"
+                        Layout.fillWidth: true
+                        Label {
+                            text: shell.player.resonanceStatus
+                            color: Constants.textSecondary
+                            Layout.fillWidth: true
+                            elide: Text.ElideRight
+                            ToolTip.visible: hovered
+                            ToolTip.text: text
+                            HoverHandler { id: resonanceHover }
+                            readonly property bool hovered: resonanceHover.hovered
+                        }
+                        ArtworkButton {
+                            icon.source: shell.artwork("more-horizontal")
+                            Accessible.name: qsTr("Resonance Studio integration")
+                            onClicked: resonanceMenu.open()
+                            ThemeMenu {
+                                id: resonanceMenu
+                                ThemeMenuItem { text: qsTr("Select Studio history…"); onTriggered: openResonanceHistory.open() }
+                                ThemeMenuItem { text: qsTr("Refresh Studio history"); onTriggered: shell.player.refreshResonanceHistory() }
+                                ThemeMenuItem { text: qsTr("Use automatic discovery"); onTriggered: shell.player.setResonanceHistory("") }
+                            }
                         }
                     }
 

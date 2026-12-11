@@ -452,5 +452,29 @@ int main(int argc, char **argv)
     ok &= check(player.addLibraryTracks({studioUrl}) &&
                 player.trackMetadata(studioUrl).value("title").toString() == "Studio title",
                 "Manual import overwrote Studio title");
+    const auto customHistory = data.filePath("custom/history.json");
+    QDir().mkpath(QFileInfo(customHistory).absolutePath());
+    const auto thirdPath = data.filePath("custom/third.wav");
+    {
+        QFile audio(thirdPath);
+        if (!audio.open(QIODevice::WriteOnly) || audio.write("test") != 4) return 1;
+    }
+    const auto thirdUrl = QUrl::fromLocalFile(QFileInfo(thirdPath).canonicalFilePath());
+    {
+        QSaveFile manifest(customHistory);
+        const auto bytes = QJsonDocument(QJsonArray{QJsonObject{{"title","Custom location"},
+            {"path",thirdUrl.toString(QUrl::FullyEncoded)}}}).toJson();
+        if (!manifest.open(QIODevice::WriteOnly) || manifest.write(bytes) != bytes.size() || !manifest.commit()) return 1;
+    }
+    player.setResonanceHistory(QUrl::fromLocalFile(customHistory));
+    ok &= check(waitFor([&] { return !player.libraryBusy() &&
+            player.trackMetadata(thirdUrl).value("title").toString() == "Custom location"; }),
+            "Custom Studio history path or file URL was not imported");
+    ok &= check(persisted.value("resonance/history").toString() == customHistory ||
+            (persisted.sync(), persisted.value("resonance/history").toString() == customHistory),
+            "Custom Studio history path was not persisted");
+    player.setResonanceHistory(QUrl());
+    ok &= check(waitFor([&] { return !player.libraryBusy() &&
+            !player.resonanceStatus().isEmpty(); }), "Reset to automatic Studio discovery failed");
     return ok ? 0 : 1;
 }

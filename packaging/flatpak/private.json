@@ -12,6 +12,8 @@
     "--socket=pulseaudio",
     "--device=dri",
     "--filesystem=xdg-music:ro",
+    "--filesystem=xdg-data/YoungLion/Resonance Studio:ro",
+    "--filesystem=xdg-data/YoungLion/YoungLion Resonance Studio:ro",
     "--talk-name=org.freedesktop.Notifications",
     "--own-name=org.mpris.MediaPlayer2.*"
   ],

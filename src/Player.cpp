@@ -1473,33 +1473,104 @@ QString Player::displayLabel(const QUrl &url) const
     return title.isEmpty() ? labelFor(url) : title;
 }
 
+void Player::setResonanceStatus(const QString &status)
+{
+    if (m_resonanceStatus == status) return;
+    m_resonanceStatus = status;
+    emit resonanceStatusChanged();
+}
+
+void Player::rebuildResonanceCandidates()
+{
+    m_resonanceCandidates.clear();
+    const auto add = [this](const QString &path) {
+        if (path.isEmpty()) return;
+        const auto absolute = QDir::cleanPath(QFileInfo(path).absoluteFilePath());
+        if (!m_resonanceCandidates.contains(absolute)) m_resonanceCandidates.append(absolute);
+    };
+    const auto configured = m_settings.value("resonance/history").toString();
+    const auto override = configured.isEmpty() ? qEnvironmentVariable("YOUNGLION_RESONANCE_HISTORY") : configured;
+    if (!override.isEmpty()) {
+        add(override);
+        return;
+    }
+#if !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS)
+    if (QStandardPaths::isTestModeEnabled()) return;
+    // Qt app data paths differ by platform and package confinement. Include
+    // former application names as well as the current native Studio name.
+    const QStringList names{"Resonance Studio", "YoungLion Resonance Studio",
+                            "ResonanceStudio", "resonance-studio"};
+    const auto own = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    if (!own.isEmpty())
+        for (const auto &name : names)
+            add(QDir(QFileInfo(own).absolutePath()).filePath(name + "/history.json"));
+
+    QStringList roots = QStandardPaths::standardLocations(QStandardPaths::GenericDataLocation);
+    roots += QStandardPaths::standardLocations(QStandardPaths::GenericConfigLocation);
+    const auto addRoot = [&roots](const QString &root) {
+        if (!root.isEmpty() && !roots.contains(root)) roots.append(root);
+    };
+    addRoot(qEnvironmentVariable("XDG_DATA_HOME"));
+    addRoot(qEnvironmentVariable("XDG_CONFIG_HOME"));
+    addRoot(qEnvironmentVariable("APPDATA"));
+    addRoot(qEnvironmentVariable("LOCALAPPDATA"));
+    for (const auto &home : QStringList{QDir::homePath(), qEnvironmentVariable("HOME"),
+                                       qEnvironmentVariable("SNAP_REAL_HOME")}) {
+        if (home.isEmpty()) continue;
+        const QDir dir(home);
+#ifdef Q_OS_WIN
+        addRoot(dir.filePath("AppData/Roaming"));
+        addRoot(dir.filePath("AppData/Local"));
+#elif defined(Q_OS_MACOS)
+        addRoot(dir.filePath("Library/Application Support"));
+#else
+        addRoot(dir.filePath(".local/share"));
+        addRoot(dir.filePath(".config"));
+        // Flatpak's XDG_DATA_HOME is private; the permitted host path is separate.
+        addRoot(dir.filePath(".var/app/xyz.younglion.resonancestudio/data"));
+        addRoot(dir.filePath(".var/app/xyz.younglion.resonance-studio/data"));
+#endif
+    }
+    for (const auto &root : roots) {
+        if (root.isEmpty()) continue;
+        for (const auto &name : names) {
+            add(QDir(root).filePath("YoungLion/" + name + "/history.json"));
+            add(QDir(root).filePath(name + "/history.json"));
+        }
+    }
+#endif
+}
+
+void Player::setResonanceHistory(const QUrl &file)
+{
+    if (!file.isEmpty() && (!file.isLocalFile() || !QFileInfo(file.toLocalFile()).isFile())) {
+        setResonanceStatus(tr("Select a readable local Resonance history.json file."));
+        return;
+    }
+    if (file.isEmpty()) m_settings.remove("resonance/history");
+    else m_settings.setValue("resonance/history", QFileInfo(file.toLocalFile()).absoluteFilePath());
+    m_settings.sync();
+    refreshResonanceHistory();
+}
+
+void Player::refreshResonanceHistory()
+{
+    if (!m_libraryDb.isOpen()) return;
+    rebuildResonanceCandidates();
+    m_resonanceDirty = true;
+    m_resonanceDebounce.start();
+}
+
 void Player::initializeResonanceDiscovery()
 {
     if (!m_libraryDb.isOpen()) return;
-    const auto override = qEnvironmentVariable("YOUNGLION_RESONANCE_HISTORY");
-    if (!override.isEmpty()) {
-        m_resonanceCandidates.append(QFileInfo(override).absoluteFilePath());
-    } else {
-#if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
-        // Other applications' private storage cannot be read on mobile.
-        return;
-#else
-        if (QStandardPaths::isTestModeEnabled()) return;
-        // AppDataLocation on Windows is roaming; GenericDataLocation can be local.
-        // The sibling application path preserves Qt's platform-specific layout.
-        const auto own = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
-        if (!own.isEmpty())
-            m_resonanceCandidates.append(QDir(QFileInfo(own).absolutePath()).filePath("Resonance Studio/history.json"));
-        for (const auto &root : QStandardPaths::standardLocations(QStandardPaths::GenericDataLocation))
-            if (!root.isEmpty())
-                m_resonanceCandidates.append(QDir(root).filePath("YoungLion/Resonance Studio/history.json"));
-        m_resonanceCandidates.removeDuplicates();
-#endif
-    }
+    rebuildResonanceCandidates();
     m_resonanceDebounce.setSingleShot(true);
     m_resonanceDebounce.setInterval(180);
     connect(&m_resonanceDebounce, &QTimer::timeout, this, &Player::syncResonanceLibrary);
     connect(&m_resonanceWatcher, &QFileSystemWatcher::directoryChanged, this, [this] {
+        // Directory events detect atomic replacement even if a backend drops
+        // the old file watch without delivering fileChanged first.
         m_resonanceDebounce.start();
     });
     connect(&m_resonanceWatcher, &QFileSystemWatcher::fileChanged, this, [this] {
@@ -1509,86 +1580,96 @@ void Player::initializeResonanceDiscovery()
     connect(this, &Player::libraryBusyChanged, this, [this] {
         if (!m_libraryBusy && m_resonanceDirty) m_resonanceDebounce.start();
     });
-    // Initial discovery only; there is no recurring timer or filesystem walk.
+    // An application foreground event can reveal a newly accessible mount or
+    // a filesystem watcher lost during suspension. This is not a polling loop.
+    if (auto *gui = qobject_cast<QGuiApplication *>(QCoreApplication::instance()))
+        connect(gui, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
+            if (state == Qt::ApplicationActive) m_resonanceDebounce.start();
+        });
     QTimer::singleShot(0, this, &Player::syncResonanceLibrary);
 }
 
 void Player::syncResonanceLibrary()
 {
-    QString manifest;
+    QStringList manifests;
     QSet<QString> desired;
+    QHash<QString,QPair<qint64,qint64>> fingerprints;
     for (const auto &candidate : m_resonanceCandidates) {
         const QFileInfo info(candidate);
-        // Watch the nearest existing ancestor to discover a newly installed or
-        // first-run Studio. Never create directories in another application's data.
         auto parent = info.absolutePath();
         while (!QFileInfo(parent).isDir()) {
             const auto next = QFileInfo(parent).absolutePath();
             if (next == parent) break;
             parent = next;
         }
-        if (QFileInfo(parent).isDir()) desired.insert(parent);
-        if (manifest.isEmpty() && info.isFile() && info.isReadable()) {
-            manifest = candidate;
+        if (QFileInfo(parent).isDir() && !QDir(parent).isRoot()) desired.insert(parent);
+        if (info.isFile() && info.isReadable()) {
+            manifests.append(candidate);
             desired.insert(candidate);
+            fingerprints.insert(candidate, qMakePair(info.size(), info.lastModified().toMSecsSinceEpoch()));
         }
     }
     const auto oldPaths = m_resonanceWatcher.files() + m_resonanceWatcher.directories();
-    // QSaveFile replaces the inode, so Qt may remove the old file watch.
-    if (!manifest.isEmpty() && manifest == m_resonanceManifest && !oldPaths.contains(manifest))
-        m_resonanceDirty = true;
+    for (const auto &manifest : manifests)
+        if (!oldPaths.contains(manifest)) m_resonanceDirty = true;
     for (const auto &path : oldPaths)
         if (!desired.contains(path)) m_resonanceWatcher.removePath(path);
     for (const auto &path : desired)
-        if (!oldPaths.contains(path)) m_resonanceWatcher.addPath(path);
-    if (manifest.isEmpty()) {
-        m_resonanceManifest.clear();
-        m_resonanceSize = m_resonanceModified = -1;
+        if (!oldPaths.contains(path) && !m_resonanceWatcher.addPath(path))
+            qDebug() << "Unable to watch Resonance path:" << path;
+    if (manifests.isEmpty()) {
+        m_resonanceFingerprints.clear();
         m_resonanceDirty = false;
+        setResonanceStatus(tr("Resonance Studio history not found or inaccessible."));
         return;
     }
-    const QFileInfo info(manifest);
-    const auto modified = info.lastModified().toMSecsSinceEpoch();
-    if (manifest != m_resonanceManifest || info.size() != m_resonanceSize || modified != m_resonanceModified)
-        m_resonanceDirty = true;
+    if (fingerprints != m_resonanceFingerprints) m_resonanceDirty = true;
     if (!m_resonanceDirty || m_libraryBusy) return;
-    m_resonanceManifest = manifest;
-    m_resonanceSize = info.size();
-    m_resonanceModified = modified;
+    m_resonanceFingerprints = fingerprints;
     m_resonanceDirty = false;
-    startLibraryImport([manifest](LibraryImportControl *control) {
+    setResonanceStatus(tr("Reading Resonance Studio history…"));
+    startLibraryImport([manifests](LibraryImportControl *control) {
         QList<QUrl> tracks;
-        QFile file(manifest);
-        if (!file.open(QIODevice::ReadOnly)) {
-            control->collectionError = file.errorString();
-            return tracks;
-        }
-        QJsonParseError error;
-        const auto document = QJsonDocument::fromJson(file.readAll(), &error);
-        if (error.error != QJsonParseError::NoError || !document.isArray()) {
-            control->collectionError = QStringLiteral("Invalid Resonance history manifest");
-            return tracks;
-        }
         QSet<QString> seen;
-        const QDir base(QFileInfo(manifest).absolutePath());
-        for (const auto &entry : document.array()) {
+        int readable = 0;
+        for (const auto &manifest : manifests) {
             if (control->cancelled()) break;
-            const auto record = entry.toObject();
-            const auto path = record.value("path").toString();
-            if (path.isEmpty()) continue;
-            const QFileInfo audio(base.absoluteFilePath(path));
-            if (!audio.isFile() || !audio.isReadable()) continue;
-            const auto canonical = audio.canonicalFilePath();
-            if (canonical.isEmpty() || seen.contains(canonical)) continue;
-            static const QSet<QString> extensions{"wav","mp3","flac","ogg","opus","m4a","aac","aiff","aif","wma","alac"};
-            if (!extensions.contains(audio.suffix().toLower())) continue;
-            seen.insert(canonical);
-            const auto url = QUrl::fromLocalFile(canonical);
-            auto title = record.value("title").toString().trimmed();
-            if (title.isEmpty()) title = audio.completeBaseName();
-            control->resonanceTitles.insert(url.toString(QUrl::FullyEncoded), title);
-            tracks.append(url);
+            QFile file(manifest);
+            QJsonParseError error;
+            const auto document = file.open(QIODevice::ReadOnly)
+                ? QJsonDocument::fromJson(file.readAll(), &error) : QJsonDocument();
+            if (!document.isArray()) {
+                ++control->resonanceInvalid;
+                continue;
+            }
+            ++readable;
+            const QDir base(QFileInfo(manifest).absolutePath());
+            for (const auto &entry : document.array()) {
+                if (control->cancelled()) break;
+                const auto record = entry.toObject();
+                auto path = record.value("path").toString();
+                if (path.isEmpty()) { ++control->resonanceSkipped; continue; }
+                if (path.startsWith("file:", Qt::CaseInsensitive)) path = QUrl(path).toLocalFile();
+                if (path.startsWith("~/")) path = QDir::home().filePath(path.mid(2));
+                if (path.isEmpty()) { ++control->resonanceSkipped; continue; }
+                const QFileInfo audio(base.absoluteFilePath(path));
+                static const QSet<QString> extensions{"wav","mp3","flac","ogg","opus","m4a","aac","aiff","aif","wma","alac","mp4"};
+                if (!audio.isFile() || !audio.isReadable() || !extensions.contains(audio.suffix().toLower())) {
+                    ++control->resonanceSkipped;
+                    continue;
+                }
+                const auto canonical = audio.canonicalFilePath();
+                if (canonical.isEmpty()) { ++control->resonanceSkipped; continue; }
+                if (seen.contains(canonical)) continue;
+                seen.insert(canonical);
+                const auto url = QUrl::fromLocalFile(canonical);
+                auto title = record.value("title").toString().trimmed();
+                if (title.isEmpty()) title = audio.completeBaseName();
+                control->resonanceTitles.insert(url.toString(QUrl::FullyEncoded), title);
+                tracks.append(url);
+            }
         }
+        if (!readable) control->collectionError = QStringLiteral("No readable Resonance history manifest");
         return tracks;
     }, QStringLiteral("resonance-studio"));
 }
@@ -1682,7 +1763,7 @@ void Player::startLibraryImport(std::function<QList<QUrl>(LibraryImportControl *
     emit libraryImportProgressChanged();
     auto promise = std::make_shared<QPromise<LibraryResult>>();
     auto *watcher = new QFutureWatcher<LibraryResult>(this);
-    connect(watcher, &QFutureWatcher<LibraryResult>::finished, this, [this, watcher, workerError, source] {
+    connect(watcher, &QFutureWatcher<LibraryResult>::finished, this, [this, watcher, workerError, source, control] {
         const auto future = watcher->future();
         auto result = future.resultCount() > 0 ? future.result() : LibraryResult{0, workerError};
         watcher->deleteLater();
@@ -1692,11 +1773,16 @@ void Player::startLibraryImport(std::function<QList<QUrl>(LibraryImportControl *
             refreshLibraryModel();
             m_error.clear();
             emit libraryChanged();
-            if (source == QStringLiteral("resonance-studio")) m_queueModel.refreshLabels();
+            if (source == QStringLiteral("resonance-studio")) {
+                m_queueModel.refreshLabels();
+                setResonanceStatus(tr("Resonance Studio: %1 tracks, %2 unavailable, %3 invalid histories.")
+                    .arg(control->found.load()).arg(control->resonanceSkipped).arg(control->resonanceInvalid));
+            }
             emit stateChanged();
         } else if (source == QStringLiteral("resonance-studio")) {
             // A corrupt or inaccessible external manifest must not disrupt playback.
             qWarning() << "Resonance library import:" << result.error;
+            setResonanceStatus(tr("Resonance Studio import failed: %1").arg(result.error));
         } else {
             playlistError(result.error);
         }
