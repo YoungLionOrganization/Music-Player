@@ -2,6 +2,7 @@
 
 #include <QAudioBufferOutput>
 #include <QAudioOutput>
+#include <QMediaDevices>
 #include <QElapsedTimer>
 #include <QMediaPlayer>
 #include <QSettings>
@@ -256,6 +257,7 @@ private:
     void analyze(const QAudioBuffer &buffer);
     void clearAnalysis();
     void connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap);
+    void syncSystemAudioOutput();
     int nextIndex() const;
     bool beginTransition(int index, bool automatic);
     void startIncoming();
@@ -267,6 +269,7 @@ private:
     void applyTransitionGains();
     QMediaPlayer *otherMedia() { return m_media == &m_deckA ? &m_deckB : &m_deckA; }
     QAudioOutput *otherAudio() { return m_audio == &m_outputA ? &m_outputB : &m_outputA; }
+    QMediaDevices m_mediaDevices;
     QAudioOutput m_outputA, m_outputB;
     QAudioBufferOutput m_tapA, m_tapB;
     QMediaPlayer m_deckA, m_deckB;

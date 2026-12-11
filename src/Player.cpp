@@ -5,6 +5,7 @@
 #include "ArtworkCache.h"
 
 #include <QAudioBuffer>
+#include <QAudioDevice>
 #include <QCoreApplication>
 #include <QGuiApplication>
 #include <QDir>
@@ -249,8 +250,14 @@ Java_xyz_younglion_musicplayer_AudioDocuments_reportScanProgress(JNIEnv *, jclas
 }
 #endif
 
-Player::Player(QObject *parent) : QObject(parent)
+Player::Player(QObject *parent)
+    : QObject(parent), m_mediaDevices(this), m_outputA(this), m_outputB(this)
 {
+    // A default-constructed QAudioOutput resolves the current default device,
+    // but does not bind its device property to later system default changes.
+    connect(&m_mediaDevices, &QMediaDevices::audioOutputsChanged,
+            this, &Player::syncSystemAudioOutput);
+    syncSystemAudioOutput();
     m_deckA.setAudioOutput(&m_outputA);
     m_deckB.setAudioOutput(&m_outputB);
     m_deckA.setAudioBufferOutput(&m_tapA);
@@ -280,7 +287,10 @@ Player::Player(QObject *parent) : QObject(parent)
     connect(qApp, &QCoreApplication::aboutToQuit, this, [this] { save(); m_settings.sync(); });
     if (auto *gui = qobject_cast<QGuiApplication *>(QCoreApplication::instance())) {
         connect(gui, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
-            if (state != Qt::ApplicationActive) {
+            if (state == Qt::ApplicationActive) {
+                // Some platforms suspend device notifications in background.
+                syncSystemAudioOutput();
+            } else {
                 save();
                 m_settings.sync();
             }
@@ -383,6 +393,22 @@ Player::~Player()
     m_tapB.disconnect(this);
     m_deckA.stop();
     m_deckB.stop();
+}
+
+void Player::syncSystemAudioOutput()
+{
+    const auto device = QMediaDevices::defaultAudioOutput();
+    // During unplug/reconnect there may be no output temporarily. Let the
+    // backend handle that gap; the next device event will bind both decks.
+    if (device.isNull()) return;
+
+    // Switch only the output route, never the media source, position, volume,
+    // active deck or queue. Both decks must follow the same system default
+    // so an incoming crossfade cannot play through the previous device.
+    for (auto *output : {&m_outputA, &m_outputB}) {
+        if (output->device().id() != device.id())
+            output->setDevice(device);
+    }
 }
 
 void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)

@@ -4,6 +4,8 @@
 #include "ArtworkCache.h"
 
 #include <QCoreApplication>
+#include <QAudioDevice>
+#include <QMediaDevices>
 #include <QDebug>
 #include <QDir>
 #include <QFile>
@@ -63,6 +65,35 @@ int main(int argc, char **argv)
     Player player;
     bool ok = check(player.queueSize() == 2 && player.index() == 0 && player.source() == restored,
                     "Filtering saved URLs shifted the restored selection");
+    // Both media decks must use the default route. Simulate an output-change
+    // notification after assigning an alternate device when hardware permits.
+    const auto outputs = player.findChildren<QAudioOutput *>(QString(), Qt::FindDirectChildrenOnly);
+    auto *devices = player.findChild<QMediaDevices *>(QString(), Qt::FindDirectChildrenOnly);
+    ok &= check(outputs.size() == 2 && devices, "Audio routing does not monitor both playback decks");
+    const auto defaultDevice = QMediaDevices::defaultAudioOutput();
+    if (outputs.size() == 2 && devices && !defaultDevice.isNull()) {
+        const auto currentSource = player.source();
+        const auto currentIndex = player.index();
+        const auto currentQueue = player.queue();
+        const auto volume = player.volume();
+        const auto firstVolume = outputs.at(0)->volume();
+        const auto secondVolume = outputs.at(1)->volume();
+        for (auto *output : outputs)
+            ok &= check(output->device().id() == defaultDevice.id(), "Initial audio output is not the system default");
+        for (const auto &candidate : QMediaDevices::audioOutputs()) {
+            if (candidate.id() == defaultDevice.id()) continue;
+            for (auto *output : outputs) output->setDevice(candidate);
+            break;
+        }
+        ok &= check(QMetaObject::invokeMethod(devices, "audioOutputsChanged", Qt::DirectConnection),
+                    "Unable to deliver system audio output notification");
+        for (auto *output : outputs)
+            ok &= check(output->device().id() == defaultDevice.id(), "Audio output event did not restore the default route");
+        ok &= check(player.source() == currentSource && player.index() == currentIndex &&
+                    player.queue() == currentQueue && player.volume() == volume &&
+                    outputs.at(0)->volume() == firstVolume && outputs.at(1)->volume() == secondVolume,
+                    "Audio routing changed playback state or volume");
+    }
     ok &= check(player.playlists().contains("Legacy empty") && player.playlistTracks("Legacy migration").size() == 2, "Legacy playlist migration lost entries or duplicates");
     player.remove(1);
     player.remove(0);
