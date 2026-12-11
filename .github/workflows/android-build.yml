@@ -94,6 +94,15 @@ jobs:
         run: |
           apk=$(find build -type f -name '*-release-unsigned.apk' -print -quit)
           test -n "$apk"
+          # Verify the packaged manifest uses launcher resources, not the
+          # monochrome notification icon. Verify adaptive resource variants.
+          aapt="$ANDROID_HOME/build-tools/35.0.0/aapt2"
+          "$aapt" dump badging "$apk" > "$RUNNER_TEMP/apk-badging.txt"
+          grep -q 'launchable-activity:' "$RUNNER_TEMP/apk-badging.txt"
+          "$aapt" dump resources "$apk" > "$RUNNER_TEMP/apk-resources.txt"
+          for resource in mipmap/ic_launcher mipmap/ic_launcher_round drawable/ic_launcher_foreground drawable/ic_launcher_monochrome; do
+            grep -q "$resource" "$RUNNER_TEMP/apk-resources.txt"
+          done
       - name: Sign and verify APK
         if: ${{ !inputs.validate_only }}
         shell: bash

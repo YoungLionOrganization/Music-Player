@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="48dp" android:height="48dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#181A20" android:pathData="M26,2 H82 Q106,2 106,26 V82 Q106,106 82,106 H26 Q2,106 2,82 V26 Q2,2 26,2 Z"/>
+    <group android:scaleX="0.075" android:scaleY="0.075" android:translateX="7.65" android:translateY="4.6">
+        <path android:pathData="M293 561C318 387 455 252 618 252S918 387 943 561" android:strokeColor="#E7BD55" android:strokeWidth="49" android:strokeLineCap="round" android:fillColor="#00000000"/>
+        <path android:pathData="M339 524C350 524 359 530 354 544C336 598 336 734 354 766C360 778 351 790 338 790H310C255 790 212 747 212 695V627C212 573 259 530 315 526ZM305 546H319V777H305Z" android:fillColor="#E7BD55" android:fillType="evenOdd"/>
+        <group android:scaleX="-1" android:translateX="1236">
+            <path android:pathData="M339 524C350 524 359 530 354 544C336 598 336 734 354 766C360 778 351 790 338 790H310C255 790 212 747 212 695V627C212 573 259 530 315 526ZM305 546H319V777H305Z" android:fillColor="#E7BD55" android:fillType="evenOdd"/>
+        </group>
+        <path android:pathData="M410 420L544 370L618 412L692 370L826 420L758 447L820 473Q867 526 886 604L819 579L870 637V698Q869 737 847 774L802 705V790L712 871V824L618 927L518 824V871L431 790V705L386 774Q363 736 363 698V637L416 579L349 604Q367 526 415 473L478 447Z M459 546L521 479L618 526L714 479L776 546L749 601L771 654L716 702L713 737L688 767L628 741V708L676 671Q683 661 671 661H564Q552 661 560 671L607 708V741L548 767L521 737L518 702L463 654L486 601Z M551 783L618 758L682 783L618 857Z" android:fillColor="#E7BD55" android:fillType="evenOdd"/>
+        <path android:pathData="M493 556L579 574L592 641L560 603L518 589ZM743 556L657 574L644 641L676 603L718 589Z" android:fillColor="#E7BD55"/>
+        <path android:pathData="M565 954Q565 927 590 938L672 987Q693 1002 672 1018L590 1066Q565 1079 565 1053Z" android:fillColor="#E7BD55"/>
+    </group>
+</vector>
