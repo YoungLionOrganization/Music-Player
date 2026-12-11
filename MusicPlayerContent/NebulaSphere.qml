@@ -14,7 +14,8 @@ Canvas {
     property int slowFrames: 0
     property real paintCost: 0
     property int measuredFrames: 0
-    readonly property int requestedDetail: Constants.reduceMotion || extent < 270 ? 2 : extent < 520 ? 3 : 4
+    readonly property int requestedDetail: Constants.reduceMotion || extent < 270 ? 2
+        : Constants.mobileVisualBudget ? (extent < 520 ? 2 : 3) : extent < 520 ? 3 : 4
     readonly property int detailLevel: Math.max(2, requestedDetail - qualityPenalty)
     readonly property bool highDetail: detailLevel >= 3
     readonly property var mesh: createMesh(detailLevel)
@@ -23,7 +24,7 @@ Canvas {
     readonly property int edgeCount: mesh.edges.length
     readonly property int faceCount: mesh.faceCount
     readonly property var dust: createDust(particleCount)
-    readonly property int renderInterval: Constants.reduceMotion ? 50 : 33
+    readonly property int renderInterval: Constants.scopeFrameInterval
     readonly property int lightBuckets: 8
     // Keep the whole shell luminous in dark themes; use saturated ink
     // rather than white highlights on a light background.
@@ -32,8 +33,8 @@ Canvas {
         Constants.isDark ? Constants.white : Constants.spectrumBase, Constants.isDark ? 0.28 : 0.12)
     readonly property bool plotActive: inputActive && visible && Window.window !== null
         && Window.window.visible && Window.window.visibility !== Window.Minimized
-        && Qt.application.state !== Qt.ApplicationSuspended
-        && Qt.application.state !== Qt.ApplicationHidden
+        && (Constants.mobileVisualBudget ? Qt.application.state === Qt.ApplicationActive
+            : Qt.application.state !== Qt.ApplicationSuspended && Qt.application.state !== Qt.ApplicationHidden)
     property var targets: new Float32Array(32)
     property var levels: new Float32Array(32)
     property real targetEnergy: 0

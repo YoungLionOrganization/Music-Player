@@ -1196,8 +1196,8 @@ Item {
                             readonly property bool stageActive: visible && visualScene.visible && shell.player.index >= 0
                             readonly property bool analysisActive: stageActive && !preferences.lowPowerMode && Window.window !== null
                                 && Window.window.visible && Window.window.visibility !== Window.Minimized
-                                && Qt.application.state !== Qt.ApplicationSuspended
-                                && Qt.application.state !== Qt.ApplicationHidden
+                                && (Constants.mobileVisualBudget ? Qt.application.state === Qt.ApplicationActive
+                                    : Qt.application.state !== Qt.ApplicationSuspended && Qt.application.state !== Qt.ApplicationHidden)
                             Binding {
                                 target: shell.player
                                 property: "visualizationActive"
@@ -1260,7 +1260,7 @@ Item {
                                     z: selected ? 1 : 0
                                     opacity: selected ? 1 : 0
                                     Behavior on opacity {
-                                        enabled: Constants.smoothVisuals && visualStack.stageActive && !preferences.lowPowerMode
+                                        enabled: Constants.smoothVisuals && !Constants.mobileVisualBudget && visualStack.stageActive && !preferences.lowPowerMode
                                         NumberAnimation { duration: Constants.visualFadeDuration; easing.type: Easing.InOutCubic }
                                     }
                                     active: visualStack.stageActive && !preferences.lowPowerMode && (selected || opacity > 0.001)

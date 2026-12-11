@@ -31,8 +31,8 @@ Canvas {
     property bool pendingAudio: false
     readonly property bool plotActive: inputActive && visible && Window.window !== null
                                        && Window.window.visible && Window.window.visibility !== Window.Minimized
-                                       && Qt.application.state !== Qt.ApplicationSuspended
-                                       && Qt.application.state !== Qt.ApplicationHidden
+                                       && (Constants.mobileVisualBudget ? Qt.application.state === Qt.ApplicationActive
+            : Qt.application.state !== Qt.ApplicationSuspended && Qt.application.state !== Qt.ApplicationHidden)
 
     onModeChanged: {
         resetOrbit()

@@ -40,8 +40,13 @@ AndroidMediaSession::AndroidMediaSession(Player &player)
     currentPlayer = &m_player;
     const auto context = QNativeInterface::QAndroidApplication::context();
     QJniObject::callStaticMethod<void>(javaClass, "install", "(Landroid/content/Context;)V", context.object());
-    connect(&player, &Player::stateChanged, this, [this] { publish(true); });
-    connect(&player, &Player::queueChanged, this, [this] { publish(true); });
+    // Several Player signals can describe one logical change. Batch them
+    // once per event-loop turn before crossing JNI and the Android looper.
+    m_publishTimer.setSingleShot(true);
+    m_publishTimer.setInterval(0);
+    connect(&m_publishTimer, &QTimer::timeout, this, [this] { publish(true); });
+    connect(&player, &Player::stateChanged, this, &AndroidMediaSession::schedulePublish);
+    connect(&player, &Player::queueChanged, this, &AndroidMediaSession::schedulePublish);
     connect(&player, &Player::positionChanged, this, [this] { publish(); });
     if (auto *gui = qobject_cast<QGuiApplication *>(QCoreApplication::instance())) {
         connect(gui, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
@@ -60,23 +65,46 @@ AndroidMediaSession::~AndroidMediaSession()
     QJniObject::callStaticMethod<void>(javaClass, "close", "()V");
 }
 
+void AndroidMediaSession::schedulePublish()
+{
+    if (!m_publishTimer.isActive()) m_publishTimer.start();
+}
+
 void AndroidMediaSession::publish(bool force)
 {
     const qint64 position = m_player.position();
     const qint64 duration = m_player.duration();
-    if (!force && m_lastDuration == duration && m_lastUpdate.isValid()
-        && m_lastUpdate.elapsed() < 1000 && qAbs(position - m_lastPosition) < 1000) {
-        return;
-    }
+    const int state = m_player.playing() ? 3 : m_player.paused() ? 2 : 1;
+    const bool hasTrack = m_player.index() >= 0;
+    const bool seekable = m_player.seekable();
+    const bool previous = m_player.index() > 0 || seekable;
+    const bool next = m_player.canGoNext();
+    // Android extrapolates playback position from its monotonic clock. A
+    // normal tick doesn't need a JNI call; a seek or state change still does.
+    const qint64 elapsed = m_lastUpdate.isValid() ? m_lastUpdate.elapsed() : 0;
+    const qint64 predicted = m_lastPosition + (m_lastState == 3 ? elapsed : 0);
+    const bool controlsChanged = state != m_lastState || duration != m_lastDuration ||
+        hasTrack != m_lastHasTrack || seekable != m_lastSeekable ||
+        previous != m_lastPrevious || next != m_lastNext;
+    const bool positionChanged = qAbs(position - predicted) >= 1000;
+    if (!force && m_lastUpdate.isValid() && !controlsChanged && !positionChanged &&
+        (state != 3 || elapsed < 5000)) return;
 
+    const auto title = (force || controlsChanged || !m_lastUpdate.isValid()) ? m_player.title() : m_lastTitle;
+    if (m_lastUpdate.isValid() && !controlsChanged && !positionChanged && title == m_lastTitle &&
+        (state != 3 || elapsed < 5000)) return;
+    m_lastTitle = title;
+    m_lastState = state;
+    m_lastHasTrack = hasTrack;
+    m_lastSeekable = seekable;
+    m_lastPrevious = previous;
+    m_lastNext = next;
     m_lastPosition = position;
     m_lastDuration = duration;
     m_lastUpdate.start();
 
-    const auto title = QJniObject::fromString(m_player.title());
-    const jint state = m_player.playing() ? 3 : m_player.paused() ? 2 : 1;
+    const auto javaTitle = QJniObject::fromString(title);
     QJniObject::callStaticMethod<void>(javaClass, "update", "(Ljava/lang/String;IJJZZZZ)V",
-        title.object(), state, jlong(position), jlong(duration), jboolean(m_player.index() >= 0),
-        jboolean(m_player.seekable()), jboolean(m_player.index() > 0 || m_player.seekable()),
-        jboolean(m_player.canGoNext()));
+        javaTitle.object(), jint(state), jlong(position), jlong(duration), jboolean(hasTrack),
+        jboolean(seekable), jboolean(previous), jboolean(next));
 }

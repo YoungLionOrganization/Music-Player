@@ -2,6 +2,8 @@
 
 #include <QElapsedTimer>
 #include <QObject>
+#include <QTimer>
+#include <QString>
 
 class Player;
 
@@ -13,9 +15,17 @@ public:
 
 private:
     void publish(bool force = false);
+    void schedulePublish();
 
     Player &m_player;
     QElapsedTimer m_lastUpdate;
     qint64 m_lastPosition = 0;
     qint64 m_lastDuration = 0;
+    QTimer m_publishTimer;
+    QString m_lastTitle;
+    int m_lastState = -1;
+    bool m_lastHasTrack = false;
+    bool m_lastSeekable = false;
+    bool m_lastPrevious = false;
+    bool m_lastNext = false;
 };

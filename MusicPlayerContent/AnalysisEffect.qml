@@ -16,8 +16,8 @@ Item {
     readonly property int paletteLevels: 64
     readonly property bool activePlot: inputActive && visible && Window.window !== null
         && Window.window.visible && Window.window.visibility !== Window.Minimized
-        && Qt.application.state !== Qt.ApplicationSuspended
-        && Qt.application.state !== Qt.ApplicationHidden
+        && (Constants.mobileVisualBudget ? Qt.application.state === Qt.ApplicationActive
+            : Qt.application.state !== Qt.ApplicationSuspended && Qt.application.state !== Qt.ApplicationHidden)
     property var history: []
     property int historyHead: 0
     property int historyCount: 0

@@ -9,6 +9,7 @@
 #include <QTimer>
 #include <QFileSystemWatcher>
 #include <QSet>
+#include <QVector>
 #include "TrackTransition.h"
 #include <QSqlDatabase>
 #include <QVariantList>
@@ -313,6 +314,9 @@ private:
     QElapsedTimer m_scopePublishClock;
     qint64 m_scopeSequence = 0;
     int m_scopeChannels = 0, m_scopeRate = 0;
+    int m_spectrumWindowSize = 0, m_spectrumRate = 0;
+    QVector<float> m_spectrumWindow;
+    double m_spectrumCoefficients[32] = {};
     younglion::Spectrogram m_spectrogram;
     QVariantMap m_spectrogramFrame, m_stereoFrame;
     int m_liveAnalysisMode = 0;

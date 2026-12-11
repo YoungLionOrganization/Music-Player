@@ -33,3 +33,14 @@ Record elapsed time and playback glitches for each run; do not compare synthetic
 ## Known boundaries
 
 The source reconciliation is deliberately conservative: legacy imports are pinned, missing inaccessible subtrees are retained, and remote/SAF/MediaStore removals are not inferred. Metadata inspection and explicit local indexing use one asynchronous Qt media load at a time. Local indexing skips unchanged fingerprinted tracks, supports cancellation, and uses bounded keyset iteration. MediaStore tags are read in the import worker without decoding every audio file. SAF-only bulk metadata and provider revision handling remain incomplete. Artwork cache uses scaled JPEGs (384 px, 32 MiB/512 files target) and oldest-write eviction; provider revision tracking and true read-based LRU are follow-up items. Cross-provider deduplication only merges new scans with an exact official MediaStore URI identity and retains the first discovered URI; existing duplicates, unmapped providers, and permission failover require further work. The Android lifecycle changes must be verified on physical devices.
+
+## Mobile render and session budget
+
+Android uses a 30 FPS animation target (20 FPS for scope/nebula), bounds
+Nebula mesh detail, avoids simultaneous visualizer layers during switches and
+suspends visualizer collection when the activity is not active. Desktop
+rendering keeps its existing budget. The media session batches redundant
+signals and uses Android's playback position extrapolation, with immediate
+updates on material state changes and seeks. Spectrum window coefficients
+are cached by frame length and sample rate. These are code-level savings;
+measure on real hardware using the protocol above before claiming gains.

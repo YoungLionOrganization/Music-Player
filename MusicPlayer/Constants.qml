@@ -129,7 +129,9 @@ QtObject {
     }
     readonly property bool smoothVisuals: visualSmoothing && !reduceMotion
     readonly property int visualFadeDuration: smoothVisuals ? Math.max(0, Math.min(1200, visualTransitionMs)) : 0
-    readonly property int visualFrameInterval: reduceMotion ? 50 : 16
+    readonly property bool mobileVisualBudget: Qt.platform.os === "android" || Qt.platform.os === "ios"
+    readonly property int visualFrameInterval: reduceMotion ? 50 : mobileVisualBudget ? 33 : 16
+    readonly property int scopeFrameInterval: reduceMotion || mobileVisualBudget ? 50 : 33
     readonly property int visualHoldMs: smoothVisuals ? Math.min(350, Math.max(50, Math.round(visualReleaseMs * 0.7))) : 0
     function visualStep(current: real, target: real, dt: real): real {
         if (!smoothVisuals)

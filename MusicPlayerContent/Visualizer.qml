@@ -21,15 +21,15 @@ Canvas {
     property var observedScope: ({})
     property var currentCache: createScopeCache()
     property var previousCache: createScopeCache()
-    readonly property int scopeFrameInterval: Constants.reduceMotion ? 50 : 33
+    readonly property int scopeFrameInterval: Constants.scopeFrameInterval
     property real scopeOpacity: 0
     property real targetOpacity: 0
     property bool moving: false
     property double lastTick: 0
     readonly property bool plotActive: inputActive && visible && Window.window !== null
                                        && Window.window.visible && Window.window.visibility !== Window.Minimized
-                                       && Qt.application.state !== Qt.ApplicationSuspended
-                                       && Qt.application.state !== Qt.ApplicationHidden
+                                       && (Constants.mobileVisualBudget ? Qt.application.state === Qt.ApplicationActive
+            : Qt.application.state !== Qt.ApplicationSuspended && Qt.application.state !== Qt.ApplicationHidden)
 
     function updatePlot() {
         if (plotActive)

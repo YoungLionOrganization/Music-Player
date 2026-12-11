@@ -612,6 +612,11 @@ void Player::tickTransition()
 void Player::cancelTransition()
 {
     const bool was=transitioning();
+    if (!was && otherMedia()->source().isEmpty() && otherMedia()->playbackState()==QMediaPlayer::StoppedState) {
+        if (otherAudio()->volume()!=0) otherAudio()->setVolume(0);
+        if (std::abs(m_audio->volume()-m_masterVolume)>0.00001) m_audio->setVolume(m_masterVolume);
+        return;
+    }
     ++m_transitionSerial;
     m_transitionTimer.stop();
     m_pendingIndex=-1; m_fading=false; m_fadeOut=false; m_incomingStarted=false;
@@ -1307,14 +1312,11 @@ void Player::playLibraryTrack(const QUrl &url)
     // the requested track. A cleared queue therefore stays a single-track queue.
     int index = m_queue.indexOf(url);
     if (index < 0) {
-        cancelTransition();
         index = m_queue.size();
         m_queue.append(url);
         appendQueueGroup({}, 1);
-        select(index);
         emit queueChanged();
-        play();
-        save();
+        playAt(index);
     } else {
         playAt(index);
     }
@@ -2564,14 +2566,25 @@ void Player::analyze(const QAudioBuffer &buffer)
             emit audioChanged(); // Waterfall rows must not be lost.
         return;
     }
-    const double pi = std::acos(-1.0);
+    if (m_spectrumWindowSize != frames || m_spectrumRate != format.sampleRate()) {
+        const double pi = std::acos(-1.0);
+        m_spectrumWindowSize = frames;
+        m_spectrumRate = format.sampleRate();
+        m_spectrumWindow.resize(frames);
+        for (int frame = 0; frame < frames; ++frame)
+            m_spectrumWindow[frame] = float(0.5 - 0.5 * std::cos(2 * pi * frame / (frames - 1)));
+        const double top = qMin(16000.0, format.sampleRate() * 0.45);
+        for (int band = 0; band < 32; ++band) {
+            const double frequency = 40 * std::pow(top / 40, band / 31.0);
+            m_spectrumCoefficients[band] = 2 * std::cos(2 * pi * frequency / format.sampleRate());
+        }
+    }
     for (int frame = 0; frame < frames; ++frame)
-        mono[frame] *= 0.5 - 0.5 * std::cos(2 * pi * frame / (frames - 1));
+        mono[frame] *= m_spectrumWindow.at(frame);
     m_spectrum.clear();
-    const double top = qMin(16000.0, format.sampleRate() * 0.45);
+    m_spectrum.reserve(32);
     for (int band = 0; band < 32; ++band) {
-        const double frequency = 40 * std::pow(top / 40, band / 31.0);
-        const double coefficient = 2 * std::cos(2 * pi * frequency / format.sampleRate());
+        const double coefficient = m_spectrumCoefficients[band];
         double previous = 0;
         double older = 0;
         for (const float value : mono) {
