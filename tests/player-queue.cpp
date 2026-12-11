@@ -8,6 +8,12 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QSaveFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QElapsedTimer>
+#include <QThread>
 #include <QGuiApplication>
 #include <QSettings>
 #include <QStandardPaths>
@@ -52,6 +58,8 @@ int main(int argc, char **argv)
         settings.setValue("playlists", QVariantMap{{"Legacy migration", QStringList{restored.toString(QUrl::FullyEncoded), restored.toString(QUrl::FullyEncoded), "https://"}}, {"Legacy empty", QStringList{}}});
         settings.sync();
     }
+    const auto studioHistory = data.filePath("studio/history.json");
+    qputenv("YOUNGLION_RESONANCE_HISTORY", studioHistory.toUtf8());
     Player player;
     bool ok = check(player.queueSize() == 2 && player.index() == 0 && player.source() == restored,
                     "Filtering saved URLs shifted the restored selection");
@@ -386,5 +394,52 @@ int main(int argc, char **argv)
     persisted.sync();
     ok &= check(persisted.value("queue").toStringList().size() == player.queueSize(),
                 "Large queue checkpoint lost entries");
+    int clearNotifications = 0;
+    QObject::connect(&player, &Player::queueChanged, &player, [&] { ++clearNotifications; });
+    player.clearQueue();
+    player.clearQueue();
+    persisted.sync();
+    ok &= check(player.queueSize() == 0 && player.queueModel()->rowCount() == 0 &&
+                player.index() == -1 && player.source().isEmpty() && !player.playing() &&
+                !player.transitioning() && clearNotifications == 1 &&
+                persisted.value("queue").toStringList().isEmpty() &&
+                player.playlists().contains("Large playlist"), "Clear queue failed or affected saved playlists");
+    auto waitFor = [&](auto condition) {
+        QElapsedTimer elapsed;
+        elapsed.start();
+        while (!condition() && elapsed.elapsed() < 8000) {
+            QCoreApplication::processEvents();
+            QThread::msleep(10);
+        }
+        return condition();
+    };
+    QDir().mkpath(QFileInfo(studioHistory).absolutePath());
+    const auto studioSong = data.filePath("studio/generated.wav");
+    const auto studioSecond = data.filePath("studio/second.flac");
+    for (const auto &path : {studioSong, studioSecond}) {
+        QFile file(path);
+        if (!file.open(QIODevice::WriteOnly) || file.write("test") != 4) return 1;
+    }
+    auto publish = [&](const QJsonArray &records) {
+        QSaveFile file(studioHistory);
+        const auto bytes = QJsonDocument(records).toJson();
+        return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.commit();
+    };
+    const QJsonObject one{{"title","Studio title"},{"path",studioSong}};
+    const QJsonObject two{{"title","Second generated song"},{"path",studioSecond}};
+    const auto studioUrl = QUrl::fromLocalFile(QFileInfo(studioSong).canonicalFilePath());
+    const auto secondUrl = QUrl::fromLocalFile(QFileInfo(studioSecond).canonicalFilePath());
+    const auto beforeStudio = player.libraryCount();
+    ok &= check(publish(QJsonArray{one}) && waitFor([&] {
+        return !player.libraryBusy() && player.trackMetadata(studioUrl).value("title").toString() == "Studio title";
+    }), "First Studio history was not discovered");
+    ok &= check(publish(QJsonArray{two,one,one}) && waitFor([&] {
+        return !player.libraryBusy() && player.trackMetadata(secondUrl).value("title").toString() == "Second generated song";
+    }), "Atomic Studio history replacement was not detected");
+    ok &= check(player.libraryCount() == beforeStudio + 2 && player.queueSize() == 0,
+                "Studio import duplicated tracks or modified queue");
+    ok &= check(player.addLibraryTracks({studioUrl}) &&
+                player.trackMetadata(studioUrl).value("title").toString() == "Studio title",
+                "Manual import overwrote Studio title");
     return ok ? 0 : 1;
 }

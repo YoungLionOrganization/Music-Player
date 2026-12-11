@@ -6,6 +6,8 @@
 #include <QMediaPlayer>
 #include <QSettings>
 #include <QTimer>
+#include <QFileSystemWatcher>
+#include <QSet>
 #include "TrackTransition.h"
 #include <QSqlDatabase>
 #include <QVariantList>
@@ -26,6 +28,8 @@ struct LibraryImportControl {
     std::atomic<int> processed{0};
     // Used only by the import worker; discarded with its control object.
     QHash<QString,QVariantMap> providerTags;
+    QHash<QString,QString> resonanceTitles;
+    QString collectionError;
     bool cancelled() const { return phase.load() == 3; }
     void cancel() {
         int expected = phase.load();
@@ -167,6 +171,7 @@ public:
     Q_INVOKABLE void playAt(int index);
     Q_INVOKABLE void move(int from, int to);
     Q_INVOKABLE void remove(int index);
+    Q_INVOKABLE void clearQueue();
     Q_INVOKABLE void toggle();
     Q_INVOKABLE void play();
     Q_INVOKABLE void pause();
@@ -201,6 +206,10 @@ signals:
 private:
     void select(int index);
     void refreshLibrary();
+    void initializeResonanceDiscovery();
+    void syncResonanceLibrary();
+    QString resonanceTitle(const QUrl &url) const;
+    QString displayLabel(const QUrl &url) const;
     void refreshLibraryModel();
     void finishMetadataProbe(bool success);
     void nextMetadataProbe();
@@ -285,5 +294,11 @@ private:
     bool m_libraryBusy = false;
     std::shared_ptr<LibraryImportControl> m_importControl;
     QTimer m_importProgressTimer;
+    QFileSystemWatcher m_resonanceWatcher;
+    QTimer m_resonanceDebounce;
+    QStringList m_resonanceCandidates;
+    QString m_resonanceManifest;
+    qint64 m_resonanceSize = -1, m_resonanceModified = -1;
+    bool m_resonanceDirty = false;
     bool m_queueDirty = true;
 };
