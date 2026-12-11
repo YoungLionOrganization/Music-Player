@@ -36,6 +36,20 @@ int main()
             previous=gain;
         }
     }
+    check(smoothGainProgress(0)==0 && smoothGainProgress(1)==1 &&
+          smoothGainProgress(0.001)<0.000004 &&
+          1-smoothGainProgress(0.999)<0.000004, "Envelope endpoints are not smooth");
+    for (const auto mode:{TransitionMode::Fade,TransitionMode::Crossfade,TransitionMode::Mix}) {
+        auto current=masterGains(transitionGains(mode,0),1);
+        for (int i=1;i<=1000;++i) {
+            const auto target=masterGains(transitionGains(mode,i/1000.0),1);
+            const double intermediate=outgoingFirst(current,target)
+                ? target.outgoing+current.incoming : current.outgoing+target.incoming;
+            check(intermediate<=1+1e-9,"Separate output writes can momentarily clip");
+            current=target;
+        }
+    }
+    check(!outgoingFirst({0.1,0.8},{0.8,0.1}),"Reverse gain change must attenuate incoming first");
     auto mid=transitionGains(TransitionMode::Fade,0.5);
     check(mid.outgoing==0 && mid.incoming==0,"Fade midpoint is not silent");
     check(transitionGains(TransitionMode::Off,0).incoming==1,"Off mode");

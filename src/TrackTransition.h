@@ -5,12 +5,26 @@
 namespace younglion {
 enum class TransitionMode { Off=0, Fade=1, Crossfade=2, Mix=3 };
 struct TransitionGains { double outgoing, incoming; };
+// A zero-slope envelope at both endpoints avoids sudden gain changes at
+// track boundaries while preserving each transition's mixing law.
+inline double smoothGainProgress(double progress)
+{
+    const double t = std::clamp(progress, 0.0, 1.0);
+    return t*t*(3.0-2.0*t);
+}
+// When outputs are written separately, attenuate first. Raising the incoming
+// output first can briefly exceed the calculated sum/headroom.
+inline bool outgoingFirst(TransitionGains current, TransitionGains target)
+{
+    return target.outgoing < current.outgoing || target.incoming >= current.incoming;
+}
 inline TransitionGains transitionGains(TransitionMode mode, double progress)
 {
-    const double t=std::clamp(progress,0.0,1.0);
+    const double raw=std::clamp(progress,0.0,1.0);
+    const double t=smoothGainProgress(raw);
     switch(mode) {
     case TransitionMode::Fade:
-        return {std::max(0.0,1.0-2.0*t),std::max(0.0,2.0*t-1.0)};
+        return {1.0-smoothGainProgress(2.0*raw),smoothGainProgress(2.0*raw-1.0)};
     case TransitionMode::Crossfade: return {1.0-t,t};
     case TransitionMode::Mix:
         if(t==0) return {1,0};

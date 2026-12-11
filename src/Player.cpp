@@ -272,7 +272,8 @@ Player::Player(QObject *parent)
     m_transitionDuration = qBound(500,m_settings.value("transition/duration",5000).toInt(),12000);
     m_autoTransitions = m_settings.value("transition/automatic",true).toBool();
     m_manualTransitions = m_settings.value("transition/manual",true).toBool();
-    m_transitionTimer.setInterval(20);
+    m_transitionTimer.setTimerType(Qt::PreciseTimer);
+    m_transitionTimer.setInterval(10);
     connect(&m_transitionTimer,&QTimer::timeout,this,&Player::tickTransition);
     connectDeck(&m_deckA,&m_tapA);
     connectDeck(&m_deckB,&m_tapB);
@@ -418,7 +419,8 @@ void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
         if (media!=m_media) {
             // Some multimedia backends do not expose decoded PCM taps.
             // A progressing, playing incoming deck is an alternate readiness signal.
-            if (m_pendingIndex>=0 && m_incomingStarted && media->position()>0
+            if (m_pendingIndex>=0 && m_pendingIndex<m_queue.size() && m_incomingStarted &&
+                media->source()==m_queue.at(m_pendingIndex) && media->position()>0
                 && media->playbackState()==QMediaPlayer::PlayingState)
                 activateIncoming();
             return;
@@ -470,14 +472,20 @@ void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
         }
         if (status!=QMediaPlayer::EndOfMedia) return;
         if (m_pendingIndex>=0) return; // incoming deck owns the next entry
+        if (m_fading) {
+            // The incoming track ended early. Never briefly restore the
+            // retired deck to full gain before selecting the next source.
+            otherAudio()->setVolume(0);
+        }
         cancelTransition();
         if (m_repeat==2) playAt(m_index);
         else next();
     });
     connect(tap,&QAudioBufferOutput::audioBufferReceived,this,[this,media](const QAudioBuffer &buffer) {
         if (m_transitionGuard) return;
-        if (media!=m_media && m_pendingIndex>=0 && m_incomingStarted && buffer.isValid()
-            && media->playbackState()==QMediaPlayer::PlayingState)
+        if (media!=m_media && m_pendingIndex>=0 && m_pendingIndex<m_queue.size() &&
+            m_incomingStarted && media->source()==m_queue.at(m_pendingIndex) &&
+            buffer.isValid() && media->playbackState()==QMediaPlayer::PlayingState)
             activateIncoming();
         if (media==m_media) analyze(buffer);
     });
@@ -537,13 +545,13 @@ void Player::activateIncoming()
     auto *incoming=otherMedia();
     auto *output=otherAudio();
     if (!m_fadeOut)
-        m_fadeLength=int(qBound(qint64(250),duration()-position(),qint64(m_fadeLength)));
+        m_fadeLength=int(qBound(qint64(40),duration()-position(),qint64(m_fadeLength)));
     // A short incoming track must reach its intended gain before it ends,
     // especially when the user selects it during a long manual transition.
     if (incoming->duration()>0) {
         const qint64 remaining=qMax(qint64(0),incoming->duration()-incoming->position());
         const qint64 limit=m_fadeOut ? 2*qMin(remaining,qint64(m_fadeLength)) : remaining;
-        m_fadeLength=int(qBound(qint64(250),limit,qint64(m_fadeLength)));
+        m_fadeLength=int(qBound(qint64(40),limit,qint64(m_fadeLength)));
     }
     m_index=m_pendingIndex;
     m_pendingIndex=-1;
@@ -565,12 +573,20 @@ void Player::applyTransitionGains()
 {
     if (!transitioning()) { m_audio->setVolume(m_masterVolume); return; }
     const auto gains=younglion::masterGains(younglion::transitionGains(younglion::TransitionMode(m_transitionMode),m_progress),m_masterVolume);
-    if (m_fading) {
-        m_audio->setVolume(gains.incoming);
-        otherAudio()->setVolume(gains.outgoing);
+    auto *outgoing = m_fading ? otherAudio() : m_audio;
+    auto *incoming = m_fading ? m_audio : otherAudio();
+    const younglion::TransitionGains target{gains.outgoing, m_fading ? gains.incoming : 0.0};
+    const younglion::TransitionGains current{outgoing->volume(),incoming->volume()};
+    const auto apply = [](QAudioOutput *output,double gain) {
+        // Avoid redundant backend volume commands at identical endpoints.
+        if (std::abs(output->volume()-gain)>0.00001) output->setVolume(gain);
+    };
+    if (younglion::outgoingFirst(current,target)) {
+        apply(outgoing,target.outgoing);
+        apply(incoming,target.incoming);
     } else {
-        m_audio->setVolume(gains.outgoing);
-        otherAudio()->setVolume(0);
+        apply(incoming,target.incoming);
+        apply(outgoing,target.outgoing);
     }
 }
 
@@ -612,8 +628,18 @@ void Player::cancelTransition()
 void Player::fallbackTransition()
 {
     const int index=m_pendingIndex;
-    cancelTransition();
-    if (index>=0 && index<m_queue.size()) { select(index); play(); }
+    // Do not restore the outgoing deck to full volume immediately before
+    // stopping it (e.g. after a failed sequential fade).
+    if (index>=0 && index<m_queue.size()) {
+        m_audio->setVolume(0);
+        m_transitionGuard=true;
+        m_media->stop();
+        m_transitionGuard=false;
+        select(index);
+        play();
+    } else {
+        cancelTransition();
+    }
 }
 
 void Player::maybeTransition()
