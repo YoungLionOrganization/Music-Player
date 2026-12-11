@@ -386,5 +386,15 @@ int main(int argc, char **argv)
     persisted.sync();
     ok &= check(persisted.value("queue").toStringList().size() == player.queueSize(),
                 "Large queue checkpoint lost entries");
+    int clearNotifications = 0;
+    QObject::connect(&player, &Player::queueChanged, &player, [&] { ++clearNotifications; });
+    player.clearQueue();
+    player.clearQueue();
+    persisted.sync();
+    ok &= check(player.queueSize() == 0 && player.queueModel()->rowCount() == 0 &&
+                player.index() == -1 && player.source().isEmpty() && !player.playing() &&
+                !player.transitioning() && clearNotifications == 1 &&
+                persisted.value("queue").toStringList().isEmpty() &&
+                player.playlists().contains("Large playlist"), "Clear queue failed or affected saved playlists");
     return ok ? 0 : 1;
 }

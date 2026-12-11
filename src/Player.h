@@ -167,6 +167,7 @@ public:
     Q_INVOKABLE void playAt(int index);
     Q_INVOKABLE void move(int from, int to);
     Q_INVOKABLE void remove(int index);
+    Q_INVOKABLE void clearQueue();
     Q_INVOKABLE void toggle();
     Q_INVOKABLE void play();
     Q_INVOKABLE void pause();

@@ -1254,6 +1254,13 @@ Item {
                             text: trackCount === 1 ? qsTr("1 track") : qsTr("%1 tracks").arg(trackCount)
                             color: Constants.textSecondary
                         }
+                        Button {
+                            visible: shell.showingQueue
+                            enabled: shell.player.queueCount > 0
+                            text: qsTr("Clear queue")
+                            Accessible.name: text
+                            onClicked: shell.player.clearQueue()
+                        }
                     }
 
                     RowLayout {

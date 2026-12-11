@@ -1701,6 +1701,13 @@ void Player::remove(int index)
     save();
 }
 
+void Player::clearQueue()
+{
+    if (m_queue.isEmpty()) return;
+    replaceQueue({}, -1, false);
+    m_settings.sync();
+}
+
 void Player::toggle()
 {
     playing() ? pause() : play();
