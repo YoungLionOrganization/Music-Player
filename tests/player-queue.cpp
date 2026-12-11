@@ -438,6 +438,17 @@ int main(int argc, char **argv)
     }), "Atomic Studio history replacement was not detected");
     ok &= check(player.libraryCount() == beforeStudio + 2 && player.queueSize() == 0,
                 "Studio import duplicated tracks or modified queue");
+    player.playLibraryTrack(studioUrl);
+    ok &= check(player.queueSize() == 1 && player.index() == 0 &&
+                player.source() == studioUrl, "Playing a library track repopulated a cleared queue");
+    player.playLibraryTrack(secondUrl);
+    ok &= check(player.queueSize() == 2 && player.index() == 1 &&
+                player.source() == secondUrl, "Playing another library track replaced the explicit queue");
+    player.clearQueue();
+    player.playLibraryTrack(secondUrl);
+    ok &= check(player.queueSize() == 1 && player.index() == 0 &&
+                player.source() == secondUrl, "Clear and replay restored old entries");
+    player.clearQueue();
     ok &= check(player.addLibraryTracks({studioUrl}) &&
                 player.trackMetadata(studioUrl).value("title").toString() == "Studio title",
                 "Manual import overwrote Studio title");

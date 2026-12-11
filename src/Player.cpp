@@ -989,28 +989,34 @@ bool Player::playPlaylistAt(const QString &name, int index)
 
 void Player::playLibraryTrack(const QUrl &url)
 {
-    QList<QUrl> tracks;
-    tracks.reserve(m_libraryCount);
+    if (!supported(url) || !m_libraryDb.isOpen()) return;
     QSqlQuery read(m_libraryDb);
-    if (!read.exec("SELECT url, title FROM tracks ORDER BY title COLLATE NOCASE, url")) {
+    read.prepare("SELECT title FROM tracks WHERE url=?");
+    read.addBindValue(url.toString(QUrl::FullyEncoded));
+    if (!read.exec()) {
         playlistError(read.lastError().text());
         return;
     }
-    int index = -1;
-    while (read.next()) {
-        const QUrl track(read.value(0).toString());
-        if (!supported(track)) continue;
-        if (track == url) index = int(tracks.size());
+    if (!read.next()) return;
 #ifdef Q_OS_ANDROID
-        if (track.scheme() == "content") rememberDocumentName(track, read.value(1).toString());
+    if (url.scheme() == "content") rememberDocumentName(url, read.value(0).toString());
 #endif
-        tracks.append(track);
+    read.finish();
+    // Playing a single library track is not a request to enqueue the library.
+    // Keep explicitly queued tracks; select an existing entry or append just
+    // the requested track. A cleared queue therefore stays a single-track queue.
+    int index = m_queue.indexOf(url);
+    if (index < 0) {
+        cancelTransition();
+        index = m_queue.size();
+        m_queue.append(url);
+        select(index);
+        emit queueChanged();
+        play();
+        save();
+    } else {
+        playAt(index);
     }
-    if (read.lastError().isValid()) {
-        playlistError(read.lastError().text());
-        return;
-    }
-    if (index >= 0) replaceQueue(tracks, index, true);
 }
 
 bool Player::updatePlaylist(const QString &name)
