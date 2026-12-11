@@ -4,6 +4,7 @@
 #include <QObject>
 #include <QTimer>
 #include <QString>
+#include <QUrl>
 
 class Player;
 
@@ -23,6 +24,7 @@ private:
     qint64 m_lastDuration = 0;
     QTimer m_publishTimer;
     QString m_lastTitle;
+    QUrl m_lastSource;
     int m_lastState = -1;
     bool m_lastHasTrack = false;
     bool m_lastSeekable = false;

@@ -44,3 +44,7 @@ signals and uses Android's playback position extrapolation, with immediate
 updates on material state changes and seeks. Spectrum window coefficients
 are cached by frame length and sample rate. These are code-level savings;
 measure on real hardware using the protocol above before claiming gains.
+
+Provider collection checks cancellation during JSON decoding, sorting boundaries
+and URL conversion. Partial Qt playback metadata no longer erases MediaStore
+fingerprints or nonempty tags; identical metadata updates avoid rewriting rows.

@@ -356,6 +356,28 @@ int main(int argc, char **argv)
             ok &= check(db.open() && younglion::storeMetadata(db,url,tags,1234) &&
                         younglion::cachedMetadata(db,url).value("title").toString() == "Test title",
                         "Metadata persistence failed");
+            const QUrl providerUrl("content://media/external/audio/media/987654");
+            QSqlQuery provider(db);
+            provider.prepare("INSERT INTO track_metadata(url,size,modified,title,artist,album,duration) VALUES(?,?,?,?,?,?,?)");
+            provider.addBindValue(providerUrl.toString(QUrl::FullyEncoded));
+            provider.addBindValue(12345);
+            provider.addBindValue(67890);
+            provider.addBindValue("Indexed title");
+            provider.addBindValue("Indexed artist");
+            provider.addBindValue("Indexed album");
+            provider.addBindValue(5000);
+            ok &= check(provider.exec(), "Could not seed MediaStore metadata");
+            provider.finish();
+            const QMediaMetaData partial;
+            ok &= check(younglion::storeMetadata(db,providerUrl,partial,5000) &&
+                younglion::cachedMetadata(db,providerUrl).value("title").toString() == "Indexed title" &&
+                younglion::cachedMetadata(db,providerUrl).value("artist").toString() == "Indexed artist",
+                "Partial playback tags erased provider metadata");
+            provider.prepare("SELECT size,modified FROM track_metadata WHERE url=?");
+            provider.addBindValue(providerUrl.toString(QUrl::FullyEncoded));
+            ok &= check(provider.exec() && provider.next() && provider.value(0).toInt()==12345 &&
+                provider.value(1).toInt()==67890, "Playback tags erased provider fingerprint");
+            provider.finish();
             const auto oldArtwork = younglion::ArtworkCache::path(url);
             { QFile changed(removedPath); if (!changed.open(QIODevice::Append)) return 1; changed.write("new"); }
             ok &= check(younglion::cachedMetadata(db,url).isEmpty() &&

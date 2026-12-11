@@ -83,7 +83,8 @@ void AndroidMediaSession::publish(bool force)
     // normal tick doesn't need a JNI call; a seek or state change still does.
     const qint64 elapsed = m_lastUpdate.isValid() ? m_lastUpdate.elapsed() : 0;
     const qint64 predicted = m_lastPosition + (m_lastState == 3 ? elapsed : 0);
-    const bool controlsChanged = state != m_lastState || duration != m_lastDuration ||
+    const auto source = m_player.source();
+    const bool controlsChanged = source != m_lastSource || state != m_lastState || duration != m_lastDuration ||
         hasTrack != m_lastHasTrack || seekable != m_lastSeekable ||
         previous != m_lastPrevious || next != m_lastNext;
     const bool positionChanged = qAbs(position - predicted) >= 1000;
@@ -94,6 +95,7 @@ void AndroidMediaSession::publish(bool force)
     if (m_lastUpdate.isValid() && !controlsChanged && !positionChanged && title == m_lastTitle &&
         (state != 3 || elapsed < 5000)) return;
     m_lastTitle = title;
+    m_lastSource = source;
     m_lastState = state;
     m_lastHasTrack = hasTrack;
     m_lastSeekable = seekable;

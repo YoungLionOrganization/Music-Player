@@ -84,13 +84,20 @@ void persistDocument(const QUrl &url)
 
 QList<QUrl> decodeAndroidTracks(const QJniObject &result, LibraryImportControl *control)
 {
-    if (!result.isValid())
+    if (!result.isValid() || (control && control->cancelled()))
         return {};
-    const auto rows = QJsonDocument::fromJson(result.toString().toUtf8()).array();
+    QJsonParseError error;
+    const auto document = QJsonDocument::fromJson(result.toString().toUtf8(), &error);
+    if (error.error != QJsonParseError::NoError || !document.isArray()) {
+        if (control) control->collectionError = QStringLiteral("Invalid audio provider response.");
+        return {};
+    }
+    const auto rows = document.array();
     struct Entry { QUrl url; QString title; };
     QList<Entry> entries;
     entries.reserve(rows.size());
     for (const auto &value : rows) {
+        if (control && control->cancelled()) return {};
         const auto row = value.toObject();
         const QUrl url(row.value("url").toString(), QUrl::StrictMode);
         if (!url.isValid() || url.scheme() != "content" || url.authority().isEmpty())
@@ -110,14 +117,17 @@ QList<QUrl> decodeAndroidTracks(const QJniObject &result, LibraryImportControl *
         }
         entries.append({url, title});
     }
+    if (control && control->cancelled()) return {};
     std::sort(entries.begin(), entries.end(), [](const Entry &a, const Entry &b) {
         const int order = QString::compare(a.title, b.title, Qt::CaseInsensitive);
         return order == 0 ? documentKey(a.url) < documentKey(b.url) : order < 0;
     });
     QList<QUrl> tracks;
     tracks.reserve(entries.size());
-    for (const auto &entry : entries)
+    for (const auto &entry : entries) {
+        if (control && control->cancelled()) return {};
         tracks.append(entry.url);
+    }
     return tracks;
 }
 
