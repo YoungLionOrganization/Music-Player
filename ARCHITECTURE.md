@@ -1,55 +1,1036 @@
-# Music-Player · architecture
+# YoungLion Music Player — Architecture and engineering requirements
 
-Inspected [71e38326d3](https://github.com/YoungLionOrganization/Music-Player/commit/71e38326d3e0c686a73e4a3ce8f3670e6050feda) on main. Read [agent rules](AGENTS.md) before editing. Use the IDs in the [roadmap](ROADMAP.md#verification-plan) to select the relevant section.
+Audit baseline: `04070e30f856d17693da39ce4051f35c0760b0d2` (main, 2026-12-13). [v0.3.0](https://github.com/YoungLionOrganization/Music-Player/releases/tag/v0.3.0) published 2026-12-05. [CI #311](https://github.com/YoungLionOrganization/Music-Player/actions/runs/49031720587) failed Windows x64 CTest; other jobs succeeded. [CI #308](https://github.com/YoungLionOrganization/Music-Player/actions/runs/48849339822) is historical green evidence, not current qualification. No new release is authorized.
 
-## System boundary
+## Shared preamble
 
-A host-owned C++ player supplies the playback session to default and extension shells. The registry manages contributions. Platform adapters connect transport controls to that same session.
+Living engineering contract: read this preamble and only selected numbered requirement, ancestors and prerequisites from [ROADMAP.md](ROADMAP.md). [AGENT.md](AGENT.md) and [AGENTS.md](AGENTS.md) both apply. Source facts, old audit findings, target requirements and verified runtime results are distinct. Specialized docs retain exact behavior/evidence.
 
-**Local references** — [AGENT.md](AGENT.md), [docs/plugin-sdk.md](docs/plugin-sdk.md), [ROADMAP.md](ROADMAP.md).
+### System boundary
 
-**Verification entry point** — Build out of tree. Run queue and transition tests, then the Linux MPRIS reference-tone check or the affected Android device workflow.
+- Root CMake runtime uses C++17, Qt 6.8 Quick/Controls/Multimedia/Sql/Svg; Qt Design Studio generated project separate. Host-owned C++ Player, queue, persistence and plugin registry; QML Material shell and extensions are presentation.
+- One session, two owned playback decks for transitions, shared output routing, independent analysis and system media controls. Do not replace playback to change shell or effect.
+- Local library and playlists use SQLite; imports use worker-owned connections and bounded models, metadata and artwork. Source identity and availability are separate. No audio deletion on playlist/library mutation.
+- Resonance Studio integration is read-only local history with watcher/debounce, independent apps. Optional plugin catalog is Django/PostgreSQL + signed index/artifact validation; ordinary playback requires no server, account or network.
+- Trusted external QML/native plugins execute with user permissions, not a sandbox. Safe mode, explicit approval, rollback and compatibility gates. Android direct APK/store profiles and all native targets qualified separately.
 
-Each section identifies the implementation or distribution surface and the behavior to preserve. The two checks are acceptance criteria. They do not certify the baseline.
+```mermaid
+flowchart TD
+  UI[QML shell / extensions] --> HOST[C++ Player / registry]
+  SYS[MPRIS / Android media session / future adapters] --> HOST
+  HOST --> QUEUE[Queue / playlist snapshot]
+  HOST --> DECK[Two audio decks / output routing]
+  DECK --> ANALYSIS[Bounded decoded PCM analysis]
+  ANALYSIS --> VIS[Visualizer / low-power fallback]
+  IMPORT[Local / SAF / MediaStore / Studio history] --> DB[Worker / SQLite / metadata / artwork]
+  DB --> QUEUE
+  DB --> UI
+  CATALOG[Optional signed catalog] --> STAGE[Verify / stage / activate / rollback]
+  STAGE --> UI
+  HOST --> VIS
+```
 
-## 1. Playback continuity
+### Delivery and evidence policy
 
-[src/Player.cpp](src/Player.cpp) · [tests/player-queue.cpp](tests/player-queue.cpp)
+- P0: continuity, audio quality/safety, library integrity, Android lifecycle, plugin trust and release/CI correctness. P1: rendering, UX and integration after prerequisites. P2: future product direction, not an automatic version increment; governance always applies.
+- Order: 1/4/5/3 → 6/7/8/9/19 → 10/11/12/13/14 → 2/15/16/17/18 → 20/21; critical security and CI work may run immediately, 22 throughout. Preserve current working paths; old issue may already have partial or full implementation.
+- Reproduce all 60 open issue findings on current source; map each to one primary brief. Do not reimplement blindly, tick merely because source exists, or close tickets on documentation alone.
+- Physical audio, Android device/TV, native build, emulator, synthetic model, installed package and signed catalog/release evidence are distinct. Record exact revision and actual output; no claim of gapless, artifact-free or fast playback without appropriate test.
+- No automatic release, tags, package/store uploads, signing, secrets or authorization changes. Keep local-first, ad-free and independently usable; optional catalog and Studio integration must not become mandatory.
 
-Shell changes must preserve queue identity, position and playback state.
+Primary references: [library performance](docs/library-performance.md), [Android profiling](docs/android-device-profiling.md), [Studio integration](docs/resonance-integration.md), [playlists](docs/playlists.md), [visualizer-first UX](docs/visualizer-first-ux.md), [SDK](docs/plugin-sdk.md), [catalog](docs/catalog.md), [release process](docs/releases.md), [installation](docs/installation/README.md), [license](LICENSE).
 
-### 1.1 Baseline
 
-Switch shells while playing a reference tone and compare queue and position.
+## 1.0 Playback continuity and host ownership
 
-### 1.2 Boundary case
+**Priority:** P0. **Ownership / inspection:** src/Player.cpp; src/Player.h; MusicPlayerContent/App.qml; tests/player-queue.cpp; tests/startup.cmake.
 
-Fail shell initialization and return to the bundled shell without losing the session.
+One C++ Player owns playback, queue and persistent state; shells and platform controls are projections. Never replace the audio session to change appearance.
 
-## 2. Extension lifecycle
+### 1.1 Switch shells during reference-tone playback
 
-[src/Plugins.cpp](src/Plugins.cpp) · [src/Catalog.cpp](src/Catalog.cpp)
+**Contract / acceptance:** Compare current queue entry, position, transport and gain before/after shell switch, with actual decoded audio.
 
-Registry changes affect executable code. Compatibility, provenance and local paths must be resolved before activation.
+### 1.2 Recover from failed shell initialization
 
-### 2.1 Baseline
+**Contract / acceptance:** Return to bundled shell on load or runtime creation failure; retain session, queue, position and user choices.
 
-Register, disable and remove a test contribution and inspect state after restart.
+### 1.3 Document current host contract
 
-### 2.2 Boundary case
+**Contract / acceptance:** SDK documentation declares shell required player/plugins properties and host-owned session.
 
-Reject a duplicate ID or unsafe entry path and keep the previous manifest usable.
+**Baseline evidence only:** docs/plugin-sdk.md. No fresh execution is asserted.
 
-## 3. Android controls
+### 1.4 Define authoritative playback state
 
-[src/AndroidMediaSession.cpp](src/AndroidMediaSession.cpp) · [src/AndroidAudioOpen.cpp](src/AndroidAudioOpen.cpp)
+**Contract / acceptance:** Separate stopped/loading/playing/paused/buffering/failed/ended, seekability and effective source; one transition owner, stale callbacks rejected.
 
-A provider-backed item must retain useful metadata while the system session tracks the active player.
+### 1.5 Qualify local audio formats and backend
 
-### 3.1 Baseline
+**Contract / acceptance:** Use known real WAV/FLAC/MP3/Ogg/AAC fixtures where supported; check decoder errors, duration, sample rate, channel count and seek behavior; report unavailable codecs.
 
-Compare system controls and displayed metadata for a provider track on a device.
+### 1.6 Preserve session restoration
 
-### 3.2 Boundary case
+**Contract / acceptance:** Persist queue, selected entry, position, volume and modes safely; restore without unexpected autoplay or changing saved playlists.
 
-Cancel a scan during decoding and verify the active queue remains responsive.
+### 1.7 Handle corrupted queue entries
+
+**Contract / acceptance:** Mark missing/unreadable/invalid tracks; bounded explicit skip or stop policy, no infinite retry or unexpected deletion.
+
+**Issue:** [#8](https://github.com/YoungLionOrganization/Music-Player/issues/8) — Handle missing or corrupt queue entries without stalling playback. Reproduce on current source before implementing; the original audit may be stale.
+
+### 1.8 Recover interrupted HTTP(S) streams
+
+**Contract / acceptance:** Classify transient/permanent failure, bounded cancelable retry and backoff; preserve user stop and seekability semantics.
+
+**Issue:** [#7](https://github.com/YoungLionOrganization/Music-Player/issues/7) — Recover interrupted HTTP(S) streams with bounded reconnection. Reproduce on current source before implementing; the original audit may be stale.
+
+### 1.9 Qualify playback speed
+
+**Contract / acceptance:** Expose supported range only; synchronize both decks and platform position/rate, reject unsupported backend or report effective fallback.
+
+**Issue:** [#10](https://github.com/YoungLionOrganization/Music-Player/issues/10) — Add configurable playback speed with safe backend fallback. Reproduce on current source before implementing; the original audit may be stale.
+
+## 2.0 Extension lifecycle and host registry
+
+**Priority:** P0. **Ownership / inspection:** src/Plugins.cpp; src/Plugins.h; src/Catalog.cpp; sdk/MusicPlugin.h; MusicPlayerContent/App.qml; plugins.
+
+Bundled, local QML and desktop native contributions use one registry. QML/native code executes with user privileges; no sandbox claim. Host remains usable after failure.
+
+### 2.1 Register disable and remove fixture contributions
+
+**Contract / acceptance:** Exercise registry state after restart; verify removal leaves default shell and active playback intact.
+
+### 2.2 Reject duplicate IDs and unsafe paths
+
+**Contract / acceptance:** Canonical entry beneath owned package root, validated manifest and unique ID; reject invalid package while retaining previous usable manifest.
+
+### 2.3 Persist independent enable/disable state
+
+**Contract / acceptance:** Use stable plugin IDs; deactivate dependent contributions safely, fallback if selected shell/effect removed, allow reactivation without reinstall.
+
+**Issue:** [#27](https://github.com/YoungLionOrganization/Music-Player/issues/27) — Add persistent plugin enable and disable lifecycle. Reproduce on current source before implementing; the original audit may be stale.
+
+### 2.4 Resolve dependencies and version constraints
+
+**Contract / acceptance:** Deterministic graph, supported SemVer constraints, missing/cycle/conflict diagnostics and atomic activation; no speculative package manager.
+
+**Issue:** [#26](https://github.com/YoungLionOrganization/Music-Player/issues/26) — Resolve plugin dependencies and conflicting version constraints. Reproduce on current source before implementing; the original audit may be stale.
+
+### 2.5 Validate staged runtime initialization
+
+**Contract / acceptance:** Instantiate required properties and verify health/timeout before committing manifest; rollback on runtime failure, preserve current session.
+
+**Issue:** [#32](https://github.com/YoungLionOrganization/Music-Player/issues/32) — Validate plugin runtime initialization before committing updates. Reproduce on current source before implementing; the original audit may be stale.
+
+### 2.6 Implement safe native unload and uninstall
+
+**Contract / acceptance:** Track loader and dependent objects, stop contributions and destroy references before unload; restart-required when unsafe, never unload running code.
+
+**Issue:** [#28](https://github.com/YoungLionOrganization/Music-Player/issues/28) — Implement safe native plugin uninstall and unload lifecycle. Reproduce on current source before implementing; the original audit may be stale.
+
+### 2.7 Collect unreferenced plugin packages
+
+**Contract / acceptance:** Reference active/installed/previous manifests, lock and clean only managed digest roots; retain rollback and user-owned paths.
+
+**Issue:** [#31](https://github.com/YoungLionOrganization/Music-Player/issues/31) — Garbage-collect unreferenced installed plugin packages. Reproduce on current source before implementing; the original audit may be stale.
+
+### 2.8 Define least-privilege trust model
+
+**Contract / acceptance:** Separate bundled, trusted executable and data-only presets; explicit capabilities and consent; enforce where possible, disclose in-process limits.
+
+**Issue:** [#29](https://github.com/YoungLionOrganization/Music-Player/issues/29) — Define least-privilege plugin permission and trust model. Reproduce on current source before implementing; the original audit may be stale.
+
+### 2.9 Evaluate crash-isolated extension host
+
+**Contract / acceptance:** Only for compatible contribution types, versioned bounded IPC and restart budget; no arbitrary execution access, host audio survives worker failure; preserve existing trusted path.
+
+**Issue:** [#30](https://github.com/YoungLionOrganization/Music-Player/issues/30) — Isolate third-party plugin crashes from the main application. Reproduce on current source before implementing; the original audit may be stale.
+
+### 2.10 Qualify safe mode
+
+**Contract / acceptance:** Start bundled contributions only with --safe-mode, recover from corrupt registry/preferences and persist explicit recovery choices.
+
+## 3.0 Android controls and media session
+
+**Priority:** P0. **Ownership / inspection:** src/AndroidMediaSession.cpp; src/AndroidAudioOpen.cpp; integrations/android/src/xyz/younglion/musicplayer/PlaybackService.java; integrations/android/src/xyz/younglion/musicplayer/MusicPlayerActivity.java; docs/android-device-profiling.md.
+
+Android media session controls the same Qt engine; foreground service is lifecycle/control integration, not an independent decoder. Force-stop must stop playback.
+
+### 3.1 Compare provider metadata and system controls
+
+**Contract / acceptance:** Real phone/tablet test of content URI title, artist, artwork, duration and lock screen/notification transport, matching active entry.
+
+### 3.2 Cancel scan while audio decodes
+
+**Contract / acceptance:** SAF/MediaStore import cancellation cannot stall queue or audio; measure actual playback and report blocked provider query limitations.
+
+### 3.3 Recover transient audio focus
+
+**Contract / acceptance:** Test loss/transient/duck/gain, resume only if policy and prior user intent allow, no unwanted playback after manual pause.
+
+**Issue:** [#43](https://github.com/YoungLionOrganization/Music-Player/issues/43) — Recover Android playback after transient audio focus loss. Reproduce on current source before implementing; the original audit may be stale.
+
+### 3.4 Pause when external route disconnects
+
+**Contract / acceptance:** Test ACTION_AUDIO_BECOMING_NOISY, wired/Bluetooth disconnect and both decks; preserve explicit pause; no unexpected speaker playback.
+
+**Issue:** [#44](https://github.com/YoungLionOrganization/Music-Player/issues/44) — Pause Android playback when headphones or external audio routes disconnect. Reproduce on current source before implementing; the original audit may be stale.
+
+### 3.5 Handle foreground service start failures
+
+**Contract / acceptance:** Test permission/restriction/exception paths, reconcile notification/session state and surface actionable error, no invisible uncontrolled background playback.
+
+**Issue:** [#46](https://github.com/YoungLionOrganization/Music-Player/issues/46) — Handle Android foreground playback service startup failures. Reproduce on current source before implementing; the original audit may be stale.
+
+### 3.6 Recover persisted URI grants
+
+**Contract / acceptance:** Detect revoked/inaccessible URI, offer reselect/relink, preserve playlist identity and report permission denial without retry loop.
+
+**Issue:** [#45](https://github.com/YoungLionOrganization/Music-Player/issues/45) — Recover persisted Android content URI permissions. Reproduce on current source before implementing; the original audit may be stale.
+
+### 3.7 Qualify media-session timing
+
+**Contract / acceptance:** Batch redundant updates, publish immediate material state/seek changes and correct extrapolated position; no stale callbacks across source change.
+
+### 3.8 Qualify Android lifecycle
+
+**Contract / acceptance:** Rotate, background, Home/lock, notification/headset commands, process death and relaunch; distinguish durable state restoration from seamless playback.
+
+### 3.9 Validate Android launcher icon
+
+**Contract / acceptance:** Check adaptive foreground/background, round, monochrome and legacy resources on actual launcher/TV; verify installed APK icon, not just source XML.
+
+### 3.10 Qualify storage and runtime permissions
+
+**Contract / acceptance:** Android 13+ audio permission and legacy access, user-denied fallback to picker; no blanket storage permission or access to other apps' private data.
+
+## 4.0 Audio routing, transitions and signal integrity
+
+**Priority:** P0. **Ownership / inspection:** src/Player.cpp; src/Player.h; src/TrackTransition.h; tests/track-transition.cpp; tests/player-queue.cpp.
+
+Both decks must follow one routing and master-gain policy. Fade/crossfade/mix are not gapless; no promise of sample-continuity from two QMediaPlayer instances.
+
+### 4.1 Verify output-device switching and hot plug
+
+**Contract / acceptance:** Current code observes QMediaDevices audioOutputsChanged and sets default output on both decks; reproduce Linux PipeWire/PulseAudio system default change during active and overlapping playback, disconnect and fallback; explicit device preference only with tested semantics.
+
+**Issue:** [#5](https://github.com/YoungLionOrganization/Music-Player/issues/5) — Manage audio output devices and hot-plug routing. Reproduce on current source before implementing; the original audit may be stale.
+
+### 4.2 Diagnose audible transition artifacts
+
+**Contract / acceptance:** Reproduce reported track-switch crackle using fixed real tones and music, capture output/loopback with consent, compare Off/Fade/Crossfade/Mix, sample rates, buffer discontinuity and route changes; distinguish gain envelope from backend underruns.
+
+### 4.3 Validate gain and headroom envelope
+
+**Contract / acceptance:** Test smooth endpoints, attenuation-before-raise order, master volume/headroom for correlated material, cancel/seek/stop and exact final gains; actual waveform capture required for audible claim.
+
+### 4.4 Implement compatible true gapless playback
+
+**Contract / acceptance:** Evaluate native gapless support or shared PCM pipeline for compatible local tracks, encoder delay/padding and exact sample boundary; retain fallback and distinguish crossfade.
+
+**Issue:** [#6](https://github.com/YoungLionOrganization/Music-Player/issues/6) — Implement true gapless playback for compatible local tracks. Reproduce on current source before implementing; the original audit may be stale.
+
+### 4.5 Guard dual-deck state transitions
+
+**Contract / acceptance:** Bind prepare/start/end/error callbacks to deck and generation, cancel safely on seek/manual next/route change; no stale audio or double advance.
+
+### 4.6 Qualify automatic/manual transition settings
+
+**Contract / acceptance:** Persist duration/mode/auto/manual separately, handle short tracks and streams, stop inactive deck, no silent change to musical output.
+
+### 4.7 Validate volume and device recovery
+
+**Contract / acceptance:** Master gain applies to both decks, mute/volume persist, route loss yields safe paused/recovered state; user-selected output and system-follow behavior documented.
+
+### 4.8 Establish audio quality regression
+
+**Contract / acceptance:** Use deterministic PCM fixtures and physical/listening tests for clicks, clipping, underruns, latency and channel integrity; no hidden DSP, volume normalization or resampling claims.
+
+## 5.0 Queue identity, shuffle and transport
+
+**Priority:** P0. **Ownership / inspection:** src/Player.cpp; src/TrackListModel.h; src/Mpris.cpp; tests/player-queue.cpp; docs/playlists.md.
+
+Queue is a mutable playback snapshot independent of library and saved playlist. Stable entry IDs distinguish duplicate URLs; structural edits preserve active identity.
+
+### 5.1 Use a stable shuffle bag
+
+**Contract / acceptance:** Each eligible entry once per cycle, handle duplicates and insert/remove/reorder, repeat modes, exhaustion and explicit reset; deterministic seeded fixtures.
+
+**Issue:** [#3](https://github.com/YoungLionOrganization/Music-Player/issues/3) — Shuffle playback: play each eligible queue entry once per cycle. Reproduce on current source before implementing; the original audit may be stale.
+
+### 5.2 Track actual shuffle playback history
+
+**Contract / acceptance:** Bound visited entry IDs and cursor; Previous respects actual sequence and restart-current threshold; reconcile deleted entries.
+
+**Issue:** [#4](https://github.com/YoungLionOrganization/Music-Player/issues/4) — Shuffle playback: make Previous follow actual playback history. Reproduce on current source before implementing; the original audit may be stale.
+
+### 5.3 Define stable queue-entry identity
+
+**Contract / acceptance:** Unique ID per occurrence, survive move, duplicate URI and group operations; do not confuse row index with identity.
+
+### 5.4 Qualify grouped queue operations
+
+**Contract / acceptance:** Move/remove/unlink groups and tracks, stable current item and group linkage, no partial invalid mutation; preserve linked playlist semantics.
+
+### 5.5 Validate clear queue contract
+
+**Contract / acceptance:** Stop playback, cancel transitions, clear selection and persist empty queue; never modify library or saved lists.
+
+### 5.6 Qualify repeat, next, previous and seek
+
+**Contract / acceptance:** One owner for automatic end and user navigation; repeat off/all/one, empty/single/duplicate queue and unseekable stream.
+
+### 5.7 Avoid large queue construction stalls
+
+**Contract / acceptance:** Lazy labels, indexed lookup and bounded background construction/persistence; measure 10k+ rows; preserve plugin snapshots on explicit request.
+
+### 5.8 Persist queue and recover interrupted writes
+
+**Contract / acceptance:** Versioned durable state and migration, safe empty/corrupt restore, no credential persistence; no unexpected autoplay.
+
+## 6.0 Library import, provenance and reconciliation
+
+**Priority:** P0. **Ownership / inspection:** src/Player.cpp; src/LibrarySources.h; src/AndroidAudioOpen.cpp; integrations/android/src/xyz/younglion/musicplayer/AudioDocuments.java; tests/player-queue.cpp; docs/library-performance.md.
+
+Library is persistent additive collection with source membership; unavailable is not deleted. Background import owns database connection; never remove user audio.
+
+### 6.1 Qualify background database writes
+
+**Contract / acceptance:** Current docs describe worker-owned SQLite connection and batched imports; verify no GUI-thread bulk write/refresh bottleneck, cancellation and shutdown while playing.
+
+**Issue:** [#12](https://github.com/YoungLionOrganization/Music-Player/issues/12) — Move bulk SQLite library writes off the GUI thread. Reproduce on current source before implementing; the original audit may be stale.
+
+### 6.2 Detect missing and moved tracks
+
+**Contract / acceptance:** Use source provenance and local fingerprints; only provably missing source members removed, preserve manual pins and playlist references; relink explicitly.
+
+**Issue:** [#13](https://github.com/YoungLionOrganization/Music-Player/issues/13) — Detect missing and moved library files and support relinking. Reproduce on current source before implementing; the original audit may be stale.
+
+### 6.3 Monitor registered roots incrementally
+
+**Contract / acceptance:** Persist authorized local roots and debounce changes; bounded watcher/poll fallback where needed, inaccessible subtree retained, no recursive polling by default.
+
+**Issue:** [#14](https://github.com/YoungLionOrganization/Music-Player/issues/14) — Monitor registered music folders for incremental changes. Reproduce on current source before implementing; the original audit may be stale.
+
+### 6.4 Validate cancellation and progress
+
+**Contract / acceptance:** Current pipeline has discovered/processed and precommit cancellation; test no partial commit, provider delay, stale callback and UI cancel state.
+
+**Issue:** [#15](https://github.com/YoungLionOrganization/Music-Player/issues/15) — Add cancellable library scans and meaningful progress. Reproduce on current source before implementing; the original audit may be stale.
+
+### 6.5 Qualify filesystem source reconciliation
+
+**Contract / acceptance:** Local folder recursion, symlink rules, case/platform identity and changed/missing files; legacy imports pinned; source overlap never deletes other membership.
+
+### 6.6 Qualify MediaStore and SAF import
+
+**Contract / acceptance:** Use worker query by volume and explicit SAF roots, permission denial fallback, nested SD-card folders, indexed vs hidden files; no claim of all-device scan.
+
+### 6.7 Improve cross-provider deduplication
+
+**Contract / acceptance:** Exact official MediaStore identity only where available; avoid fuzzy title/filename dedup, migrate existing duplicates with review, retain permission failover.
+
+### 6.8 Preserve import isolation
+
+**Contract / acceptance:** One bounded import transaction, queue remains responsive, generation-aware progress/error/cancel; no automatic queue append.
+
+### 6.9 Document existing import architecture
+
+**Contract / acceptance:** Library performance and device profiling docs describe worker-owned connection, provenance, cancellation and MediaStore route.
+
+**Baseline evidence only:** docs/library-performance.md; docs/android-device-profiling.md. No fresh execution is asserted.
+
+## 7.0 Metadata, artwork and scalable storage
+
+**Priority:** P0. **Ownership / inspection:** src/TrackMetadata.h; src/ArtworkCache.h; src/LibrarySearch.h; src/TrackListModel.h; src/Player.cpp; tests/player-queue.cpp.
+
+Versioned SQLite metadata, bounded extraction and caches. Missing metadata uses truthful filename fallback; art and title enrichment do not alter playback.
+
+### 7.1 Complete rich background metadata
+
+**Contract / acceptance:** Current title/artist/album/duration and local fingerprint exist; validate tags and embedded covers, genre where supported, provider revision and no decode-all on GUI.
+
+**Issue:** [#11](https://github.com/YoungLionOrganization/Music-Player/issues/11) — Extract and persist rich music library metadata. Reproduce on current source before implementing; the original audit may be stale.
+
+### 7.2 Qualify paged library model
+
+**Contract / acceptance:** Current 128-row pages and 16-page cache in docs; test 100k synthetic rows, stable selection/search/order, deep offset/count latency and no unbounded built-in snapshots.
+
+**Issue:** [#16](https://github.com/YoungLionOrganization/Music-Player/issues/16) — Replace full library snapshots with a scalable paged model. Reproduce on current source before implementing; the original audit may be stale.
+
+### 7.3 Surface SQLite initialization errors
+
+**Contract / acceptance:** Check directory, open, PRAGMA/schema/migration and query failures; explicit unavailable/retry state and preserve existing database.
+
+**Issue:** [#18](https://github.com/YoungLionOrganization/Music-Player/issues/18) — Surface SQLite initialization and schema failures. Reproduce on current source before implementing; the original audit may be stale.
+
+### 7.4 Validate artwork cache budget
+
+**Contract / acceptance:** 384px, 32 MiB/512-file target from ArtworkCache; atomic JPEG, corrupt/oversized image handling, local revision key and provider invalidation; true read-based LRU if justified.
+
+### 7.5 Qualify background metadata index
+
+**Contract / acceptance:** One asynchronous media load at a time, keyset iteration, skip unchanged local fingerprints and cancel safely; no playback deck interference.
+
+### 7.6 Optimize index/search startup
+
+**Contract / acceptance:** FTS5 trigram optional, literal input only, indexed query and asynchronous initial build/count if measured; test Unicode fallback and missing FTS support.
+
+### 7.7 Retain reliable tags across sources
+
+**Contract / acceptance:** Partial metadata cannot erase nonempty tags or official provider fingerprints; preserve Studio titles, distinguish unknown from empty.
+
+### 7.8 Qualify storage durability and ownership
+
+**Contract / acceptance:** Separate worker connections, WAL/transaction, bounded retries, schema version and backup/migration; check corrupt/disk-full/locked DB and concurrent launch.
+
+### 7.9 Document source-level cache limits
+
+**Contract / acceptance:** ArtworkCache declares 32 MiB, 512 entries, 384 edge; runtime adherence not certified.
+
+**Baseline evidence only:** src/ArtworkCache.h. No fresh execution is asserted.
+
+## 8.0 Playlists and durable user data
+
+**Priority:** P0. **Ownership / inspection:** src/PlaylistStore.h; src/Player.cpp; src/TrackListModel.h; docs/playlists.md; tests/player-queue.cpp.
+
+Saved lists independent of active queue; stable list and ordered-entry identity, duplicates and empty lists intentional. Deleting a playlist never deletes audio.
+
+### 8.1 Qualify transactional playlist migration
+
+**Contract / acceptance:** PlaylistStore already imports QSettings into SQLite; verify empty lists, duplicates, rollback, reopen and original settings backup; disclose downgrade limitation.
+
+**Issue:** [#17](https://github.com/YoungLionOrganization/Music-Player/issues/17) — Migrate saved playlists from QSettings to transactional storage. Reproduce on current source before implementing; the original audit may be stale.
+
+### 8.2 Qualify playlist CRUD and ordering
+
+**Contract / acceptance:** Create/rename/delete/append/remove/reorder with stable IDs and counts, atomic edits, collision handling and explicit deletion confirmation.
+
+### 8.3 Preserve active queue snapshot
+
+**Contract / acceptance:** Manual playlist edits do not unexpectedly mutate active playback; linked group behavior explicit; test active item and duplicate entries.
+
+### 8.4 Qualify folder playlist creation
+
+**Contract / acceptance:** Background bounded scan, deterministic order, cancellation and name collisions; folder playlist is snapshot not watched root unless explicitly designed.
+
+### 8.5 Validate M3U/M3U8/PLS import and export
+
+**Contract / acceptance:** 8 MiB/100k limits per docs, relative paths, UTF-8 and ordered duplicates; HLS remains stream; unsupported schemes rejected, no hidden network fetch.
+
+### 8.6 Qualify Android playlist provider access
+
+**Contract / acceptance:** Verify supported content URI read/write and folder selection on device, persist grants only with consent; unsupported paths clearly reported.
+
+### 8.7 Recover user state and backups
+
+**Contract / acceptance:** Transactional import/edit/export, preserve old lists on failure, backup/restore instructions and no deletion of media; test downgrade and multi-instance behavior.
+
+## 9.0 Resonance Studio integration
+
+**Priority:** P0. **Ownership / inspection:** src/Player.cpp; src/LibrarySources.h; docs/resonance-integration.md; tests/player-queue.cpp.
+
+Independent apps share a read-only local completed history contract. No Studio process, model, server, copy or compulsory dependency. Library additive; smart playlist represents current valid manifest membership.
+
+### 9.1 Document current local integration
+
+**Contract / acceptance:** Integration docs describe QSaveFile completion, QFileSystemWatcher and 180 ms debounce, explicit override and no repeating timer.
+
+**Baseline evidence only:** docs/resonance-integration.md. No fresh execution is asserted.
+
+### 9.2 Qualify discovery across OS and package layouts
+
+**Contract / acceptance:** Native Qt data sibling and historical names, custom path then environment then automatic, multiple manifests and empty/invalid entries; Windows/macOS real verification.
+
+### 9.3 Validate completed manifest import
+
+**Contract / acceptance:** Bound JSON and paths, only readable supported local audio from completed records, preserve Studio title; no incomplete output or arbitrary URL execution.
+
+### 9.4 Qualify watcher and import coalescing
+
+**Contract / acceptance:** Atomic file replacement re-arms watch, nearest parent discovery, concurrent import deferred, activation/explicit refresh and no polling loop.
+
+### 9.5 Preserve smart playlist identity and membership
+
+**Contract / acceptance:** Separate ordered snapshot from additive library; Studio changes update smart membership and linked queue only according to documented behavior; no destructive sync.
+
+### 9.6 Prevent duplicate audio and metadata loss
+
+**Contract / acceptance:** Canonical identity across manual and Studio import; preserve title, no copying or automatic append; playing library track adds/selects one item only.
+
+### 9.7 Qualify Flatpak and Snap shared access
+
+**Contract / acceptance:** Read-only manifest plus actual audio path permission; explicit user shared directory and honest sandbox diagnostics, no confinement bypass.
+
+### 9.8 Design optional mobile export bridge
+
+**Contract / acceptance:** Android/iOS app-private storage cannot be read automatically; user-approved provider/export contract only, no mobile compatibility claim.
+
+## 10.0 Decoded audio analysis pipeline
+
+**Priority:** P0. **Ownership / inspection:** src/Player.cpp; src/LiveAnalysis.h; src/WaveformScope.h; tests/live-analysis.cpp; tests/waveform-scope.cpp.
+
+Analysis consumes decoded PCM, not fake motion or post-volume loudness. Playback must remain independent of optional analysis. Source/seek/format generations reset signal state.
+
+### 10.1 Move analysis into bounded worker
+
+**Contract / acceptance:** Explicit PCM ownership, bounded queue and drop/coalesce visual frames, generation IDs, no audio thread block, GUI publication cadence; prove playback unchanged.
+
+**Issue:** [#19](https://github.com/YoungLionOrganization/Music-Player/issues/19) — Move decoded audio analysis into a dedicated worker. Reproduce on current source before implementing; the original audit may be stale.
+
+### 10.2 Suspend unused analysis
+
+**Contract / acceptance:** Current visualizationActive and low-power route exist; count consumers including plugins, hidden/minimized/background/paused state, stop unused base/extra FFT safely.
+
+**Issue:** [#20](https://github.com/YoungLionOrganization/Music-Player/issues/20) — Suspend unnecessary audio analysis when visualizers are inactive. Reproduce on current source before implementing; the original audit may be stale.
+
+### 10.3 Reuse per-buffer allocations
+
+**Contract / acceptance:** Bound scratch/ring buffers and cached windows, avoid per-buffer QVariant conversions; publish only selected frame, retain legacy API compatibility.
+
+**Issue:** [#21](https://github.com/YoungLionOrganization/Music-Player/issues/21) — Reduce per-buffer allocations and QVariant conversion in audio analysis. Reproduce on current source before implementing; the original audit may be stale.
+
+### 10.4 Validate waveform and scope mathematics
+
+**Contract / acceptance:** Known PCM, bounded history, min/max/mean buckets, rising trigger, transient preservation, mono downmix and dBFS semantics; reset on source/seek.
+
+### 10.5 Validate spectrum and spectrogram
+
+**Contract / acceptance:** Known tones/sample rates, 4096 Hann FFT/96 log bands where current, bounded history and no invented high-frequency data; no calibrated SPL claim.
+
+### 10.6 Validate stereo and vectorscope
+
+**Contract / acceptance:** Actual L/R pairs, mid/side, mono/silence and undefined correlation handling, bounded points/persistence; no fabricated stereo.
+
+### 10.7 Keep analysis capability contract stable
+
+**Contract / acceptance:** Version normalized waveform/spectrum and typed frame properties, consumer subscription semantics and compatibility for existing visualizer plugins.
+
+### 10.8 Qualify numerical tests with real decode
+
+**Contract / acceptance:** Use deterministic synthetic PCM and actual audio-buffer callbacks, seek/change tracks/format, stale generation rejection and bounded latency.
+
+## 11.0 Visualizer rendering and adaptive resource policy
+
+**Priority:** P1. **Ownership / inspection:** MusicPlayerContent/Visualizer.qml; MusicPlayerContent/NebulaSphere.qml; MusicPlayerContent/AnalysisEffect.qml; MusicPlayerContent/IntegratedEffect.qml; MusicPlayerContent/PlayerShell.qml; tests/live-analysis.cpp.
+
+Six built-in effects and plugin renderers share measured audio. Motion smoothing is presentation only. Keep mobile resource use bounded and static artwork fallback.
+
+### 11.1 Benchmark visualizer performance
+
+**Contract / acceptance:** Each effect with matched real audio, device/Qt/settings, p50/p95 frame time, CPU/RSS/GPU/energy where measured, playback glitches and hidden/low-power comparisons.
+
+**Issue:** [#23](https://github.com/YoungLionOrganization/Music-Player/issues/23) — Establish repeatable visualizer performance benchmarks. Reproduce on current source before implementing; the original audit may be stale.
+
+### 11.2 Evaluate optional GPU renderer
+
+**Contract / acceptance:** Scene graph/shader prototype only after profiling; capability gate and Canvas fallback, identical measured inputs, no mandatory GPU dependency.
+
+**Issue:** [#22](https://github.com/YoungLionOrganization/Music-Player/issues/22) — Evaluate and implement an optional GPU visualization renderer. Reproduce on current source before implementing; the original audit may be stale.
+
+### 11.3 Qualify six built-in visualizers
+
+**Contract / acceptance:** Spectrum, Waveform, Orbit, Waterfall, Vectorscope, Nebula Sphere: real input, palette, pause/seek/source change, low-power and reduced-motion behavior.
+
+### 11.4 Qualify visual smoothing and transitions
+
+**Contract / acceptance:** Separate attack/release from raw data; hold/release on gaps, bounded outgoing loader, mark discontinuities, never invent waveform or change audio.
+
+### 11.5 Optimize Nebula geometry and particles
+
+**Contract / acceptance:** Bound mesh detail, reuse geometry, batched draw and no hidden rotation; verify mobile 20 FPS target vs actual cadence.
+
+### 11.6 Verify mobile frame and energy budget
+
+**Contract / acceptance:** Current 30 FPS general/20 scope+nebula target, avoid simultaneous layers and background analysis; measure actual physical phone/TV and desktop separately.
+
+### 11.7 Implement adaptive resource lifetime
+
+**Contract / acceptance:** Lazy-load selected effect, unload inactive layers/scratch/caches, keep bounded reusable data when safe; choose CPU/GPU/detail policy from measurements and preferences.
+
+### 11.8 Qualify low-power mode
+
+**Contract / acceptance:** Unload live effect, show static artwork, suspend optional analysis, preserve playback audio and plugin contract; persist setting and restore effect.
+
+## 12.0 Native media controls and desktop integration
+
+**Priority:** P1. **Ownership / inspection:** src/Mpris.cpp; src/Mpris.h; integrations/linux/plasma; integrations/linux/xyz.younglion.musicplayer.desktop; tests/mpris.sh; src/Player.cpp.
+
+System transport controls reflect same authoritative session. Track IDs represent occurrences; output metadata and time units are accurate.
+
+### 12.1 Use stable unique MPRIS track IDs
+
+**Contract / acceptance:** Duplicate URLs and reorder retain distinct entry IDs; validate TrackList/current metadata mapping and object path stability.
+
+**Issue:** [#47](https://github.com/YoungLionOrganization/Music-Player/issues/47) — Use unique stable MPRIS IDs for duplicate queue entries. Reproduce on current source before implementing; the original audit may be stale.
+
+### 12.2 Emit MPRIS Seeked correctly
+
+**Contract / acceptance:** Discontinuous position changes emit correct microsecond signal, not periodic updates; validate seeks, track changes and rate semantics.
+
+**Issue:** [#48](https://github.com/YoungLionOrganization/Music-Player/issues/48) — Emit MPRIS Seeked for discontinuous playback position changes. Reproduce on current source before implementing; the original audit may be stale.
+
+### 12.3 Integrate Windows SMTC
+
+**Contract / acceptance:** Capability-gated native transport and metadata, lifecycle/seek/position updates; no second audio session; physical Windows test.
+
+**Issue:** [#49](https://github.com/YoungLionOrganization/Music-Player/issues/49) — Integrate Windows System Media Transport Controls. Reproduce on current source before implementing; the original audit may be stale.
+
+### 12.4 Register Linux audio file associations
+
+**Contract / acceptance:** Desktop MIME/open-file action and URL/path argument handling, explicit queue policy, test single/multiple local files and no shell interpretation.
+
+**Issue:** [#50](https://github.com/YoungLionOrganization/Music-Player/issues/50) — Register Linux audio file associations and open-file handling. Reproduce on current source before implementing; the original audit may be stale.
+
+### 12.5 Qualify Plasma controls
+
+**Contract / acceptance:** Install user-local package, actual panel/desktop placements and MPRIS binding, startup/missing player and DPI, no separate decoder.
+
+### 12.6 Evaluate macOS system media controls
+
+**Contract / acceptance:** Only supported native integration, same session and privacy; actual device qualification before advertising.
+
+### 12.7 Qualify media action consistency
+
+**Contract / acceptance:** Headset, global controls, UI and mini player use same play/pause/seek/next; no duplicate command loops or stale metadata.
+
+## 13.0 Android TV, mobile and device qualification
+
+**Priority:** P1. **Ownership / inspection:** MusicPlayerContent/PlayerShell.qml; MusicPlayerContent/App.qml; integrations/android/AndroidManifest.xml; tools/android-profile.py; docs/android-device-profiling.md; .github/workflows/android-build.yml.
+
+Phone, tablet and TV are distinct targets. Emulator and synthetic key tests are not physical device qualification; direct APK vs store restrictions remain distinct.
+
+### 13.1 Complete TV D-pad focus path
+
+**Contract / acceptance:** All actions reachable with directional/Select/Back, focus vs selection distinct, dialog and fullscreen exit, readable ten-foot layout on actual TV.
+
+**Issue:** [#51](https://github.com/YoungLionOrganization/Music-Player/issues/51) — Complete Android TV D-pad navigation and focus behavior. Reproduce on current source before implementing; the original audit may be stale.
+
+### 13.2 Qualify touch and rotation
+
+**Contract / acceptance:** Compact/landscape navigation, touch targets, long titles, soft keyboard, provider dialogs, persistent selection and scroll position.
+
+### 13.3 Measure physical Android library scale
+
+**Contract / acceptance:** 400/5k/10k real audio, internal/SD/SAF/MediaStore, same device baseline and candidate, 3+ repetitions with scan time, PSS, CPU/frame stats and audible glitches.
+
+### 13.4 Qualify Android background battery behavior
+
+**Contract / acceptance:** Home/lock for 5+ minutes, notification/headset, focus/route loss, low-power and visualizer inactive; report actual energy only if measured.
+
+### 13.5 Validate supported Android ABI/API matrix
+
+**Contract / acceptance:** Unsigned CI and signed APK install/upgrade on actual supported ARM/TV/phone configurations; launcher icon, permissions, versionCode and codec backend.
+
+### 13.6 Preserve Android profile evidence
+
+**Contract / acceptance:** Use tools/android-profile.py and fixed android-perf root; identify raw sampled PSS/gfxinfo limits, redacted device identifiers, no force-clear user data.
+
+### 13.7 Define store-safe plugin policy
+
+**Contract / acceptance:** Direct APK trusted executable extensions vs store build bundled executable/data-only catalog presets; comply with distribution rules, no store publication without approval.
+
+## 14.0 QML UI, theming and accessibility
+
+**Priority:** P1. **Ownership / inspection:** MusicPlayerContent/PlayerShell.qml; MusicPlayerContent/App.qml; MusicPlayer/Constants.qml; qtquickcontrols2.conf; tests/startup.cmake; docs/visualizer-first-ux.md.
+
+Qt Quick Controls Material and YoungLion tokens, visualizer-first experience, adaptive desktop/mobile/TV layout; controls reflect real state and preserve playback.
+
+### 14.1 Complete runtime localization pipeline
+
+**Contract / acceptance:** Stable qsTr keys, catalogs/build/install, persisted language and fallback, placeholders/plurals/glyphs; do not translate URLs, IDs, titles or protocol.
+
+**Issue:** [#52](https://github.com/YoungLionOrganization/Music-Player/issues/52) — Implement runtime language selection and complete localization pipeline. Reproduce on current source before implementing; the original audit may be stale.
+
+### 14.2 Automate accessibility and keyboard coverage
+
+**Contract / acceptance:** Tab/focus order, accessible names/state, contrast, reduced motion, keyboard/remote activation, dialogs and touch target fixtures.
+
+**Issue:** [#53](https://github.com/YoungLionOrganization/Music-Player/issues/53) — Add automated accessibility and keyboard navigation regression coverage. Reproduce on current source before implementing; the original audit may be stale.
+
+### 14.3 Repair track overflow menus
+
+**Contract / acceptance:** Reproduce reported three-dot menu misalignment/clipping in queue/library/playlist delegates; test popup anchor, narrow/wide, scrolling and theme.
+
+### 14.4 Qualify visualizer-first responsive layout
+
+**Contract / acceptance:** 320x440, 390x844, 819/820, 1280x800, 1920x1080; keyboard, mini player, compact navigation, long text and fullscreen.
+
+### 14.5 Qualify complete theme palette
+
+**Contract / acceptance:** Current custom Gold/colors and Light/Dark; proposed System follows OS when implemented, preserve persisted choices and plugin Constants; contrast all control states.
+
+### 14.6 Improve settings organization
+
+**Contract / acceptance:** Playback, visualizers, appearance, output, library, plugins and integration groups, actual enabled state and reset semantics; no nonfunctional controls.
+
+### 14.7 Qualify failure and empty/loading states
+
+**Contract / acceptance:** No library, DB error, unavailable codec/provider, plugin failure, scan cancel and stale callbacks; meaningful recovery without blocking audio.
+
+### 14.8 Preserve UI contract for extensions
+
+**Contract / acceptance:** Required player/plugins properties and token binding, theme/focus/motion and shell fallback; avoid duplicated playback controls or unnecessary QML imports.
+
+## 15.0 Plugin SDK contracts and compatibility
+
+**Priority:** P0. **Ownership / inspection:** sdk/MusicPlugin.h; src/Plugins.cpp; plugins/DefaultAppearance.cpp; plugins/compact/manifest.json; plugins/spectrum; docs/plugin-sdk.md.
+
+Stable reverse-domain contribution IDs and explicit SDK/host/platform compatibility. Preserve additive APIs and existing bundled/local examples.
+
+### 15.1 Define versioned SDK metadata
+
+**Contract / acceptance:** Manifest schema, host API range, contribution kind and SemVer negotiation, reject incompatible before execution, migration for legacy packages.
+
+**Issue:** [#24](https://github.com/YoungLionOrganization/Music-Player/issues/24) — Define versioned plugin SDK compatibility metadata. Reproduce on current source before implementing; the original audit may be stale.
+
+### 15.2 Validate native ABI compatibility
+
+**Contract / acceptance:** Check architecture, OS, Qt/compiler ABI and host interface before instantiation; same-process risk disclosed, incompatible library never executes.
+
+**Issue:** [#25](https://github.com/YoungLionOrganization/Music-Player/issues/25) — Validate native plugin binary ABI and platform compatibility. Reproduce on current source before implementing; the original audit may be stale.
+
+### 15.3 Document contribution types
+
+**Contract / acceptance:** Current shell, visualizer, page, source, settings; command/mini-player future design, required properties and minimal capability boundary.
+
+### 15.4 Qualify bundled and local QML examples
+
+**Contract / acceptance:** Static default, compact shell and radial native example, load/restart/recovery and theme; Android/iOS native restrictions explicit.
+
+### 15.5 Define capability and dependency contract
+
+**Contract / acceptance:** Reuse 2.4/2.8 trust/dependency rules; narrow player facade where feasible, no unrestricted filesystem or secrets claim for trusted executable code.
+
+### 15.6 Maintain API compatibility tests
+
+**Contract / acceptance:** Fixtures for old/new schema, invalid IDs, entry types, missing properties, unsupported kind and fallback; test source and packaged runtime.
+
+### 15.7 Publish SDK documentation independently
+
+**Contract / acceptance:** Examples, lifecycle, version matrix and unsupported targets; no automatic plugin marketplace or release publication.
+
+## 16.0 Signed catalog client and package security
+
+**Priority:** P0. **Ownership / inspection:** src/Catalog.cpp; src/Catalog.h; src/Plugins.cpp; docs/catalog.md; docs/plugin-sdk.md.
+
+Signed index authenticity and verified artifact digest are necessary, not proof that executable plugin is safe. Fail closed on stale/untrusted updates; retain known good active manifest.
+
+### 16.1 Prevent replay of stale signed index
+
+**Contract / acceptance:** Authenticated revision/time/freshness policy and persisted highest accepted state, explicit offline cache, reject rollback; no trust-on-signed-only.
+
+**Issue:** [#33](https://github.com/YoungLionOrganization/Music-Player/issues/33) — Prevent replay of stale signed catalog indexes. Reproduce on current source before implementing; the original audit may be stale.
+
+### 16.2 Prevent unintended version downgrade
+
+**Contract / acceptance:** SemVer comparison and per-plugin installed/highest accepted state, explicit reviewed rollback policy, no automatic downgrade.
+
+**Issue:** [#34](https://github.com/YoungLionOrganization/Music-Player/issues/34) — Prevent unintended plugin version downgrades. Reproduce on current source before implementing; the original audit may be stale.
+
+### 16.3 Authenticate signing key rotation
+
+**Contract / acceptance:** Trusted old-key or independently approved root transition, versioned key IDs, expiry/revocation and safe recovery; no silent key replacement.
+
+**Issue:** [#35](https://github.com/YoungLionOrganization/Music-Player/issues/35) — Implement authenticated catalog signing key rotation. Reproduce on current source before implementing; the original audit may be stale.
+
+### 16.4 Detect withdrawn installed plugins
+
+**Contract / acceptance:** Show signed withdrawal reason/status, user-reviewed disable/recovery policy; no silent deletion or arbitrary remote code activation.
+
+**Issue:** [#36](https://github.com/YoungLionOrganization/Music-Player/issues/36) — Detect withdrawn plugins already installed on client devices. Reproduce on current source before implementing; the original audit may be stale.
+
+### 16.5 Discover updates with controlled installation
+
+**Contract / acceptance:** User-controlled checks, verified compatible version and explicit activation/rollback; never autoexecute untrusted downloads.
+
+**Issue:** [#41](https://github.com/YoungLionOrganization/Music-Player/issues/41) — Add automatic plugin update discovery and controlled installation. Reproduce on current source before implementing; the original audit may be stale.
+
+### 16.6 Improve catalog detail pages
+
+**Contract / acceptance:** Version, author, license, contribution type, platform/ABI/SDK, permissions, withdrawal and digest; no misleading trust badge.
+
+**Issue:** [#54](https://github.com/YoungLionOrganization/Music-Player/issues/54) — Add detailed plugin catalog pages and compatibility information. Reproduce on current source before implementing; the original audit may be stale.
+
+### 16.7 Validate download and archive bounds
+
+**Contract / acceptance:** HTTPS except explicit local development, redirect scope, size limits, digest, reject traversal/symlink/duplicate/zip bomb, atomic owned staging.
+
+### 16.8 Qualify catalog client failure recovery
+
+**Contract / acceptance:** Malformed signature/index, offline, interrupted download, wrong digest and failed activation preserve previous manifest and playback; redact tokens.
+
+## 17.0 Catalog server, moderation and operations
+
+**Priority:** P0. **Ownership / inspection:** catalog/models.py; catalog/views.py; catalog/forms.py; catalog/settings.py; catalog/admin.py; catalog/tests.py; catalog/compose.yaml; docs/catalog.md.
+
+Optional self-hosted Django/PostgreSQL service; local player functions without server/account. Server validates authorization and manifests; signing key custody separate from developer uploads.
+
+### 17.1 Align server platform selectors
+
+**Contract / acceptance:** Validate macOS and supported architecture choices consistently with client, reject incompatible/unknown target and migrate existing metadata.
+
+**Issue:** [#37](https://github.com/YoungLionOrganization/Music-Player/issues/37) — Align catalog server platform targets with macOS client support. Reproduce on current source before implementing; the original audit may be stale.
+
+### 17.2 Enforce upload quotas and rate limits
+
+**Contract / acceptance:** Bound per-developer bytes/count/request rate and archive processing, authenticated owner/moderator access, clear rejection and no unbounded storage.
+
+**Issue:** [#38](https://github.com/YoungLionOrganization/Music-Player/issues/38) — Apply per-developer upload quotas and request rate limits. Reproduce on current source before implementing; the original audit may be stale.
+
+### 17.3 Unify manifest validation
+
+**Contract / acceptance:** Shared versioned schema or cross-language fixtures, canonical ID/path/kind/version/platform constraints and equivalent rejection, not trusting client checks.
+
+**Issue:** [#39](https://github.com/YoungLionOrganization/Music-Player/issues/39) — Unify server and client plugin manifest validation. Reproduce on current source before implementing; the original audit may be stale.
+
+### 17.4 Scale signed index generation
+
+**Contract / acceptance:** Bound query/inventory and response size, deterministic canonical serialization and signature, transactional snapshot/cache invalidation on moderation.
+
+**Issue:** [#40](https://github.com/YoungLionOrganization/Music-Player/issues/40) — Make signed catalog index generation scalable and bounded. Reproduce on current source before implementing; the original audit may be stale.
+
+### 17.5 Test backup and disaster recovery
+
+**Contract / acceptance:** Consistent PostgreSQL + package volume backup, separate encrypted key custody, restore and verify package/index signature; no real credentials in source.
+
+**Issue:** [#42](https://github.com/YoungLionOrganization/Music-Player/issues/42) — Document and test catalog backup and disaster recovery. Reproduce on current source before implementing; the original audit may be stale.
+
+### 17.6 Add Django/PostgreSQL CI
+
+**Contract / acceptance:** Isolated test DB/container, migration, permissions, uploads, moderation, signature, limits and restore fixtures; no production connection.
+
+**Issue:** [#57](https://github.com/YoungLionOrganization/Music-Player/issues/57) — Add Django catalog and PostgreSQL integration tests to CI. Reproduce on current source before implementing; the original audit may be stale.
+
+### 17.7 Qualify developer/moderator workflow
+
+**Contract / acceptance:** Signup/auth, own uploads, moderation/published/rejected/withdrawn, audit and access checks; no unauthorized cross-account access.
+
+### 17.8 Document optional deployment boundary
+
+**Contract / acceptance:** TLS proxy, debug off, secrets environment and secure key access; no deployment, DNS or production config change from documentation.
+
+## 18.0 Privacy, integrity and failure recovery
+
+**Priority:** P0. **Ownership / inspection:** src/Player.cpp; src/Catalog.cpp; src/Plugins.cpp; src/PlaylistStore.h; src/LibrarySources.h; integrations/android; catalog.
+
+Protect local user audio, queue, credentials and plugin trust. No forced account, advertising or telemetry; explicit remote streams/catalog requests only.
+
+### 18.1 Protect stream URL credentials
+
+**Contract / acceptance:** Do not persist plaintext tokens/passwords in queue/history/export/logs; redact query/userinfo, approved secure storage or nonpersistent reference, preserve playable consented sessions.
+
+**Issue:** [#9](https://github.com/YoungLionOrganization/Music-Player/issues/9) — Protect credentials and tokens in stored stream URLs. Reproduce on current source before implementing; the original audit may be stale.
+
+### 18.2 Validate media and file boundaries
+
+**Contract / acceptance:** Canonical local/provider URL, allowed schemes, bounded playlist/image parsing; never execute input, delete original audio or grant arbitrary access.
+
+### 18.3 Protect local databases and preferences
+
+**Contract / acceptance:** Private storage where supported, transactional writes and safe recovery, user-controlled backup/export; no automatic cloud sync.
+
+### 18.4 Review executable plugin boundary
+
+**Contract / acceptance:** Trusted QML/native same-user access disclosed, safe mode, explicit consent and provenance; no false sandbox guarantee, no unnecessary privileges.
+
+### 18.5 Fault-inject storage and media failures
+
+**Contract / acceptance:** Disk-full, locked/corrupt DB, revoked provider, missing file, network failure and process interruption; preserve prior valid state and visible error.
+
+### 18.6 Keep diagnostic data minimal
+
+**Contract / acceptance:** No private file paths, credentials, listening history or device identifiers in public reports; synthetic fixtures and explicit support export.
+
+### 18.7 Preserve license and third-party obligations
+
+**Contract / acceptance:** Inspect actual repository license, Qt/FFmpeg/dependency and asset notices in staged packages; no relicensing or redistributing unapproved assets.
+
+## 19.0 Performance, scalability and architectural boundaries
+
+**Priority:** P0. **Ownership / inspection:** src/Player.cpp; src/TrackListModel.h; src/LibrarySearch.h; src/ArtworkCache.h; src/LiveAnalysis.h; docs/library-performance.md; tools/android-profile.py.
+
+Lightweight local player, bounded resource usage and no unnecessary service or framework. Separate measurements for startup, I/O, audio and rendering.
+
+### 19.1 Define repeatable end-to-end workload
+
+**Contract / acceptance:** 400/5k/10k real tracks plus 100k synthetic model, cold/warm startup, import/rescan/search/scroll, metadata, transitions and background playback.
+
+### 19.2 Measure UI and audio responsiveness
+
+**Contract / acceptance:** Wall time, GUI frame/event p50/p95, CPU/PSS/RSS, storage I/O, playback underruns/glitches and device/render settings; no extrapolation from empty fixtures.
+
+### 19.3 Bound work queues and thread ownership
+
+**Contract / acceptance:** Database connection per owning thread, immutable snapshots and queued signals, cancellation and generation checks; no unbounded GUI allocations.
+
+### 19.4 Evaluate incremental service extraction
+
+**Contract / acceptance:** Player remains single host facade; extract library/queue/analysis/routing only when measured/testable, no wholesale rewrite or QML business logic.
+
+### 19.5 Optimize cold and warm startup
+
+**Contract / acceptance:** Lazy-load library pages/art/effects, avoid eager plugin/metadata work, profile QML imports and DB indexes; preserve user state.
+
+### 19.6 Define cache and unloading policy
+
+**Contract / acceptance:** Offload heavy I/O/analysis from GUI, unload inactive effect/resources, lazy-load visible metadata/art and combine with bounded cache; automatic policy respects device and user choice.
+
+### 19.7 Verify compatibility snapshots
+
+**Contract / acceptance:** Legacy plugin snapshots remain explicit and documented costs; built-in models incremental, queue construction bounded, no breaking SDK change without version.
+
+### 19.8 Record benchmark evidence
+
+**Contract / acceptance:** Exact revision, device/OS/Qt/backend, corpus/settings and repeat min/median/max, failures and limits; physical audio and CI distinct.
+
+## 20.0 Cross-platform CI and installation qualification
+
+**Priority:** P0. **Ownership / inspection:** CMakeLists.txt; .github/workflows/ci.yml; .github/workflows/platform-build.yml; .github/workflows/android-build.yml; .github/workflows/installation-smoke.yml; tests.
+
+Root runtime C++17 and Qt 6.8 floor (not C++20/23 from other projects), out-of-tree build; Qt Design Studio artifacts separate. Arch/CachyOS primary hands-on, Windows/macOS/Android distinct.
+
+### 20.1 Document actual build baseline
+
+**Contract / acceptance:** CMakeLists.txt declares C++17, Qt 6.8, Quick/Multimedia/Sql/Svg and platform-specific DBus/OpenSSL/LibArchive.
+
+**Baseline evidence only:** CMakeLists.txt. No fresh execution is asserted.
+
+### 20.2 Resolve current Windows x64 CTest failure
+
+**Contract / acceptance:** CI #311 at 04070e30f856 failed Windows x64 CTest; inspect failing test/log and reproduce, fix root cause, keep tests and rerun exact matrix; other jobs succeeded.
+
+### 20.3 Record historical green CI
+
+**Contract / acceptance:** CI #308 passed at 71e38326d3e0c686a73e4a3ce8f3670e6050feda; current #311 failure supersedes blanket green claim.
+
+**Baseline evidence only:** https://github.com/YoungLionOrganization/Music-Player/actions/runs/48849339822. No fresh execution is asserted.
+
+### 20.4 Qualify unsigned Android PR validation
+
+**Contract / acceptance:** CI currently invokes android validate_only; verify PR triggers, no signing secrets on untrusted PR, actual APK build and result, device tests separate.
+
+**Issue:** [#56](https://github.com/YoungLionOrganization/Music-Player/issues/56) — Run unsigned Android build validation for pull requests. Reproduce on current source before implementing; the original audit may be stale.
+
+### 20.5 Smoke-test actual installed packages
+
+**Contract / acceptance:** Clean Windows/macOS and Linux target startup, codecs/Qt plugins, SQL, extension example, uninstall/upgrade; exact artifact digest, no build-tree substitution.
+
+**Issue:** [#58](https://github.com/YoungLionOrganization/Music-Player/issues/58) — Smoke-test installed release packages on clean target systems. Reproduce on current source before implementing; the original audit may be stale.
+
+### 20.6 Qualify desktop platform matrix
+
+**Contract / acceptance:** Linux/Windows/macOS x64/ARM64 configured lanes, CTest, actual media backend/route and QML startup; failures isolated, no disabled tests to green CI.
+
+### 20.7 Qualify Arch/CachyOS workflow
+
+**Contract / acceptance:** Clean build, Qt version/dependencies, MPRIS/reference-tone, system audio routing, large library and package install/upgrade.
+
+### 20.8 Maintain targeted test coverage
+
+**Contract / acceptance:** Queue, transition, waveform, live analysis, theme/startup, MPRIS and fixture/plugin/catalog; independent real device tests and failure cases.
+
+### 20.9 Qualify Android signing-independent tests
+
+**Contract / acceptance:** Unsigned compile/manifest/resource/ABI checks, debug/emulator and physical tests; release keystore stays protected.
+
+## 21.0 Release, packaging and shared distribution
+
+**Priority:** P0. **Ownership / inspection:** releases/release.py; releases/distribute.py; releases/release.json; releases/assets.json; .github/workflows/distribute-release.yml; packaging; docs/releases.md; docs/installation.
+
+v0.3.0 published 2026-12-05. Existing version-specific authorization applies only to that release request; no new tag/publish/store upload or signing change from docs.
+
+### 21.1 Document verified published version
+
+**Contract / acceptance:** GitHub v0.3.0 release exists; release.json version 0.3.0, not authorization for future publication.
+
+**Baseline evidence only:** https://github.com/YoungLionOrganization/Music-Player/releases/tag/v0.3.0; releases/release.json. No fresh execution is asserted.
+
+### 21.2 Synchronize installation docs with releases
+
+**Contract / acceptance:** Verify actual published tag/assets and each channel availability; replace stale v0.2.0 examples via tested mechanism, do not invent package links.
+
+**Issue:** [#62](https://github.com/YoungLionOrganization/Music-Player/issues/62) — Synchronize installation documentation with verified published versions. Reproduce on current source before implementing; the original audit may be stale.
+
+### 21.3 Complete authenticated OBS publication
+
+**Contract / acceptance:** Validate target project/package provisioning and scoped source-write permission, source/build status and recovery; no credential or external mutation without approval.
+
+**Issue:** [#61](https://github.com/YoungLionOrganization/Music-Player/issues/61) — Complete authenticated OBS source publication and build verification. Reproduce on current source before implementing; the original audit may be stale.
+
+### 21.4 Qualify macOS signing/notarization
+
+**Contract / acceptance:** Developer ID, hardened runtime and entitlement review, notarization/staple verification on clean Mac, protect credentials; ad-hoc not production signing.
+
+**Issue:** [#60](https://github.com/YoungLionOrganization/Music-Player/issues/60) — Add Developer ID signing and macOS notarization support. Reproduce on current source before implementing; the original audit may be stale.
+
+### 21.5 Generate actual release SBOM
+
+**Contract / acceptance:** SPDX/CycloneDX actual staged inventory, versions, license and digest binding; verify transitive runtime and corresponding notices.
+
+**Issue:** [#59](https://github.com/YoungLionOrganization/Music-Player/issues/59) — Generate release SBOMs and dependency/license inventory. Reproduce on current source before implementing; the original audit may be stale.
+
+### 21.6 Merge multi-app package indexes atomically
+
+**Contract / acceptance:** Shared packages.younglion.xyz repository index merge with lock/conditional write or immutable version pointer, preserve other apps, signing and rollback; test concurrency.
+
+**Issue:** [#55](https://github.com/YoungLionOrganization/Music-Player/issues/55) — Implement atomic multi-application package repository index merging. Reproduce on current source before implementing; the original audit may be stale.
+
+### 21.7 Validate exact-candidate publication
+
+**Contract / acceptance:** Exact main SHA, successful CI/artifact run, allowlist/checksums/signature, publisher/environment and duplicate/draft recovery; no new request or automatic release.
+
+### 21.8 Qualify Linux channels separately
+
+**Contract / acceptance:** Arch/Pacman, APT, RPM/COPR, PPA, OBS, Alpine, Snap and Flatpak: distinguish build, upload, signing and actual client availability; clean install/upgrade.
+
+### 21.9 Qualify Windows/macOS/Android distribution
+
+**Contract / acceptance:** Portable archives/DMG/APK and optional installers/store channels, actual platform startup and signing; Android keystore continuity and versionCode only authorized.
+
+### 21.10 Optimize package storage and egress
+
+**Contract / acceptance:** Measure R2 quota and repeated binaries/source, immutable dedup and retention with rollback; no removal of published assets without approval.
+
+### 21.11 Verify distribution failure recovery
+
+**Contract / acceptance:** Independent channel status, idempotent retry for exact published release, no overwrite of unrelated app indexes or bypass of signature; report partial success.
+
+## 22.0 Long-term product direction and governance
+
+**Priority:** P2. **Ownership / inspection:** AGENT.md; AGENTS.md; ROADMAP.md; ARCHITECTURE.md; README.md; docs.
+
+Stabilize v0.3.x direction before expanded features. Future versions are proposals, not commitments. Permanent IDs, narrow evidence and atomic commits apply throughout (governance P0).
+
+### 22.1 Maintain stable references and agent workflow
+
+**Contract / acceptance:** Read preamble, leaf, ancestors and prerequisites; automatic ranges/parent checks; report exact evidence and issue status; English Atomic & Incremental Conventional Commits.
+
+### 22.2 Map all open issue findings
+
+**Contract / acceptance:** All 60 open issues get primary brief; reproduce old audit findings against current source, mark partial implementation and do not close on docs.
+
+### 22.3 Preserve existing product constraints
+
+**Contract / acceptance:** AGENT.md owns host/extension/build/SemVer rules; AGENTS.md process and safety, keep both consistent; no forced framework or unrelated behavior change.
+
+### 22.4 Define proposed stabilization scope
+
+**Contract / acceptance:** Audio output, crackles, Android lifecycle/performance, library and Windows CI prioritized; exact next version decided by owner.
+
+### 22.5 Evaluate optional advanced audio features
+
+**Contract / acceptance:** Post-stability gapless, playback speed and optional DSP/equalizer only with quality/latency and backend proof; no implicit alteration to audio.
+
+### 22.6 Evaluate further local ecosystem integration
+
+**Contract / acceptance:** Resonance read-only contract first, other YoungLion tools only approved versioned boundaries; no mandatory accounts or servers.
+
+### 22.7 Define stable release acceptance
+
+**Contract / acceptance:** Cross-platform actual playback, scale, accessibility, SDK/catalog integrity and clean update/rollback; no promised release date.
+
+### 22.8 Keep resource strategies visible
+
+**Contract / acceptance:** Report applicable offloading/unloading/lazy/unloading+lazy/automatic policy, measured benefits vs pending; no model-specific strategy imposed on music player.
