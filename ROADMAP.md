@@ -31,3 +31,21 @@ The Linux checks play a reference tone and switch to the alternate shell during 
 - [x] Connect desktop search and QML installation to the catalog. Verify the index signature and package digest before staging.
 - [ ] Add package detail views, downgrade protection and automatic update checks. Verify that a corrupt update leaves the active shell available.
 - [ ] Document server setup, backups, restore and signing key custody. Verify the full developer, moderator and player workflow on a fresh installation.
+
+## Verification plan
+
+Baseline `71e38326d3`. Read the [architecture preamble](ARCHITECTURE.md#system-boundary) and [agent rules](AGENTS.md). These proposed checks track evidence separately from feature delivery. Existing release plans and policies retain their priority.
+
+Start with 1.1. Use its baseline for downstream comparisons. Within each group establish the normal case before the edge case. Record revision, environment, path, input and observed result beside each completed leaf. Keep partial work open and add child IDs without renumbering. Recheck parents after every change.
+
+- [ ] 1.0 Playback continuity — [contract](ARCHITECTURE.md#L15-L19)
+  - [ ] 1.1 Switch shells while playing a reference tone and compare queue and position. [Evidence criteria](ARCHITECTURE.md#L21-L23)
+  - [ ] 1.2 Fail shell initialization and return to the bundled shell without losing the session. [Evidence criteria](ARCHITECTURE.md#L25-L27)
+
+- [ ] 2.0 Extension lifecycle — [contract](ARCHITECTURE.md#L29-L33)
+  - [ ] 2.1 Register, disable and remove a test contribution and inspect state after restart. [Evidence criteria](ARCHITECTURE.md#L35-L37)
+  - [ ] 2.2 Reject a duplicate ID or unsafe entry path and keep the previous manifest usable. [Evidence criteria](ARCHITECTURE.md#L39-L41)
+
+- [ ] 3.0 Android controls — [contract](ARCHITECTURE.md#L43-L47)
+  - [ ] 3.1 Compare system controls and displayed metadata for a provider track on a device. [Evidence criteria](ARCHITECTURE.md#L49-L51)
+  - [ ] 3.2 Cancel a scan during decoding and verify the active queue remains responsive. [Evidence criteria](ARCHITECTURE.md#L53-L55)
