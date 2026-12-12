@@ -32,6 +32,14 @@ The Linux checks play a reference tone and switch to the alternate shell during 
 - [ ] Add package detail views, downgrade protection and automatic update checks. Verify that a corrupt update leaves the active shell available.
 - [ ] Document server setup, backups, restore and signing key custody. Verify the full developer, moderator and player workflow on a fresh installation.
 
+## Proposed delivery order
+
+Use the linked checks to identify gaps first. If the current implementation already passes, record the evidence and skip the change. These proposals carry no release commitment.
+
+1. Preserve active playback through fallback and live shell replacement. [Checks 1.1 and 1.2](ARCHITECTURE.md#L15-L27)
+2. Complete disable, removal and ABI checks per contribution type. [Checks 2.1 and 2.2](ARCHITECTURE.md#L29-L41)
+3. Qualify provider cancellation, session controls and TV navigation on actual devices. [Checks 3.1 and 3.2](ARCHITECTURE.md#L43-L55)
+
 ## Verification plan
 
 Baseline `71e38326d3`. Read the [architecture preamble](ARCHITECTURE.md#system-boundary) and [agent rules](AGENTS.md). These proposed checks track evidence separately from feature delivery. Existing release plans and policies retain their priority.
