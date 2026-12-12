@@ -899,7 +899,7 @@ Root runtime C++17 and Qt 6.8 floor (not C++20/23 from other projects), out-of-t
 
 ### 20.2 Resolve current Windows x64 CTest failure
 
-**Contract / acceptance:** CI #311 at 04070e30f856 failed Windows x64 CTest; inspect failing test/log and reproduce, fix root cause, keep tests and rerun exact matrix; other jobs succeeded.
+**Contract / acceptance.** CI #311 at `04070e30f856` failed Windows x64 `player-queue` when the Studio fixture could not atomically replace its history file. Keep the queue assertions and verify the replacement and live queue update on the Windows x64 matrix. [Local verification](ROADMAP.md#windows-x64-ctest-202)
 
 ### 20.3 Record historical green CI
 

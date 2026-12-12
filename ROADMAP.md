@@ -364,3 +364,9 @@ Snapshot: 2026-12-13; 60 open issues, not pull requests. No issue mutations. Sev
 ## Evidence maintenance
 
 Record completed evidence beside the brief or linked report. Keep specialized docs current when contracts or observed results change. Reconcile future issues without renumbering. No release metadata, request or package changes are implied.
+
+### Windows x64 CTest (20.2)
+
+[CI #311](https://github.com/YoungLionOrganization/Music-Player/actions/runs/49031720587/job/150817037061) stopped `player-queue` with `Cannot publish Studio fixture: Access is denied.` The failed replacement prevented the live queue group from receiving the new snapshot. The fixture in `tests/player-queue.cpp` retries failed atomic renames up to 20 attempts and includes a Windows case that holds the history file open for the first attempt.
+
+Local verification used Debian 13 x86_64, Qt 6.8.3 and a PulseAudio null sink, with the change based on `2902f97bccd3a65b61f327bd2b4649551211c4c9`. `ctest --test-dir /workspace/work/music-build --output-on-failure` passed all eight tests with isolated Qt test data. A synthetic `EACCES` on the Studio history rename failed before the retry and passed with it. A persistent `EACCES` still failed after 20 attempts. The changed revision still needs a Windows x64 CI run.

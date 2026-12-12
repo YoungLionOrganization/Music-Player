@@ -503,11 +503,22 @@ int main(int argc, char **argv)
     const auto studioSecond = data.filePath("studio/second.wav");
     if (!writeWave(studioSong) || !writeWave(studioSecond)) return 1;
     auto publish = [&](const QJsonArray &records) {
-        QSaveFile file(studioHistory);
         const auto bytes = QJsonDocument(records).toJson();
-        if (file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.commit()) return true;
-        std::fprintf(stderr, "Cannot publish Studio fixture: %s\n", qPrintable(file.errorString()));
-        return false;
+        for (int attempt = 1; ; ++attempt) {
+            QSaveFile file(studioHistory);
+            if (file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size()) {
+                if (file.commit()) return true;
+                // Retry an atomic replacement blocked by a short-lived reader.
+                if (file.error() == QFileDevice::RenameError && attempt < 20) {
+                    QEventLoop delay;
+                    QTimer::singleShot(25, &delay, &QEventLoop::quit);
+                    delay.exec();
+                    continue;
+                }
+            }
+            std::fprintf(stderr, "Cannot publish Studio fixture: %s\n", qPrintable(file.errorString()));
+            return false;
+        }
     };
     const QJsonObject one{{"title","Studio title"},{"path",studioSong}};
     const QJsonObject two{{"title","Second generated song"},{"path",studioSecond}};
@@ -582,8 +593,16 @@ int main(int argc, char **argv)
     ok &= check(player.removePlaylistTrack("Renamed live",0) && player.queueSize() == studioGroupSize + 3 &&
                 player.source() == studioUrl && player.index() == 0, "Linked playlist removal lost current track");
     const auto currentBeforeStudio = player.source();
-    ok &= check(publish(QJsonArray{one,two,QJsonObject{{"title","Third"},{"path",thirdPath}}}) &&
-                waitFor([&] { return !player.libraryBusy() && player.playlistTracks(smart).size() == 3 &&
+#ifdef Q_OS_WIN
+    // A reader on Windows can block replacement until its file handle closes.
+    QFile historyReader(studioHistory);
+    if (!check(historyReader.open(QIODevice::ReadOnly), "Cannot hold Studio history open for replacement test"))
+        return 1;
+    QTimer::singleShot(0, &historyReader, [&historyReader] { historyReader.close(); });
+#endif
+    if (!publish(QJsonArray{one,two,QJsonObject{{"title","Third"},{"path",thirdPath}}}))
+        return 1;
+    ok &= check(waitFor([&] { return !player.libraryBusy() && player.playlistTracks(smart).size() == 3 &&
                     player.queueGroups().value(1).toMap().value("count").toInt() == 3; }) &&
                 player.source() == currentBeforeStudio, "Studio event did not update its live queue group");
     player.moveQueueGroup(0,2);
