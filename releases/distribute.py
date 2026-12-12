@@ -1,4 +1,4 @@
-"""Mirror a published GitHub release to the YoungLion package bucket."""
+"""Publish verified GitHub download links and signed native repositories."""
 
 import argparse
 import json
@@ -94,8 +94,22 @@ def publish(tag, assets, native, metadata, expected):
 
     # A new signing attempt produces fresh signatures. Link only a complete snapshot.
     snapshot = f"{prefix}/native/{run}-{attempt}"
+    repository = os.environ["GITHUB_REPOSITORY"]
+    require(repository == "YoungLionOrganization/Music-Player"
+            and not api(f"repos/{repository}")["private"], "Expected public Music Player repository")
+    release = api(f"repos/{repository}/releases/tags/{tag}")
+    require(not release["draft"] and not release["prerelease"] and release["published_at"],
+            "Expected published stable release")
+    pages = api(f"repos/{repository}/releases/{release['id']}/assets?per_page=100", "--paginate", "--slurp")
+    remote = {item["name"]: item for page in pages for item in page}
+    require(set(remote) == expected, "Published asset set differs from allowlist")
     for filename in sorted(expected):
-        bucket.upload(assets / filename, f"{prefix}/downloads/{filename}")
+        info = inspect_asset(assets / filename)
+        item = remote[filename]
+        require(item["state"] == "uploaded" and item["size"] == info["size"]
+                and item.get("digest") == "sha256:" + info["sha256"]
+                and item["browser_download_url"] == f"https://github.com/{repository}/releases/download/{tag}/{filename}",
+                f"GitHub asset not verified: {filename}")
     for path in sorted(native.rglob("*")):
         if path.is_dir() and not path.is_symlink():
             continue
@@ -104,7 +118,8 @@ def publish(tag, assets, native, metadata, expected):
     index = {
         "tag": tag,
         "release_commit": commit,
-        "downloads": f"{public}/{prefix}/downloads/",
+        "downloads": f"https://github.com/{repository}/releases/download/{tag}/",
+        "download_provider": "github",
         "apt": f"{public}/{snapshot}/apt/",
         "rpm": f"{public}/{snapshot}/rpm/",
     }
@@ -112,7 +127,7 @@ def publish(tag, assets, native, metadata, expected):
         path = Path(directory) / "distribution.json"
         path.write_text(json.dumps(index, indent=2) + "\n", encoding="utf-8")
         info = inspect_asset(path)
-        identity = {"sha256": info["sha256"], "release-commit": commit}
+        identity = {"sha256": info["sha256"], "release-commit": commit, "download-provider": "github"}
         if bucket.put(path, marker, identity, "--content-type", "application/json") is None:
             current = bucket.request("head-object", marker)
             require(current.get("Metadata", {}).get("release-commit") == commit,
