@@ -3,6 +3,7 @@ if(POLICY CMP0207)
     cmake_policy(SET CMP0207 NEW)
 endif()
 project(MusicPlayerApp LANGUAGES CXX)
+include(CTest)
 
 find_package(Qt6 6.8 REQUIRED COMPONENTS Quick QuickControls2 Multimedia Sql Svg)
 qt_standard_project_setup(REQUIRES 6.8)
@@ -36,7 +37,6 @@ if(NOT ANDROID AND NOT IOS)
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/examples/spectrum")
 endif()
 
-include(CTest)
 if(BUILD_TESTING AND NOT ANDROID AND NOT IOS)
     qt_add_executable(PlayerQueueTest tests/player-queue.cpp src/Player.cpp src/Player.h)
     target_include_directories(PlayerQueueTest PRIVATE src)
@@ -53,9 +53,13 @@ if(BUILD_TESTING AND NOT ANDROID AND NOT IOS)
     add_test(NAME player-queue COMMAND PlayerQueueTest)
     add_test(NAME playlist-ui COMMAND $<TARGET_FILE:MusicPlayerApp> --verify-playlist-ui)
     add_test(NAME theme-ui COMMAND $<TARGET_FILE:MusicPlayerApp> --verify-theme)
+    add_test(NAME queue-errors-ui COMMAND $<TARGET_FILE:MusicPlayerApp> --verify-queue-errors)
     set_tests_properties(playlist-ui theme-ui PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software"
         TIMEOUT 20)
+    set_tests_properties(queue-errors-ui PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1"
+        TIMEOUT 60)
     set_tests_properties(player-queue PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_FORCE_STDERR_LOGGING=1"
         TIMEOUT 180)

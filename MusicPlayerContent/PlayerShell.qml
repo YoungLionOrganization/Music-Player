@@ -1494,6 +1494,7 @@ Item {
 
                         ListView {
                             id: tracks
+                            objectName: "queueOrLibraryTrackList"
                             function focusTrack(index) {
                                 const row = Math.max(0, Math.min(count - 1, index))
                                 currentIndex = row
@@ -1614,6 +1615,7 @@ Item {
                                         }
                                         Label {
                                             Layout.fillWidth: true
+                                            objectName: "queuePlaybackFailureLabel"
                                             visible: track.playbackFailed
                                             text: qsTr("Playback failed")
                                             color: Constants.playbackError
@@ -2483,6 +2485,7 @@ Item {
                         }
                     }
                     Label {
+                        objectName: "playbackEndLabel"
                         text: {
                             if (shell.player.seekable || shell.player.index < 0)
                                 return shell.time(shell.player.duration)

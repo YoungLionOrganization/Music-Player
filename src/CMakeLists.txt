@@ -3,6 +3,9 @@ qt_add_executable(MusicPlayerApp MANUAL_FINALIZATION
     "${app_root}/App/main.cpp" Player.cpp Player.h Plugins.cpp Plugins.h)
 set_target_properties(MusicPlayerApp PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 target_compile_definitions(MusicPlayerApp PRIVATE MUSICPLAYER_RELEASE="${MUSICPLAYER_RELEASE}")
+if(BUILD_TESTING)
+    target_compile_definitions(MusicPlayerApp PRIVATE MUSICPLAYER_QUEUE_UI_TEST)
+endif()
 if(APPLE)
     set_target_properties(MusicPlayerApp PROPERTIES MACOSX_BUNDLE TRUE
         MACOSX_BUNDLE_GUI_IDENTIFIER xyz.younglion.musicplayer
