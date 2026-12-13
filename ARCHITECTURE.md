@@ -77,7 +77,15 @@ One C++ Player owns playback, queue and persistent state; shells and platform co
 
 **Contract / acceptance:** Mark missing/unreadable/invalid tracks; bounded explicit skip or stop policy, no infinite retry or unexpected deletion.
 
-**Issue:** [#8](https://github.com/YoungLionOrganization/Music-Player/issues/8) — Handle missing or corrupt queue entries without stalling playback. Reproduce on current source before implementing; the original audit may be stale.
+**Issue:** [#8](https://github.com/YoungLionOrganization/Music-Player/issues/8) — Handle missing or corrupt queue entries without stalling playback. [Local-file recovery evidence](ROADMAP.md#local-file-recovery-17).
+
+#### 1.7.1 Retry the selected local file on Linux
+
+**Contract / acceptance.** Missing and corrupt WAVs report failure and remain selected under Repeat One. After restoring the file, an explicit Play reloads the same entry without changing the queue.
+
+#### 1.7.2 Qualify failure reporting across entries and platforms
+
+**Contract / acceptance.** Verify unreadable files, inactive queue entries and failure visibility on each target. Exercise Android provider errors separately from regular file paths.
 
 ### 1.8 Recover interrupted HTTP(S) streams
 

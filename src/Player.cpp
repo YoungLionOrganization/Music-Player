@@ -2299,8 +2299,16 @@ void Player::toggle()
 
 void Player::play()
 {
-    if (m_index >= 0)
-        m_media->play();
+    if (m_index < 0) return;
+    const auto selected = m_queue.at(m_index);
+    if (selected.isLocalFile() && m_media->mediaStatus() == QMediaPlayer::InvalidMedia) {
+        // Qt keeps the failed source and ignores setSource for the same URL.
+        m_error.clear();
+        m_media->setSource(QUrl());
+        m_media->setSource(selected);
+        emit stateChanged();
+    }
+    m_media->play();
 }
 
 void Player::pause()

@@ -485,16 +485,16 @@ int main(int argc, char **argv)
                 !player.transitioning() && clearNotifications == 1 &&
                 persisted.value("queue").toStringList().isEmpty() &&
                 player.playlists().contains("Large playlist"), "Clear queue failed or affected saved playlists");
-    auto waitFor = [&](auto condition) {
+    auto waitFor = [&](auto condition, int timeout = 15000) {
         QElapsedTimer elapsed;
         elapsed.start();
-        while (!condition() && elapsed.elapsed() < 15000) {
+        while (!condition() && elapsed.elapsed() < timeout) {
             QCoreApplication::processEvents();
             QThread::msleep(10);
         }
         const bool satisfied = condition();
         if (!satisfied)
-            std::fprintf(stderr, "Studio wait timed out: %s (library busy=%d)\n",
+            std::fprintf(stderr, "Player wait timed out: %s (library busy=%d)\n",
                          qPrintable(player.resonanceStatus()), int(player.libraryBusy()));
         return satisfied;
     };
@@ -629,6 +629,30 @@ int main(int argc, char **argv)
     player.clearQueue();
     ok &= check(player.addToPlaylist("Independent",{secondUrl}) && player.queueSize() == 0 &&
                 player.queueGroups().isEmpty(), "Cleared group was resurrected by a playlist edit");
+
+    player.setRepeat(2);
+    const auto missing = QUrl::fromLocalFile(data.filePath("missing.wav"));
+    const auto corrupt = QUrl::fromLocalFile(data.filePath("corrupt.wav"));
+    {
+        QFile invalid(corrupt.toLocalFile());
+        const QByteArray bytes("invalid WAV");
+        if (!invalid.open(QIODevice::WriteOnly) || invalid.write(bytes) != bytes.size()) return 1;
+    }
+    for (const auto &broken : {missing, corrupt}) {
+        player.enqueue(broken);
+        if (broken == corrupt) player.enqueue(first);
+        const auto queue = player.queue();
+        player.play();
+        ok &= check(waitFor([&] { return !player.error().isEmpty() && !player.playing(); }, 5000) &&
+                    player.source() == broken && player.index() == 0 && player.queue() == queue,
+                    "A failed local track was skipped or removed under Repeat One");
+        if (!writeWave(broken.toLocalFile())) return 1;
+        player.play();
+        ok &= check(waitFor([&] { return player.playing() && player.duration() > 0 && player.error().isEmpty(); }, 5000) &&
+                    player.source() == broken && player.index() == 0 && player.queue() == queue,
+                    "Play did not reload the repaired local track");
+        player.clearQueue();
+    }
     std::fprintf(stderr, "PlayerQueueTest: %s\n", ok ? "passed" : "failed");
     return ok ? 0 : 1;
 }
