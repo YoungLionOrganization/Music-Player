@@ -1566,6 +1566,7 @@ Item {
                                 required property int index
                                 readonly property bool inLibrary: shell.browserSection === 2
                                 readonly property bool currentTrack: !inLibrary && index === shell.player.index
+                                readonly property bool playbackFailed: !inLibrary && trackData.playbackFailed === true
                                 width: Math.max(0, ListView.view.width - 12)
                                 implicitHeight: shell.compact ? 56 : 48
                                 leftPadding: 10
@@ -1573,6 +1574,7 @@ Item {
                                 topPadding: 4
                                 bottomPadding: 4
                                 Accessible.name: qsTr("Play %1").arg(trackData.title)
+                                Accessible.description: playbackFailed ? qsTr("Playback failed") : ""
                                 background: Rectangle {
                                     radius: 10
                                     color: track.currentTrack ? Constants.surfaceSelected
@@ -1600,12 +1602,24 @@ Item {
                                         }
                                         horizontalAlignment: Text.AlignHCenter
                                     }
-                                    Label {
-                                        text: track.trackData.title
+                                    ColumnLayout {
                                         Layout.fillWidth: true
                                         Layout.minimumWidth: 0
-                                        elide: Text.ElideRight
-                                        font.weight: track.currentTrack ? Font.DemiBold : Font.Normal
+                                        spacing: 0
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: track.trackData.title
+                                            elide: Text.ElideRight
+                                            font.weight: track.currentTrack ? Font.DemiBold : Font.Normal
+                                        }
+                                        Label {
+                                            Layout.fillWidth: true
+                                            visible: track.playbackFailed
+                                            text: qsTr("Playback failed")
+                                            color: Constants.playbackError
+                                            font.pixelSize: 12
+                                            elide: Text.ElideRight
+                                        }
                                     }
                                     RowMenuButton {
                                         id: addTrackAction
@@ -2469,8 +2483,13 @@ Item {
                         }
                     }
                     Label {
-                        text: shell.player.index >= 0 && !shell.player.seekable && shell.player.duration === 0
-                              ? qsTr("Live") : shell.time(shell.player.duration)
+                        text: {
+                            if (shell.player.seekable || shell.player.index < 0)
+                                return shell.time(shell.player.duration)
+                            if (!/^https?:/i.test(String(shell.player.source)))
+                                return ""
+                            return shell.player.duration === 0 ? qsTr("Live") : shell.time(shell.player.duration)
+                        }
                         color: Constants.textSecondary
                     }
                 }

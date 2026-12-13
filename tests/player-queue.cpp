@@ -638,6 +638,11 @@ int main(int argc, char **argv)
         const QByteArray bytes("invalid WAV");
         if (!invalid.open(QIODevice::WriteOnly) || invalid.write(bytes) != bytes.size()) return 1;
     }
+    const auto rowFailed = [&player](int row) {
+        auto *model = player.queueModel();
+        return model->data(model->index(row, 0), TrackListModel::TrackDataRole)
+            .toMap().value("playbackFailed").toBool();
+    };
     for (const auto &broken : {missing, corrupt}) {
         player.enqueue(broken);
         if (broken == corrupt) player.enqueue(first);
@@ -646,11 +651,29 @@ int main(int argc, char **argv)
         ok &= check(waitFor([&] { return !player.error().isEmpty() && !player.playing(); }, 5000) &&
                     player.source() == broken && player.index() == 0 && player.queue() == queue,
                     "A failed local track was skipped or removed under Repeat One");
+        ok &= check(rowFailed(0), "The failed queue row was not marked");
+        int repairedRow = 0;
+        if (broken == corrupt) {
+            player.playAt(1);
+            ok &= check(player.index() == 1 && rowFailed(0) && !rowFailed(1),
+                        "Selecting another track cleared or moved the queue failure mark");
+            player.move(0, 1);
+            repairedRow = 1;
+            ok &= check(player.index() == 0 && !rowFailed(0) && rowFailed(1),
+                        "Queue reorder did not retain the mark on the failed source");
+            player.enqueue(broken);
+            ok &= check(rowFailed(1) && rowFailed(2), "Duplicate queue entries disagree about the same failed source");
+        }
+        const auto retryQueue = player.queue();
         if (!writeWave(broken.toLocalFile())) return 1;
-        player.play();
+        if (repairedRow == player.index()) player.play();
+        else player.playAt(repairedRow);
         ok &= check(waitFor([&] { return player.playing() && player.duration() > 0 && player.error().isEmpty(); }, 5000) &&
-                    player.source() == broken && player.index() == 0 && player.queue() == queue,
+                    player.source() == broken && player.index() == repairedRow && player.queue() == retryQueue,
                     "Play did not reload the repaired local track");
+        ok &= check(!rowFailed(repairedRow), "A successful reload left the queue row marked as failed");
+        if (broken == corrupt)
+            ok &= check(!rowFailed(2), "A successful reload left a duplicate row marked as failed");
         player.clearQueue();
     }
     std::fprintf(stderr, "PlayerQueueTest: %s\n", ok ? "passed" : "failed");

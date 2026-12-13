@@ -424,6 +424,12 @@ void Player::syncSystemAudioOutput()
 
 void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
 {
+    const auto updateQueueFailure = [this, media](bool failed) {
+        const auto url = media->source();
+        const int row = media == m_media ? m_index : m_pendingIndex;
+        if (!url.isEmpty() && m_queue.value(row) == url)
+            m_queueModel.setPlaybackFailed(url, failed);
+    };
     connect(media,&QMediaPlayer::positionChanged,this,[this,media] {
         if (m_transitionGuard) return;
         if (media!=m_media) {
@@ -460,8 +466,9 @@ void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
     connect(media,&QMediaPlayer::metaDataChanged,this,[this,media] {
         if (media==m_media && !m_transitionGuard) emit stateChanged();
     });
-    connect(media,&QMediaPlayer::errorOccurred,this,[this,media](auto,const QString &error) {
+    connect(media,&QMediaPlayer::errorOccurred,this,[this,media,updateQueueFailure](auto,const QString &error) {
         if (m_transitionGuard) return;
+        updateQueueFailure(true);
         if (media!=m_media) {
             if (m_pendingIndex>=0) QTimer::singleShot(0,this,[this,media,serial=m_transitionSerial] {
                 if (serial==m_transitionSerial && media!=m_media && m_pendingIndex>=0) fallbackTransition();
@@ -471,8 +478,12 @@ void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
         cancelTransition();
         m_error=error; clearAnalysis(); emit stateChanged();
     });
-    connect(media,&QMediaPlayer::mediaStatusChanged,this,[this,media](auto status) {
+    connect(media,&QMediaPlayer::mediaStatusChanged,this,[this,media,updateQueueFailure](auto status) {
         if (m_transitionGuard) return;
+        if (status == QMediaPlayer::InvalidMedia)
+            updateQueueFailure(true);
+        else if (status == QMediaPlayer::LoadedMedia || status == QMediaPlayer::BufferedMedia)
+            updateQueueFailure(false);
         if (media!=m_media) {
             if (m_pendingIndex>=0 && status==QMediaPlayer::InvalidMedia)
                 QTimer::singleShot(0,this,[this,media,serial=m_transitionSerial] {

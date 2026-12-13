@@ -379,7 +379,7 @@ OBS, AUR, AppImage, public Flathub and the mobile/desktop app stores are not cur
 ## Play music and try extensions
 
 - Open **Add music** to select files, scan a folder, or enter a stream URL. Select an item in the queue to play it.
-- If a local file fails to open, the player shows an error and keeps that entry selected. Choose another track, or restore the file at its original path and press **Play** to try again.
+- If a local file fails to open, its queue row shows **Playback failed**. The status stays visible when you select another track. Restore the file at its original path and play it again to clear the status after it opens successfully.
 - Select **Playlists** in the main navigation to browse, search, create and edit saved playlists independently of the queue. Play directly from a saved list, add tracks, create from a folder, and import/export standard playlist formats. See [playlist guide](docs/playlists.md).
 - Under **Settings → Appearance → Theme color**, choose a preset or custom global accent, or restore YoungLion Gold. The separate logo override is optional.
 - Open **Settings**, load `examples/compact/manifest.json` from a release archive or `plugins/compact/manifest.json` from a source checkout, and choose **Compact** while music plays. Use **Return to YoungLion** or **Ctrl+Shift+R** to switch back.

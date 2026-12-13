@@ -3,6 +3,7 @@
 #include <QVariantList>
 #include <QVariantMap>
 #include <QCache>
+#include <QSet>
 #include <QUrl>
 #include <functional>
 #include <algorithm>
@@ -81,8 +82,16 @@ public:
         if (role == TrackListModel::UrlRole) return url;
         if (role == TrackListModel::TitleRole || role == Qt::DisplayRole) return label ? label(url) : url.fileName();
         if (role == TrackListModel::TrackDataRole)
-            return QVariantMap{{"url",url},{"title",label ? label(url) : url.fileName()}};
+            return QVariantMap{{"url",url},{"title",label ? label(url) : url.fileName()},
+                               {"playbackFailed",failedSources.contains(url)}};
         return {};
+    }
+    void setPlaybackFailed(const QUrl &url, bool failed) {
+        if (failedSources.contains(url) == failed) return;
+        if (failed) failedSources.insert(url);
+        else failedSources.remove(url);
+        for (auto row = urls.indexOf(url); row >= 0; row = urls.indexOf(url, row + 1))
+            emit dataChanged(index(int(row),0), index(int(row),0), {TrackListModel::TrackDataRole});
     }
     void setLabel(Label source) { label = std::move(source); }
     void refreshLabels() { if (rowCount() > 0) emit dataChanged(index(0,0), index(rowCount()-1,0), {TrackListModel::TitleRole, TrackListModel::TrackDataRole, Qt::DisplayRole}); }
@@ -97,6 +106,12 @@ public:
         int prefix = 0;
         while (prefix < oldSize && prefix < newSize && urls.at(prefix) == next.at(prefix)) ++prefix;
         if (prefix == oldSize && prefix == newSize) return;
+        if (!failedSources.isEmpty()) {
+            QSet<QUrl> retained;
+            for (const auto &url : next)
+                if (failedSources.contains(url)) retained.insert(url);
+            failedSources.swap(retained);
+        }
         int suffix = 0;
         while (suffix < oldSize-prefix && suffix < newSize-prefix &&
                urls.at(oldSize-1-suffix) == next.at(newSize-1-suffix)) ++suffix;
@@ -113,6 +128,7 @@ public:
     }
 private:
     QList<QUrl> urls;
+    QSet<QUrl> failedSources;
     QStringList groupKeys;
     QList<int> groupEnds;
     Label label;

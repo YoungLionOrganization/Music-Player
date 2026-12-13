@@ -85,7 +85,7 @@ One C++ Player owns playback, queue and persistent state; shells and platform co
 
 #### 1.7.2 Qualify failure reporting across entries and platforms
 
-**Contract / acceptance.** Verify unreadable files, inactive queue entries and failure visibility on each target. Exercise Android provider errors separately from regular file paths.
+**Contract / acceptance.** Keep a playback failure visible on affected queue rows after switching tracks. Clear the mark when the source opens successfully. Keep `Live` off failed local files. Verify unreadable files and inactive queue rows on each target, and exercise Android provider errors separately.
 
 ### 1.8 Recover interrupted HTTP(S) streams
 
