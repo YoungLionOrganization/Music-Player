@@ -35,7 +35,7 @@ Dependencies: 1/5 before 4 and platform transport; 6/7 before 8/9; 10 before 11;
   - [ ] 1.6 Preserve session restoration — [Architecture L72–L74](ARCHITECTURE.md#L72-L74)
   - [ ] 1.7 Handle corrupted queue entries — [#8](https://github.com/YoungLionOrganization/Music-Player/issues/8) — [Architecture L76–L80](ARCHITECTURE.md#L76-L80)
     - [x] 1.7.1 Retry the selected local file on Linux — [Architecture L82–L84](ARCHITECTURE.md#L82-L84)
-    - [ ] 1.7.2 Qualify failure reporting across entries and platforms — [Architecture L86–L88](ARCHITECTURE.md#L86-L88)
+    - [ ] 1.7.2 Qualify failure reporting across entries and platforms — [Linux UI evidence](#queue-error-visibility-172) — [Architecture L86–L88](ARCHITECTURE.md#L86-L88)
   - [ ] 1.8 Recover interrupted HTTP(S) streams — [#7](https://github.com/YoungLionOrganization/Music-Player/issues/7) — [Architecture L90–L94](ARCHITECTURE.md#L90-L94)
   - [ ] 1.9 Qualify playback speed — [#10](https://github.com/YoungLionOrganization/Music-Player/issues/10) — [Architecture L96–L100](ARCHITECTURE.md#L96-L100)
 
@@ -375,4 +375,10 @@ Local verification used Debian 13 x86_64, Qt 6.8.3 and a PulseAudio null sink, w
 
 ### Local-file recovery (1.7)
 
-On Debian 13 x86_64 with Qt 6.8.3, FFmpeg and a PulseAudio null sink, `ctest --test-dir /workspace/work/music-build -R '^player-queue$' --output-on-failure` reproduced the failure on `d6f048f267cf247e9871ba022c417fb59267c0f4` with the new cases in `tests/player-queue.cpp`. Both a missing WAV and a corrupt WAV stayed selected with an error under Repeat One. Replacing either with valid PCM at the same path left Play stalled until `Player::play()` reloaded `InvalidMedia` for the selected local file. The repaired file started playing with its error cleared and queue preserved. Windows, macOS, Android provider paths and failure indicators for other queue entries remain unverified.
+On Debian 13 x86_64 with Qt 6.8.3, FFmpeg and a PulseAudio null sink, `ctest --test-dir /workspace/work/music-build -R '^player-queue$' --output-on-failure` reproduced the failure on `d6f048f267cf247e9871ba022c417fb59267c0f4` with the new cases in `tests/player-queue.cpp`. Both a missing WAV and a corrupt WAV stayed selected with an error under Repeat One. Replacing either with valid PCM at the same path left Play stalled until `Player::play()` reloaded `InvalidMedia` for the selected local file. The repaired file started playing with its error cleared and queue preserved.
+
+### Queue error visibility (1.7.2)
+
+An offscreen Qt Quick check at `a4a1e61030dc8a867f37d092e81678c85eb5438e` exercised the bundled `MusicPlayerContent/PlayerShell.qml` on Debian 13 x86_64 with Qt 6.8.3 and FFmpeg. The queue contained a valid PCM WAV, a missing path, a corrupt WAV and a valid WAV with mode `000`. The check activated each row and returned to the valid track at 400×720 and 1120×720.
+
+All six failure cases showed `Could not open file` in the playback bar and kept the failed row selected and the queue intact. Selected rows used the ordinary music icon and selection highlight. The wide playback bar also showed `Live` for the failed local files. Switching back to the valid track cleared the error, and the failed row again showed its usual number and filename. The queue has no per-row failure indicator before or after activation. Windows, macOS and Android provider errors still need target verification.
