@@ -11,6 +11,37 @@
 #include <QTemporaryDir>
 #include <QThread>
 
+#ifdef Q_OS_WIN
+#include <QDir>
+#include <QProcess>
+#include <QRegularExpression>
+#endif
+
+#ifndef Q_OS_ANDROID
+inline bool makeUnreadableWave(const QString &path)
+{
+    if (!writeWave(path)) return false;
+#ifdef Q_OS_WIN
+    // QFile's permission bits on Windows cannot deny read access. Apply an
+    // NTFS deny ACE to this fixture only, leaving metadata and deletion available.
+    QProcess identity;
+    identity.start("whoami.exe", {"/user", "/fo", "csv", "/nh"});
+    if (!identity.waitForFinished(5000) || identity.exitStatus() != QProcess::NormalExit
+        || identity.exitCode() != 0)
+        return false;
+    const auto sid = QRegularExpression("S-1-[0-9]+(?:-[0-9]+)+")
+        .match(QString::fromLatin1(identity.readAllStandardOutput()));
+    if (!sid.hasMatch() || QProcess::execute("icacls.exe",
+        {QDir::toNativeSeparators(path), "/deny", "*" + sid.captured() + ":(RD)"}) != 0)
+        return false;
+#else
+    if (!QFile::setPermissions(path, {})) return false;
+#endif
+    QFile fixture(path);
+    return fixture.exists() && !fixture.open(QIODevice::ReadOnly);
+}
+#endif
+
 template<class Condition>
 bool waitForQueueUi(Condition condition)
 {
@@ -46,6 +77,12 @@ inline int verifyQueueErrors(QQuickWindow &window, Player &player, const QTempor
     sources.append(QUrl("content://media/external/audio/media/2147483647"));
     const QList<QSize> layouts{window.size()};
 #else
+    const auto unreadable = files.filePath("unreadable.wav");
+    if (!makeUnreadableWave(unreadable)) {
+        qCritical() << "Queue error UI: could not create an existing unreadable WAV fixture";
+        return 1;
+    }
+    sources.append(QUrl::fromLocalFile(unreadable));
     const QList<QSize> layouts{{400, 720}, {1120, 720}};
 #endif
     shell->setProperty("section", 1);
