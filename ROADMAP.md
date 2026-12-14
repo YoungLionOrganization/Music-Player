@@ -35,7 +35,7 @@ Dependencies: 1/5 before 4 and platform transport; 6/7 before 8/9; 10 before 11;
   - [ ] 1.6 Preserve session restoration — [Architecture L72–L74](ARCHITECTURE.md#L72-L74)
   - [ ] 1.7 Handle corrupted queue entries — [#8](https://github.com/YoungLionOrganization/Music-Player/issues/8) — [Architecture L76–L80](ARCHITECTURE.md#L76-L80)
     - [x] 1.7.1 Retry the selected local file on Linux — [Architecture L82–L84](ARCHITECTURE.md#L82-L84)
-    - [ ] 1.7.2 Qualify failure reporting across entries and platforms — [Linux UI evidence](#queue-error-visibility-172) — [Architecture L86–L88](ARCHITECTURE.md#L86-L88)
+    - [ ] 1.7.2 Qualify failure reporting across entries and platforms — [UI verification](#queue-error-visibility-172) — [Architecture L86–L88](ARCHITECTURE.md#L86-L88)
   - [ ] 1.8 Recover interrupted HTTP(S) streams — [#7](https://github.com/YoungLionOrganization/Music-Player/issues/7) — [Architecture L90–L94](ARCHITECTURE.md#L90-L94)
   - [ ] 1.9 Qualify playback speed — [#10](https://github.com/YoungLionOrganization/Music-Player/issues/10) — [Architecture L96–L100](ARCHITECTURE.md#L96-L100)
 
@@ -397,4 +397,13 @@ Revision `a9a95ab325dbd873a788e31435ba32a087a1096c` adds `queue-errors-ui` to th
 | Android arm64-v8a | Unsigned APK build and package checks passed. [CI #315 build job](https://github.com/YoungLionOrganization/Music-Player/actions/runs/49165169040/job/151242895242) |
 | Android 35 x86_64 emulator | The debug APK built with Qt 6.8.3 and `BUILD_TESTING=ON` logged `YLQueueErrors PASS` in both 400×648 and 1120×1360 logical-pixel layouts. Each run checked a missing WAV, a corrupt WAV and an unavailable MediaStore URI. The failure label remained on the inactive row and the playback end label was empty for the failed source. |
 
-The local Android emulator used software CPU emulation. The GitHub emulator job stopped during APK packaging when Maven Central returned HTTP 429. Physical Android, ARM64 Android runtime and local-file permission-denied cases on Windows and macOS remain unverified. [GitHub emulator attempt](https://github.com/YoungLionOrganization/Music-Player/actions/runs/49167259735/job/151249579022)
+The local Android emulator used software CPU emulation. The GitHub emulator job stopped during APK packaging when Maven Central returned HTTP 429. Physical Android ARM64 runtime validation remains blocked because no device is accessible. The emulator runtime and ARM64 APK build results above provide separate evidence. [GitHub emulator attempt](https://github.com/YoungLionOrganization/Music-Player/actions/runs/49167259735/job/151249579022)
+
+The desktop follow-up at `b478deaeade3ea3d33014618bbcb2ecb87f46ea3` adds a valid WAV with read access denied. `tests/queue-errors-ui.h` uses an NTFS read-data deny rule for the test user on Windows and mode `000` on macOS and Linux. The fixture must exist and reject a read before the UI test can proceed. On Debian 13 x86_64, Qt 6.8.3 and FFmpeg, `ctest --test-dir /workspace/work/music-build -R '^queue-errors-ui$' -V` logged `Permission denied` and passed the unreadable-file case at 400×720 and 1120×720. With a PulseAudio null sink, the full suite passed 9/9. [CI #316](https://github.com/YoungLionOrganization/Music-Player/actions/runs/49370259846)
+
+| Read-permission target | Observed result at 400×720 and 1120×720 |
+| --- | --- |
+| Windows ARM64 | `queue-errors-ui` passed the NTFS read-data denial case. CTest passed 8/8. [CI job](https://github.com/YoungLionOrganization/Music-Player/actions/runs/49370259846/job/151940850405) |
+| Windows x64 | `queue-errors-ui` passed the NTFS read-data denial case. CTest passed 8/8. [CI job](https://github.com/YoungLionOrganization/Music-Player/actions/runs/49370259846/job/151940850750) |
+| macOS ARM64 | `queue-errors-ui` passed the unreadable WAV case. CTest passed 8/8. [CI job](https://github.com/YoungLionOrganization/Music-Player/actions/runs/49370259846/job/151940850494) |
+| macOS x64 | Exact-revision job running. [CI job](https://github.com/YoungLionOrganization/Music-Player/actions/runs/49370259846/job/151940850787) |
