@@ -383,4 +383,18 @@ An offscreen Qt Quick check at `a4a1e61030dc8a867f37d092e81678c85eb5438e` exerci
 
 At that revision, the playback bar showed `Could not open file` and also showed `Live` in the wide layout. Switching tracks cleared the error, and the queue had no row-level indicator.
 
-With the change based on `65f3a076215bd61e925dbd4efa12c43056f24d81`, the same six cases showed `Playback failed` on the affected rows. The label fit in each row and stayed visible after switching to the valid track. The failed local files showed neither `Live` nor the previous track's duration. `tests/player-queue.cpp` also verified reordering, duplicate rows for the same URL and clearing the mark after a successful reload. `ctest --test-dir /workspace/work/music-build --output-on-failure` passed all eight tests. Windows, macOS and Android provider errors still need target verification.
+With the change based on `65f3a076215bd61e925dbd4efa12c43056f24d81`, the same six cases showed `Playback failed` on the affected rows. The label fit in each row and stayed visible after switching to the valid track. The failed local files showed neither `Live` nor the previous track's duration. `tests/player-queue.cpp` also verified reordering, duplicate rows for the same URL and clearing the mark after a successful reload. `ctest --test-dir /workspace/work/music-build --output-on-failure` passed all eight tests.
+
+Revision `a9a95ab325dbd873a788e31435ba32a087a1096c` adds `queue-errors-ui` to the desktop CTest matrix. The test activates missing and corrupt WAV rows in the bundled shell at 400×720 and 1120×720, checks the visible row label and empty playback end label, then selects the valid track and confirms that the failure mark remains. The Android test build also exercises an unavailable MediaStore `content:` URI.
+
+| Target | Observed result |
+| --- | --- |
+| Debian 13 x86_64, Qt 6.8.3, FFmpeg, PulseAudio null sink | `ctest --test-dir /workspace/work/music-build -R '^queue-errors-ui$' -V` passed all four layout and file cases. The full suite passed 9/9. |
+| Windows ARM64 | `queue-errors-ui` passed. CTest passed 8/8. [CI #315 job](https://github.com/YoungLionOrganization/Music-Player/actions/runs/49165169040/job/151242895246) |
+| Windows x64 | `queue-errors-ui` passed. CTest passed 8/8. [CI #315 job](https://github.com/YoungLionOrganization/Music-Player/actions/runs/49165169040/job/151242895296) |
+| macOS ARM64 | `queue-errors-ui` passed. CTest passed 8/8. [CI #315 job](https://github.com/YoungLionOrganization/Music-Player/actions/runs/49165169040/job/151242895326) |
+| macOS x64 | `queue-errors-ui` passed. CTest passed 8/8. [CI #315 job](https://github.com/YoungLionOrganization/Music-Player/actions/runs/49165169040/job/151242895228) |
+| Android arm64-v8a | Unsigned APK build and package checks passed. [CI #315 build job](https://github.com/YoungLionOrganization/Music-Player/actions/runs/49165169040/job/151242895242) |
+| Android 35 x86_64 emulator | The debug APK built with Qt 6.8.3 and `BUILD_TESTING=ON` logged `YLQueueErrors PASS` in both 400×648 and 1120×1360 logical-pixel layouts. Each run checked a missing WAV, a corrupt WAV and an unavailable MediaStore URI. The failure label remained on the inactive row and the playback end label was empty for the failed source. |
+
+The local Android emulator used software CPU emulation. The GitHub emulator job stopped during APK packaging when Maven Central returned HTTP 429. Physical Android, ARM64 Android runtime and local-file permission-denied cases on Windows and macOS remain unverified. [GitHub emulator attempt](https://github.com/YoungLionOrganization/Music-Player/actions/runs/49167259735/job/151249579022)
