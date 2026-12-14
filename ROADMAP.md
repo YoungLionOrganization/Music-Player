@@ -406,4 +406,4 @@ The desktop follow-up at `b478deaeade3ea3d33014618bbcb2ecb87f46ea3` adds a valid
 | Windows ARM64 | `queue-errors-ui` passed the NTFS read-data denial case. CTest passed 8/8. [CI job](https://github.com/YoungLionOrganization/Music-Player/actions/runs/49370259846/job/151940850405) |
 | Windows x64 | `queue-errors-ui` passed the NTFS read-data denial case. CTest passed 8/8. [CI job](https://github.com/YoungLionOrganization/Music-Player/actions/runs/49370259846/job/151940850750) |
 | macOS ARM64 | `queue-errors-ui` passed the unreadable WAV case. CTest passed 8/8. [CI job](https://github.com/YoungLionOrganization/Music-Player/actions/runs/49370259846/job/151940850494) |
-| macOS x64 | Exact-revision job running. [CI job](https://github.com/YoungLionOrganization/Music-Player/actions/runs/49370259846/job/151940850787) |
+| macOS x64 | `queue-errors-ui` passed the unreadable WAV case. CTest passed 8/8. [CI job](https://github.com/YoungLionOrganization/Music-Player/actions/runs/49370259846/job/151940850787) |
