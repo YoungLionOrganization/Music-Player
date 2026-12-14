@@ -1,8 +1,6 @@
 name: CI
 on:
   push:
-    branches-ignore:
-      - verify/queue-errors-172
   pull_request:
   workflow_dispatch:
 permissions:
