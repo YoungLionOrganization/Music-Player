@@ -15,12 +15,12 @@ Audit baseline: `04070e30f856d17693da39ce4051f35c0760b0d2` (2026-12-13). [Archit
 | Gate | Briefs | Exit condition |
 | --- | --- | --- |
 | Playback and current CI | 1, 3–5, 20 | System routing, transition artifact reproduction, stable queue, Android controls and Windows x64 CTest root cause |
-| Library and integration | 6–9, 19 | Transactional and cancellable scale, metadata/artwork, source reconciliation, Studio integration and real-device resource evidence |
+| Library and integration | 6–9, 19, 24 | Transactional and cancellable scale, rich track metadata/artwork/lyrics, source reconciliation, Studio integration and real-device resource evidence |
 | Visualization and native UX | 10–14 | Analysis isolated, low-power and visualizer budgets, media controls, mobile/TV navigation, localization and accessibility |
 | Trusted extension ecosystem | 2, 15–18 | Compatibility, activation/rollback, signed freshness, server validation and privacy; critical safety may proceed immediately |
-| Distribution and future | 20–23 | Exact release artifacts and channel qualification, owner-approved next scope; opt-in LAN discovery, pairing, sharing and linked sync only after library/trust prerequisites |
+| Distribution and future | 20–23, 24.10/24.12 | Exact release artifacts and channel qualification, owner-approved next scope; opt-in LAN discovery, pairing, rich metadata sharing and linked sync only after library/trust prerequisites |
 
-Dependencies: 1/5 before 4 and platform transport; 6/7 before 8/9; 10 before 11; 2/15 before 16; 16/17/18 before catalog publication; 20 before 21. 19/22 apply throughout; 6–9/18/19 before 23, and relevant platform qualification before declaring Local Link support. Preserve specialized docs and legacy snapshot/API compatibility.
+Dependencies: 1/5 before 4 and platform transport; 6/7 before 8/9; 10 before 11; 2/15 before 16; 16/17/18 before catalog publication; 20 before 21. 19/22 apply throughout; 6–9/18/19 before 23; 6/7/9/14/18/19 before 24, with 23 transport/grants/reconciliation before 24.10. Relevant platform qualification before declaring Local Link/metadata support. Preserve specialized docs and legacy snapshot/API compatibility.
 
 ## Verification plan
 
@@ -311,6 +311,22 @@ Dependencies: 1/5 before 4 and platform transport; 6/7 before 8/9; 10 before 11;
   - [ ] 23.12 Expose Local Link controls and transfer diagnostics — [Architecture L1090–L1092](ARCHITECTURE.md#L1090-L1092)
   - [ ] 23.13 Bound performance, background lifecycle and platform permissions — [Architecture L1094–L1096](ARCHITECTURE.md#L1094-L1096)
   - [ ] 23.14 Qualify end-to-end synchronization, trust and recovery — [Architecture L1098–L1100](ARCHITECTURE.md#L1098-L1100)
+
+### 24. Rich track metadata artwork and lyrics (P1)
+
+- [ ] 24.0 Rich track metadata artwork and lyrics — [Architecture L1102–L1106](ARCHITECTURE.md#L1102-L1106)
+  - [ ] 24.1 Define canonical track metadata and field visibility — [Architecture L1108–L1110](ARCHITECTURE.md#L1108-L1110)
+  - [ ] 24.2 Extract embedded metadata from ordinary and AI-generated audio — [Architecture L1112–L1114](ARCHITECTURE.md#L1112-L1114)
+  - [ ] 24.3 Resolve local sidecars and explicit metadata imports safely — [Architecture L1116–L1118](ARCHITECTURE.md#L1116-L1118)
+  - [ ] 24.4 Persist metadata enrichment and provenance without altering source media — [Architecture L1120–L1122](ARCHITECTURE.md#L1120-L1122)
+  - [ ] 24.5 Handle embedded, imported and shared artwork as bounded assets — [Architecture L1124–L1126](ARCHITECTURE.md#L1124-L1126)
+  - [ ] 24.6 Display plain and synchronized song lyrics — [Architecture L1128–L1130](ARCHITECTURE.md#L1128-L1130)
+  - [ ] 24.7 Receive Studio published metadata through the local integration — [Architecture L1132–L1134](ARCHITECTURE.md#L1132-L1134)
+  - [ ] 24.8 Present track details with progressive disclosure — [Architecture L1136–L1138](ARCHITECTURE.md#L1136-L1138)
+  - [ ] 24.9 Support explicit metadata editing and portable export — [Architecture L1140–L1142](ARCHITECTURE.md#L1140-L1142)
+  - [ ] 24.10 Synchronize rich metadata, artwork and lyrics through Local Link — [Architecture L1144–L1146](ARCHITECTURE.md#L1144-L1146)
+  - [ ] 24.11 Bound indexing, metadata search and UI memory — [Architecture L1148–L1150](ARCHITECTURE.md#L1148-L1150)
+  - [ ] 24.12 Qualify metadata round trips and cross-device compatibility — [Architecture L1152–L1154](ARCHITECTURE.md#L1152-L1154)
 
 ## Open issue coverage
 
