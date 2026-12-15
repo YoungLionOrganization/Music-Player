@@ -20,7 +20,7 @@ Audit baseline: `04070e30f856d17693da39ce4051f35c0760b0d2` (2026-12-13). [Archit
 | Trusted extension ecosystem | 2, 15–18 | Compatibility, activation/rollback, signed freshness, server validation and privacy; critical safety may proceed immediately |
 | Distribution and future | 20–23, 24.10/24.12 | Exact release artifacts and channel qualification, owner-approved next scope; opt-in LAN discovery, pairing, rich metadata sharing and linked sync only after library/trust prerequisites |
 
-Dependencies: 1/5 before 4 and platform transport; 6/7 before 8/9; 10 before 11; 2/15 before 16; 16/17/18 before catalog publication; 20 before 21. 19/22 apply throughout; 6–9/18/19 before 23; 6/7/9/14/18/19 before 24, with 23 transport/grants/reconciliation before 24.10. Relevant platform qualification before declaring Local Link/metadata support. Preserve specialized docs and legacy snapshot/API compatibility.
+Dependencies: 1/5 before 4 and platform transport; 6/7 before 8/9; 10 before 11; 2/15 before 16; 16/17/18 before catalog publication; 20 before 21. 19/22 apply throughout; 6–9/18/19 before 23; 6/7/9/14/18/19 before 24, with strict metadata lifetime 24.13 applied from the first local metadata implementation and 23 transport/grants/reconciliation before 24.10. Relevant platform qualification before declaring Local Link/metadata support. Preserve specialized docs and legacy snapshot/API compatibility.
 
 ## Verification plan
 
@@ -327,6 +327,7 @@ Dependencies: 1/5 before 4 and platform transport; 6/7 before 8/9; 10 before 11;
   - [ ] 24.10 Synchronize rich metadata, artwork and lyrics through Local Link — [Architecture L1144–L1146](ARCHITECTURE.md#L1144-L1146)
   - [ ] 24.11 Bound indexing, metadata search and UI memory — [Architecture L1148–L1150](ARCHITECTURE.md#L1148-L1150)
   - [ ] 24.12 Qualify metadata round trips and cross-device compatibility — [Architecture L1152–L1154](ARCHITECTURE.md#L1152-L1154)
+  - [ ] 24.13 Enforce demand-only metadata lifetime and immediate unloading — [Architecture L1156–L1162](ARCHITECTURE.md#L1156-L1162)
 
 ## Open issue coverage
 
