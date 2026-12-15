@@ -18,9 +18,9 @@ Audit baseline: `04070e30f856d17693da39ce4051f35c0760b0d2` (2026-12-13). [Archit
 | Library and integration | 6–9, 19 | Transactional and cancellable scale, metadata/artwork, source reconciliation, Studio integration and real-device resource evidence |
 | Visualization and native UX | 10–14 | Analysis isolated, low-power and visualizer budgets, media controls, mobile/TV navigation, localization and accessibility |
 | Trusted extension ecosystem | 2, 15–18 | Compatibility, activation/rollback, signed freshness, server validation and privacy; critical safety may proceed immediately |
-| Distribution and future | 20–22 | Exact release artifacts and channel qualification, owner-approved next scope only |
+| Distribution and future | 20–23 | Exact release artifacts and channel qualification, owner-approved next scope; opt-in LAN discovery, pairing, sharing and linked sync only after library/trust prerequisites |
 
-Dependencies: 1/5 before 4 and platform transport; 6/7 before 8/9; 10 before 11; 2/15 before 16; 16/17/18 before catalog publication; 20 before 21. 19/22 apply throughout. Preserve specialized docs and legacy snapshot/API compatibility.
+Dependencies: 1/5 before 4 and platform transport; 6/7 before 8/9; 10 before 11; 2/15 before 16; 16/17/18 before catalog publication; 20 before 21. 19/22 apply throughout; 6–9/18/19 before 23, and relevant platform qualification before declaring Local Link support. Preserve specialized docs and legacy snapshot/API compatibility.
 
 ## Verification plan
 
@@ -293,6 +293,24 @@ Dependencies: 1/5 before 4 and platform transport; 6/7 before 8/9; 10 before 11;
   - [ ] 22.6 Evaluate further local ecosystem integration — [Architecture L1026–L1028](ARCHITECTURE.md#L1026-L1028)
   - [ ] 22.7 Define stable release acceptance — [Architecture L1030–L1032](ARCHITECTURE.md#L1030-L1032)
   - [ ] 22.8 Keep resource strategies visible — [Architecture L1034–L1036](ARCHITECTURE.md#L1034-L1036)
+
+### 23. YoungLion Local Link discovery, sharing and sync (P1)
+
+- [ ] 23.0 YoungLion Local Link discovery, sharing and sync — [Architecture L1038–L1042](ARCHITECTURE.md#L1038-L1042)
+  - [ ] 23.1 Define Local Link scope, identities and capabilities — [Architecture L1044–L1048](ARCHITECTURE.md#L1044-L1048)
+  - [ ] 23.2 Implement opt-in LAN discovery and availability — [Architecture L1050–L1052](ARCHITECTURE.md#L1050-L1052)
+  - [ ] 23.3 Pair peers and enforce scoped access — [Architecture L1054–L1056](ARCHITECTURE.md#L1054-L1056)
+  - [ ] 23.4 Version the interoperable Local Link protocol — [Architecture L1058–L1060](ARCHITECTURE.md#L1058-L1060)
+  - [ ] 23.5 Model portable playlists, track lists and media manifests — [Architecture L1062–L1064](ARCHITECTURE.md#L1062-L1064)
+  - [ ] 23.6 Send and receive one-time collection copies — [Architecture L1066–L1068](ARCHITECTURE.md#L1066-L1068)
+  - [ ] 23.7 Link playlists with event-driven owner-to-peer updates — [Architecture L1070–L1072](ARCHITECTURE.md#L1070-L1072)
+  - [ ] 23.8 Reconcile offline and conflicting revisions safely — [Architecture L1074–L1076](ARCHITECTURE.md#L1074-L1076)
+  - [ ] 23.9 Transfer and cache authorized missing audio — [Architecture L1078–L1080](ARCHITECTURE.md#L1078-L1080)
+  - [ ] 23.10 Integrate Studio publishing and existing smart playlist — [Architecture L1082–L1084](ARCHITECTURE.md#L1082-L1084)
+  - [ ] 23.11 Apply remote changes through library and linked queue transaction — [Architecture L1086–L1088](ARCHITECTURE.md#L1086-L1088)
+  - [ ] 23.12 Expose Local Link controls and transfer diagnostics — [Architecture L1090–L1092](ARCHITECTURE.md#L1090-L1092)
+  - [ ] 23.13 Bound performance, background lifecycle and platform permissions — [Architecture L1094–L1096](ARCHITECTURE.md#L1094-L1096)
+  - [ ] 23.14 Qualify end-to-end synchronization, trust and recovery — [Architecture L1098–L1100](ARCHITECTURE.md#L1098-L1100)
 
 ## Open issue coverage
 
