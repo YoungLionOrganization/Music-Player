@@ -200,6 +200,20 @@ bool transport(const QTemporaryDir &data, const QUrl &tone)
         QObject::disconnect(watch);
         player.stop();
     }
+    // Sequential fade splits its duration between the two decks. The first
+    // half must finish at the outgoing end, not half a window before it.
+    player.clearQueue();
+    player.setTransitionMode(1);
+    player.enqueueMany({tone, tone});
+    qint64 outgoing = 0;
+    const auto fadeWatch = QObject::connect(&player, &Player::positionChanged, [&] {
+        if (player.index() == 0) outgoing = qMax(outgoing, player.position());
+    });
+    player.play();
+    ok &= check(waitFor([&] { return player.index() == 1; }) && outgoing >= 900,
+                "Sequential fade discarded the outgoing tail");
+    QObject::disconnect(fadeWatch);
+    player.stop();
     player.clearQueue();
     player.setTransitionMode(2);
     player.enqueue(tone);

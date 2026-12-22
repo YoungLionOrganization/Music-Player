@@ -681,6 +681,13 @@ void Player::tickTransition()
                 if (m_pendingClock.elapsed() > 3500) fallbackTransition();
                 return;
             }
+            // Preload for the whole window, but only the first half of a
+            // sequential fade belongs to the outgoing deck.
+            if (m_automatic && duration() - position() > m_fadeLength / 2
+                && m_media->mediaStatus() != QMediaPlayer::EndOfMedia) {
+                m_transitionClock.restart();
+                return;
+            }
             m_progress=qMin(0.5,double(m_transitionClock.elapsed())/m_fadeLength);
             applyTransitionGains();
             if (m_progress>=0.5 || m_media->mediaStatus()==QMediaPlayer::EndOfMedia) {
