@@ -11,6 +11,7 @@
 #include <QDir>
 #include <QDirIterator>
 #include <QDebug>
+#include <QLoggingCategory>
 #include <QFileInfo>
 #include <QSet>
 #include <QFile>
@@ -44,6 +45,8 @@
 #include <QCache>
 #include <QMutex>
 #endif
+
+Q_LOGGING_CATEGORY(playbackLog, "younglion.playback", QtWarningMsg)
 
 namespace {
 #ifdef Q_OS_ANDROID
@@ -263,6 +266,7 @@ Java_xyz_younglion_musicplayer_AudioDocuments_reportScanProgress(JNIEnv *, jclas
 Player::Player(QObject *parent)
     : QObject(parent), m_mediaDevices(this), m_outputA(this), m_outputB(this)
 {
+    m_traceClock.start();
     // A default-constructed QAudioOutput resolves the current default device,
     // but does not bind its device property to later system default changes.
     connect(&m_mediaDevices, &QMediaDevices::audioOutputsChanged,
@@ -436,6 +440,24 @@ void Player::restorePosition()
     }
 }
 
+void Player::tracePlayback(const char *event, int frames) const
+{
+    if (!playbackLog().isInfoEnabled()) return;
+    const auto url = source();
+    const char *kind = url.isLocalFile() ? "file"
+        : url.scheme() == "content" ? (url.host() == "media" ? "MediaStore" : "document")
+        : url.isEmpty() ? "none" : "stream";
+    qCInfo(playbackLog) << event << "ms" << m_traceClock.elapsed()
+        << kind << "entry" << m_index << "generation" << m_entryGeneration
+        << "deck" << (m_media == &m_deckA ? "A" : "B")
+        << "intent" << int(m_intent) << "focusRequest" << focusRequest()
+        << "granted" << (m_focusRequired && playRequested() && m_focusGranted)
+        << m_media->mediaStatus() << m_media->playbackState()
+        << "duration" << duration() << "seekable" << seekable()
+        << "route" << !m_audio->device().isNull()
+        << "position" << position() << "frames" << frames;
+}
+
 void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
 {
     connect(media,&QMediaPlayer::positionChanged,this,[this,media] {
@@ -448,6 +470,10 @@ void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
                 && media->playbackState()==QMediaPlayer::PlayingState)
                 activateIncoming();
             return;
+        }
+        if (!m_firstPosition && position() > 0) {
+            m_firstPosition = true;
+            tracePlayback("first-position");
         }
         emit positionChanged();
         maybeTransition();
@@ -464,6 +490,7 @@ void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
     });
     connect(media,&QMediaPlayer::playbackStateChanged,this,[this,media] {
         if (media==m_media && !m_transitionGuard) {
+            tracePlayback("state");
             if (media->source().isLocalFile() || media->source().scheme() == "content") {
                 younglion::storeMetadata(m_libraryDb,media->source(),media->metaData(),media->duration());
             }
@@ -494,6 +521,7 @@ void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
                 });
             return;
         }
+        tracePlayback("status");
         restorePosition();
         if (status!=QMediaPlayer::EndOfMedia) return;
         if (m_pendingIndex>=0) return; // incoming deck owns the next entry
@@ -518,7 +546,13 @@ void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
             m_incomingStarted && media->source()==m_queue.at(m_pendingIndex) &&
             buffer.isValid() && media->playbackState()==QMediaPlayer::PlayingState)
             activateIncoming();
-        if (media==m_media) analyze(buffer);
+        if (media==m_media) {
+            if (!m_firstPcm && buffer.isValid()) {
+                m_firstPcm = true;
+                tracePlayback("first-pcm", buffer.frameCount());
+            }
+            analyze(buffer);
+        }
     });
 }
 
@@ -590,6 +624,7 @@ void Player::activateIncoming()
         m_fadeLength=int(qBound(qint64(40),limit,qint64(m_fadeLength)));
     }
     ++m_entryGeneration;
+    m_firstPcm = m_firstPosition = false;
     m_index=m_pendingIndex;
     m_pendingIndex=-1;
     m_resume=-1;
@@ -2338,6 +2373,7 @@ void Player::select(int index)
     cancelTransition();
     m_autoAttempted=false;
     ++m_entryGeneration;
+    m_firstPcm = m_firstPosition = false;
     if (index < 0) m_intent = Stopped;
     m_index = index;
     m_resume = -1;
@@ -2429,6 +2465,8 @@ void Player::play()
         });
     }
     m_intent = Playing;
+    m_firstPcm = m_firstPosition = false;
+    tracePlayback("play");
     if (m_focusRequired && !m_focusGranted) {
         emit stateChanged();
         return;
@@ -2446,6 +2484,7 @@ void Player::play()
 void Player::resolveAudioFocus(qint64 request, bool granted)
 {
     if (!request || request != focusRequest()) return;
+    tracePlayback(granted ? "focus-grant" : "focus-denied-or-lost");
     if (!granted) {
         if (!m_focusGranted) m_error = tr("Audio focus unavailable. Press Play to retry.");
         pause();
@@ -2458,6 +2497,7 @@ void Player::resolveAudioFocus(qint64 request, bool granted)
 void Player::pause()
 {
     m_intent = Paused;
+    tracePlayback("pause");
     if (playing()) m_media->pause();
     cancelTransition();
     m_autoAttempted=false;
@@ -2508,6 +2548,7 @@ void Player::seekEntry(int generation, qint64 position)
 
 void Player::seek(qint64 position)
 {
+    tracePlayback("seek");
     if (seekable()) {
         cancelTransition();
         m_autoAttempted=false;

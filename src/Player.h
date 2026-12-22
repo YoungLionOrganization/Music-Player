@@ -272,6 +272,9 @@ private:
     void replaceQueue(const QList<QUrl> &tracks, int index, bool startPlaying, const QString &playlist = {});
     void analyze(const QAudioBuffer &buffer);
     void clearAnalysis();
+    void tracePlayback(const char *event, int frames = 0) const;
+    QElapsedTimer m_traceClock;
+    bool m_firstPcm = false, m_firstPosition = false;
     void connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap);
     void syncSystemAudioOutput();
     int navigationIndex() const { return m_pendingIndex >= 0 && !m_automatic ? m_pendingIndex : m_index; }

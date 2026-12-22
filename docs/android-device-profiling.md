@@ -48,3 +48,39 @@ measure on real hardware using the protocol above before claiming gains.
 Provider collection checks cancellation during JSON decoding, sorting boundaries
 and URL conversion. Partial Qt playback metadata no longer erases MediaStore
 fingerprints or nonempty tags; identical metadata updates avoid rewriting rows.
+
+## MP-01 start and handoff trace (#67)
+
+The reported MP3 stays silent at 0:00 through pause and resume. Moving the
+slider starts it. The original MP3, APK revision, provider, route and device
+are still unknown. Preserve a private copy of the smallest reproducer and
+its fingerprint across sessions. Keep it out of Git and CI logs.
+
+Enable `younglion.playback.info=true` in Qt logging rules for a diagnostic
+run. Filter logcat to that category. Record the APK commit, Qt patch,
+backend, device, Android version, provider and route separately. The trace
+uses milliseconds since Player construction. Intent 0 means stopped, 1
+paused and 2 play requested. A focus token of zero means no active Android
+request. Route means a device was resolved. Neither this flag nor the
+first decoded PCM buffer proves the sink played the opening.
+
+1. Start cold through MediaStore, then SAF and Open With. Record Play,
+   foreground promotion, grant or denial, deck, generation, status,
+   first PCM frame count, first advancing position and audible opening.
+   Compare the displayed counter with position. Repeat warm and locked,
+   on speaker and Bluetooth, with analysis on and off.
+2. If stalled, record the last event before pause, after resume and before
+   one diagnostic seek. Repeat from a fresh launch without seeking for
+   acceptance. Test denial, explicit retry, Stop before grant, transient
+   loss and disconnection. Check both controls and actual audio.
+3. Compare manual skips and automatic end with distinct and repeated URIs.
+   Record focus token, service, wake lock and noisy receiver across each
+   handoff. Confirm release at final end. Check the persisted selection
+   before the periodic save and restore without autoplay.
+
+Desktop control on Debian 13 with Qt 6.8.2 and FFmpeg 7.1.5:
+`ffmpeg -f lavfi -i sine=frequency=440:duration=5 -ar 44100 -ac 2 -b:a 192k reference.mp3`.
+Open the file through MPRIS with `QT_LOGGING_RULES=younglion.playback.info=true`
+set on the player, pause and resume. On a PulseAudio virtual output, deck A
+returned 47 frames 32 ms after Play and reported position 52 ms at +66 ms.
+The monitor contained nonzero PCM. This control did not reproduce #67.
