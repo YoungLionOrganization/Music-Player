@@ -172,6 +172,16 @@ bool transport(const QTemporaryDir &data, const QUrl &tone)
     ok &= check(waitFor([&] { return player.position() >= 300; }), "Repeat fixture stalled");
     player.next();
     ok &= check(player.position() < 200 && player.playing(), "Single-item wrap did not restart");
+    const int wrap = player.entryGeneration();
+    ok &= check(waitFor([&] { return player.entryGeneration() != wrap; })
+                && player.index() == 0 && player.playRequested(), "Repeat All did not wrap at end");
+    player.enqueue(tone);
+    player.setRepeat(2);
+    const int repeat = player.entryGeneration();
+    ok &= check(waitFor([&] { return player.entryGeneration() != repeat; })
+                && player.index() == 0 && player.playRequested(), "Repeat One advanced at end");
+    player.next();
+    ok &= check(player.index() == 1 && !player.canGoNext(), "Repeat One blocked manual Next");
     player.stop();
     player.setRepeat(0);
     player.setTransitionDuration(500);
