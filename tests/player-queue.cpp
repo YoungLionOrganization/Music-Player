@@ -133,6 +133,57 @@ bool transport(const QTemporaryDir &data, const QUrl &tone)
     player.next();
     ok &= check(player.position() < 200 && player.playing(), "Single-item wrap did not restart");
     player.stop();
+    player.setRepeat(0);
+    player.setTransitionDuration(500);
+    for (int mode : {0, 1, 2, 3}) {
+        player.clearQueue();
+        player.setTransitionMode(mode);
+        const auto absent = QUrl::fromLocalFile(data.filePath("absent.wav"));
+        player.enqueueMany({tone, absent});
+        qint64 last = 0;
+        const auto watch = QObject::connect(&player, &Player::positionChanged, [&] {
+            if (player.index() == 0) last = qMax(last, player.position());
+        });
+        player.play();
+        ok &= check(waitFor([&] { return !player.error().isEmpty(); }) && last >= 900
+                    && player.index() == 1, "Failed preload truncated the outgoing track");
+        QObject::disconnect(watch);
+        player.stop();
+    }
+    player.clearQueue();
+    player.setTransitionMode(2);
+    player.enqueue(tone);
+    player.play();
+    ok &= check(waitFor([&] { return player.position() >= 550; }), "Late append setup failed");
+    player.enqueue(tone);
+    ok &= check(waitFor([&] { return player.transitioning(); }, 350), "Late append missed blend");
+    ok &= check(waitFor([&] { return player.index() == 1; }), "Late append failed to advance");
+    const auto outputs = player.findChildren<QAudioOutput *>(QString(), Qt::FindDirectChildrenOnly);
+    player.setTransitionMode(0);
+    ok &= check(outputs.size() == 2 && outputs[0]->volume() < player.volume() * 0.5
+                && outputs[1]->volume() < player.volume() * 0.5,
+                "Cancelling overlap boosted the incoming deck immediately");
+    ok &= check(waitFor([&] { return !player.playing(); }) && player.index() == 1,
+                "Queue end restarted playback");
+    player.previous();
+    ok &= check(player.index() == 0 && !player.playing(), "Terminal Previous restarted playback");
+    player.setTransitionMode(1);
+    player.play();
+    ok &= check(waitFor([&] { return player.position() > 0; }), "Manual fade setup failed");
+    player.next();
+    player.stop();
+    ok &= check(!player.transitioning() && player.index() == 0 && !player.playing(),
+                "Stop committed a speculative entry");
+    player.enqueue(QUrl::fromLocalFile(data.filePath("unavailable.wav")));
+    player.play();
+    ok &= check(waitFor([&] { return player.position() > 0; }), "Fallback setup failed");
+    player.next();
+    player.next();
+    ok &= check(waitFor([&] { return !player.error().isEmpty(); }), "Missing manual target did not fail");
+    settings.sync();
+    ok &= check(player.index() == 2 && settings.value("index").toInt() == 2,
+                "Fallback selection not persisted");
+    player.stop();
     return ok;
 }
 }

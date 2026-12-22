@@ -550,6 +550,8 @@ bool Player::beginTransition(int index,bool automatic)
     m_fadeLength=m_transitionDuration;
     if (automatic) m_fadeLength=int(qMin(qint64(m_fadeLength),duration()-position()));
     if (m_fadeLength<250) { m_pendingIndex=-1; return false; }
+    m_recovering = false;
+    m_outgoingGain = m_masterVolume > 0 ? m_audio->volume() / m_masterVolume : 1;
     m_progress=0;
     m_fadeOut=m_transitionMode==int(younglion::TransitionMode::Fade);
     m_incomingStarted=false;
@@ -611,7 +613,7 @@ void Player::applyTransitionGains()
     const auto gains=younglion::masterGains(younglion::transitionGains(younglion::TransitionMode(m_transitionMode),m_progress),m_masterVolume);
     auto *outgoing = m_fading ? otherAudio() : m_audio;
     auto *incoming = m_fading ? m_audio : otherAudio();
-    const younglion::TransitionGains target{gains.outgoing, m_fading ? gains.incoming : 0.0};
+    const younglion::TransitionGains target{gains.outgoing * m_outgoingGain, m_fading ? gains.incoming : 0.0};
     const younglion::TransitionGains current{outgoing->volume(),incoming->volume()};
     const auto apply = [](QAudioOutput *output,double gain) {
         // Avoid redundant backend volume commands at identical endpoints.
@@ -628,8 +630,23 @@ void Player::applyTransitionGains()
 
 void Player::tickTransition()
 {
+    if (m_recovering) {
+        // Bound the gain step even after a delayed timer tick.
+        const qreal gain = qMin(m_masterVolume, m_audio->volume() + 0.1 * m_masterVolume);
+        m_audio->setVolume(gain);
+        if (gain >= m_masterVolume - 0.00001) {
+            m_recovering = false;
+            m_transitionTimer.stop();
+        }
+        return;
+    }
     if (m_pendingIndex>=0) {
         if (m_fadeOut && !m_incomingStarted) {
+            if (otherMedia()->mediaStatus() == QMediaPlayer::LoadingMedia) {
+                m_transitionClock.restart();
+                if (m_pendingClock.elapsed() > 3500) fallbackTransition();
+                return;
+            }
             m_progress=qMin(0.5,double(m_transitionClock.elapsed())/m_fadeLength);
             applyTransitionGains();
             if (m_progress>=0.5 || m_media->mediaStatus()==QMediaPlayer::EndOfMedia) {
@@ -650,6 +667,9 @@ void Player::cancelTransition()
     const bool was=transitioning();
     if (!was && otherMedia()->source().isEmpty() && otherMedia()->playbackState()==QMediaPlayer::StoppedState) {
         if (otherAudio()->volume()!=0) otherAudio()->setVolume(0);
+        if (m_recovering && playing()) return;
+        m_recovering = false;
+        m_transitionTimer.stop();
         if (std::abs(m_audio->volume()-m_masterVolume)>0.00001) m_audio->setVolume(m_masterVolume);
         return;
     }
@@ -661,7 +681,9 @@ void Player::cancelTransition()
     otherAudio()->setVolume(0);
     otherMedia()->stop();
     otherMedia()->setSource(QUrl());
-    m_audio->setVolume(m_masterVolume);
+    m_recovering = playing() && m_audio->volume() + 0.00001 < m_masterVolume;
+    if (m_recovering) m_transitionTimer.start();
+    else m_audio->setVolume(m_masterVolume);
     m_transitionGuard=false;
     if (was) { emit transitionSettingsChanged(); emit stateChanged(); }
 }
@@ -669,6 +691,11 @@ void Player::cancelTransition()
 void Player::fallbackTransition()
 {
     const int index=m_pendingIndex;
+    // A speculative load never authorizes ending the current entry early.
+    if (m_automatic && m_media->mediaStatus() != QMediaPlayer::EndOfMedia) {
+        cancelTransition();
+        return;
+    }
     // Do not restore the outgoing deck to full volume immediately before
     // stopping it (e.g. after a failed sequential fade).
     if (index>=0 && index<m_queue.size()) {
@@ -678,6 +705,7 @@ void Player::fallbackTransition()
         m_transitionGuard=false;
         select(index);
         play();
+        save();
     } else {
         cancelTransition();
     }
@@ -690,7 +718,6 @@ void Player::maybeTransition()
     // Short tracks get a shorter transition instead of losing the feature.
     const qint64 window=qMin(qint64(m_transitionDuration),duration()/2);
     if (duration()-position()>window) return;
-    m_autoAttempted=true;
     const int index=nextIndex();
     if (index>=0) beginTransition(index,true);
 }

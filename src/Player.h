@@ -301,6 +301,8 @@ private:
     QElapsedTimer m_pendingClock;
     qreal m_masterVolume = 0.7;
     qreal m_progress = 0;
+    qreal m_outgoingGain = 1;
+    bool m_recovering = false;
     int m_transitionMode = 0, m_transitionDuration = 5000;
     int m_pendingIndex = -1, m_fadeLength = 0;
     bool m_fading = false, m_incomingStarted = false, m_transitionGuard = false;
