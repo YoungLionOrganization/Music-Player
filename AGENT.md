@@ -19,3 +19,7 @@ YoungLion Music Player is a Qt music player targeting Linux, Windows and macOS d
 - Visualizers use actual decoded PCM; smoothing changes presentation only. Suspend inactive analysis, release inactive rendering resources, preserve static artwork/low-power fallback and measure device budgets. Keep theme, localization, keyboard/touch/D-pad and accessible controls consistent.
 - Local executable QML/native extensions are trusted code, not sandboxed. Require provenance, compatibility, safe activation, fallback and explicit consent; optional catalog must not be required for local playback. Resonance Studio history is read-only and local; no copied audio, model load, mandatory process or server.
 - No version/tag, release request, publisher, signing key, external distribution or store changes without explicit maintainer authorization. Exact artifact checks and actual target qualification remain independent of publication approval.
+
+## Playback regression handoff
+
+Use [AGENTS.md](AGENTS.md), [RULES.md](RULES.md) and [GOAL.md](GOAL.md) together. For a transport failure, record source kind, queue entry, active deck, generation, requested state, actual position and focus transitions without exposing private paths. Capture the last successful event before a stall. Verify audio and elapsed time separately. Keep physical-device results distinct from emulator and desktop findings.
