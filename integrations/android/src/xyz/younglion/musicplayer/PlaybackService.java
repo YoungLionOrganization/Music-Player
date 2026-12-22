@@ -30,6 +30,8 @@ public final class PlaybackService extends Service {
     private static final int NEXT = 4;
     private static final int SEEK = 5;
     private static final int STOP = 6;
+    private static final int FOCUS_GRANTED = 7;
+    private static final int FOCUS_DENIED = 8;
 
     private static final int NOTIFICATION = 1;
     private static final String CHANNEL = "playback";
@@ -42,7 +44,7 @@ public final class PlaybackService extends Service {
     private boolean foreground;
     private boolean stopping;
 
-    private static native void nativeCommand(int command, long position);
+    private static native void nativeCommand(int command, long value, int generation);
 
     public static void install(Context context) {
         Context application = context.getApplicationContext();
@@ -53,10 +55,10 @@ public final class PlaybackService extends Service {
     }
 
     public static void update(String title, int state, long position, long duration, boolean hasTrack,
-                              boolean seekable, boolean previous, boolean next) {
+                              boolean seekable, boolean previous, boolean next, long request, int generation) {
         MAIN.post(() -> {
             if (controller != null)
-                controller.update(title, state, position, duration, hasTrack, seekable, previous, next);
+                controller.update(title, state, position, duration, hasTrack, seekable, previous, next, request, generation);
         });
     }
 
@@ -64,7 +66,7 @@ public final class PlaybackService extends Service {
         MAIN.post(() -> {
             if (controller != null && instance == null && !controller.startPending) {
                 controller.startAttempted = false;
-                if (controller.present && controller.state == PlaybackState.STATE_PLAYING)
+                if (controller.present && controller.request != 0)
                     controller.startPlaybackService();
             }
         });
@@ -95,7 +97,7 @@ public final class PlaybackService extends Service {
 
         int command = intent == null ? 0 : intent.getIntExtra(COMMAND, 0);
         if (command != 0) {
-            nativeCommand(command, 0);
+            nativeCommand(command, 0, 0);
         } else {
             owner.startPending = false;
             // Satisfy startForegroundService even when pause arrived before onStartCommand.
@@ -104,7 +106,7 @@ public final class PlaybackService extends Service {
                 foreground = true;
             } catch (RuntimeException error) {
                 Log.w("YoungLion", "Foreground playback promotion failed", error);
-                nativeCommand(PAUSE, 0);
+                nativeCommand(FOCUS_DENIED, owner.request, 0);
                 stopSelf(startId);
                 return START_NOT_STICKY;
             }
@@ -125,7 +127,7 @@ public final class PlaybackService extends Service {
             instance = null;
             if (controller != null) controller.updatePlaybackResources();
             if (stopping && controller != null && controller.present
-                && controller.state == PlaybackState.STATE_PLAYING) {
+                && controller.request != 0) {
                 controller.startPlaybackService();
             }
         }
@@ -146,13 +148,15 @@ public final class PlaybackService extends Service {
         final MediaSession session;
         final PendingIntent openPlayer;
         final AudioManager audioManager;
-        final AudioManager.OnAudioFocusChangeListener focusListener;
-        final AudioFocusRequest focusRequest;
+        AudioManager.OnAudioFocusChangeListener focusListener;
+        AudioFocusRequest focusRequest;
         final PowerManager.WakeLock wakeLock;
         final BroadcastReceiver noisyReceiver;
         boolean noisyRegistered;
         boolean hasAudioFocus;
         boolean focusRequested;
+        long request;
+        int entryGeneration;
         boolean present;
         boolean startPending;
         boolean startAttempted;
@@ -172,18 +176,9 @@ public final class PlaybackService extends Service {
             noisyReceiver = new BroadcastReceiver() {
                 @Override public void onReceive(Context ignored, Intent intent) {
                     if (AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction()) &&
-                        state == PlaybackState.STATE_PLAYING) nativeCommand(PAUSE, 0);
+                        request != 0) nativeCommand(FOCUS_DENIED, request, 0);
                 }
             };
-            focusListener = this::onAudioFocusChanged;
-            focusRequest = Build.VERSION.SDK_INT >= 26
-                ? new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                    .setAudioAttributes(new AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
-                    .setOnAudioFocusChangeListener(focusListener, MAIN)
-                    .build()
-                : null;
             if (Build.VERSION.SDK_INT >= 26) {
                 notifications.createNotificationChannel(new NotificationChannel(
                     CHANNEL, context.getString(R.string.playback_channel), NotificationManager.IMPORTANCE_LOW));
@@ -197,24 +192,27 @@ public final class PlaybackService extends Service {
             }
             session.setSessionActivity(openPlayer);
             session.setCallback(new MediaSession.Callback() {
-                @Override public void onPlay() { nativeCommand(PLAY, 0); }
-                @Override public void onPause() { nativeCommand(PAUSE, 0); }
-                @Override public void onSkipToPrevious() { nativeCommand(PREVIOUS, 0); }
-                @Override public void onSkipToNext() { nativeCommand(NEXT, 0); }
-                @Override public void onSeekTo(long position) { nativeCommand(SEEK, position); }
-                @Override public void onStop() { nativeCommand(STOP, 0); }
+                @Override public void onPlay() { nativeCommand(PLAY, 0, 0); }
+                @Override public void onPause() { nativeCommand(PAUSE, 0, 0); }
+                @Override public void onSkipToPrevious() { nativeCommand(PREVIOUS, 0, 0); }
+                @Override public void onSkipToNext() { nativeCommand(NEXT, 0, 0); }
+                @Override public void onSeekTo(long position) { nativeCommand(SEEK, position, entryGeneration); }
+                @Override public void onStop() { nativeCommand(STOP, 0, 0); }
             }, MAIN);
         }
 
         void update(String title, int state, long position, long duration, boolean hasTrack,
-                    boolean seekable, boolean previous, boolean next) {
+                    boolean seekable, boolean previous, boolean next, long request, int generation) {
+            if (this.request != request) abandonAudioFocus();
+            this.request = request;
+            entryGeneration = generation;
             if (!hasTrack) {
                 if (present)
                     removeNotification();
                 return;
             }
 
-            boolean playing = state == PlaybackState.STATE_PLAYING;
+            boolean playing = request != 0;
             if (!playing && !present)
                 return;
 
@@ -246,7 +244,7 @@ public final class PlaybackService extends Service {
             if (next)
                 actions |= PlaybackState.ACTION_SKIP_TO_NEXT;
             session.setPlaybackState(new PlaybackState.Builder().setActions(actions)
-                .setState(state, position, playing ? 1.0f : 0.0f, SystemClock.elapsedRealtime()).build());
+                .setState(state, position, state == PlaybackState.STATE_PLAYING ? 1.0f : 0.0f, SystemClock.elapsedRealtime()).build());
             if (!session.isActive())
                 session.setActive(true);
 
@@ -261,7 +259,7 @@ public final class PlaybackService extends Service {
         }
 
         private void updatePlaybackResources() {
-            boolean playing = present && state == PlaybackState.STATE_PLAYING;
+            boolean playing = present && request != 0;
             boolean foregroundPlaying = playing && instance != null && instance.foreground;
             if (wakeLock != null) {
                 if (foregroundPlaying && !wakeLock.isHeld()) wakeLock.acquire();
@@ -286,25 +284,44 @@ public final class PlaybackService extends Service {
             if (hasAudioFocus && (duckOnLegacyAndroid || change == AudioManager.AUDIOFOCUS_LOSS
                                   || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)) {
                 hasAudioFocus = false;
-                nativeCommand(PAUSE, 0);
+                nativeCommand(FOCUS_DENIED, request, 0);
             }
         }
 
         void updateAudioFocus() {
-            if (state != PlaybackState.STATE_PLAYING) {
+            if (request == 0) {
                 abandonAudioFocus();
-            } else if (!startPending && !focusRequested) {
-                // On recent Android versions, the service must already be foreground
-                // to request focus while the activity is in the background.
-                focusRequested = true;
+                return;
+            }
+            if (startPending || focusRequested) return;
+            if (instance == null || !instance.foreground || instance.stopping) {
+                nativeCommand(FOCUS_DENIED, request, 0);
+                return;
+            }
+            final long token = request;
+            focusListener = change -> {
+                if (token == request) onAudioFocusChanged(change);
+            };
+            focusRequest = Build.VERSION.SDK_INT >= 26
+                ? new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                    .setAudioAttributes(new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
+                    .setOnAudioFocusChangeListener(focusListener, MAIN)
+                    .build()
+                : null;
+            focusRequested = true;
+            try {
                 int result = Build.VERSION.SDK_INT >= 26
                     ? audioManager.requestAudioFocus(focusRequest)
                     : audioManager.requestAudioFocus(focusListener, AudioManager.STREAM_MUSIC,
                                                      AudioManager.AUDIOFOCUS_GAIN);
                 hasAudioFocus = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
-                if (!hasAudioFocus)
-                    nativeCommand(PAUSE, 0);
+            } catch (RuntimeException error) {
+                Log.w("YoungLion", "Audio focus request failed", error);
+                hasAudioFocus = false;
             }
+            nativeCommand(hasAudioFocus ? FOCUS_GRANTED : FOCUS_DENIED, token, 0);
         }
 
         private void abandonAudioFocus() {
@@ -336,17 +353,17 @@ public final class PlaybackService extends Service {
         void updateNotification() {
             Notification notification = notification();
             if (instance != null && !instance.stopping) {
-                if (state == PlaybackState.STATE_PLAYING && !instance.foreground) {
+                if (request != 0 && !instance.foreground) {
                     try {
                         instance.startForeground(NOTIFICATION, notification);
                         instance.foreground = true;
                     } catch (RuntimeException error) {
                         Log.w("YoungLion", "Unable to resume foreground playback", error);
-                        nativeCommand(PAUSE, 0);
+                        nativeCommand(FOCUS_DENIED, request, 0);
                     }
                     return;
                 }
-                if (state != PlaybackState.STATE_PLAYING && instance.foreground)
+                if (request == 0 && instance.foreground)
                     instance.leaveForeground(false);
             }
             notifications.notify(NOTIFICATION, notification);
@@ -355,7 +372,7 @@ public final class PlaybackService extends Service {
         Notification notification() {
             Notification.Builder builder = Build.VERSION.SDK_INT >= 26
                 ? new Notification.Builder(context, CHANNEL) : new Notification.Builder(context);
-            boolean playing = state == PlaybackState.STATE_PLAYING;
+            boolean playing = request != 0;
             builder.setSmallIcon(R.drawable.ic_music_player)
                 .setContentTitle(title)
                 .setContentIntent(openPlayer)

@@ -11,14 +11,14 @@ constexpr auto javaClass = "xyz/younglion/musicplayer/PlaybackService";
 // Accessed only on the Qt application thread.
 Player *currentPlayer = nullptr;
 
-enum Command { Play = 1, Pause, Previous, Next, Seek, Stop };
+enum Command { Play = 1, Pause, Previous, Next, Seek, Stop, FocusGranted, FocusDenied };
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_xyz_younglion_musicplayer_PlaybackService_nativeCommand(JNIEnv *, jclass, jint command, jlong position)
+Java_xyz_younglion_musicplayer_PlaybackService_nativeCommand(JNIEnv *, jclass, jint command, jlong position, jint generation)
 {
     if (auto *application = QCoreApplication::instance()) {
-        QMetaObject::invokeMethod(application, [command, position] {
+        QMetaObject::invokeMethod(application, [command, position, generation] {
             auto *player = currentPlayer;
             if (!player)
                 return;
@@ -27,7 +27,9 @@ Java_xyz_younglion_musicplayer_PlaybackService_nativeCommand(JNIEnv *, jclass, j
             case Pause: player->pause(); break;
             case Previous: player->previous(); break;
             case Next: player->next(); break;
-            case Seek: player->seek(position); break;
+            case Seek: player->seekEntry(generation, position); break;
+            case FocusGranted: player->resolveAudioFocus(position, true); break;
+            case FocusDenied: player->resolveAudioFocus(position, false); break;
             case Stop: player->stop(); break;
             }
         }, Qt::QueuedConnection);
@@ -38,6 +40,7 @@ AndroidMediaSession::AndroidMediaSession(Player &player)
     : m_player(player)
 {
     currentPlayer = &m_player;
+    player.requireAudioFocus();
     const auto context = QNativeInterface::QAndroidApplication::context();
     QJniObject::callStaticMethod<void>(javaClass, "install", "(Landroid/content/Context;)V", context.object());
     // Several Player signals can describe one logical change. Batch them
@@ -74,7 +77,11 @@ void AndroidMediaSession::publish(bool force)
 {
     const qint64 position = m_player.position();
     const qint64 duration = m_player.duration();
-    const int state = m_player.playing() ? 3 : m_player.paused() ? 2 : 1;
+    const auto request = m_player.focusRequest();
+    const auto generation = m_player.entryGeneration();
+    // Publish BUFFERING during startup and between decks. Android can promote
+    // the service and grant focus without claiming elapsed playback.
+    const int state = request ? (m_player.playing() ? 3 : 6) : (m_player.paused() ? 2 : 1);
     const bool hasTrack = m_player.index() >= 0;
     const bool seekable = m_player.seekable();
     const bool previous = m_player.canGoPrevious();
@@ -84,7 +91,8 @@ void AndroidMediaSession::publish(bool force)
     const qint64 elapsed = m_lastUpdate.isValid() ? m_lastUpdate.elapsed() : 0;
     const qint64 predicted = m_lastPosition + (m_lastState == 3 ? elapsed : 0);
     const auto source = m_player.source();
-    const bool controlsChanged = source != m_lastSource || state != m_lastState || duration != m_lastDuration ||
+    const bool controlsChanged = request != m_lastRequest || generation != m_lastGeneration ||
+        source != m_lastSource || state != m_lastState || duration != m_lastDuration ||
         hasTrack != m_lastHasTrack || seekable != m_lastSeekable ||
         previous != m_lastPrevious || next != m_lastNext;
     const bool positionChanged = qAbs(position - predicted) >= 1000;
@@ -94,6 +102,8 @@ void AndroidMediaSession::publish(bool force)
     const auto title = (force || controlsChanged || !m_lastUpdate.isValid()) ? m_player.title() : m_lastTitle;
     if (m_lastUpdate.isValid() && !controlsChanged && !positionChanged && title == m_lastTitle &&
         (state != 3 || elapsed < 5000)) return;
+    m_lastRequest = request;
+    m_lastGeneration = generation;
     m_lastTitle = title;
     m_lastSource = source;
     m_lastState = state;
@@ -106,7 +116,7 @@ void AndroidMediaSession::publish(bool force)
     m_lastUpdate.start();
 
     const auto javaTitle = QJniObject::fromString(title);
-    QJniObject::callStaticMethod<void>(javaClass, "update", "(Ljava/lang/String;IJJZZZZ)V",
+    QJniObject::callStaticMethod<void>(javaClass, "update", "(Ljava/lang/String;IJJZZZZJI)V",
         javaTitle.object(), jint(state), jlong(position), jlong(duration), jboolean(hasTrack),
-        jboolean(seekable), jboolean(previous), jboolean(next));
+        jboolean(seekable), jboolean(previous), jboolean(next), jlong(request), jint(generation));
 }

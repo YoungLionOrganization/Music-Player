@@ -25,6 +25,8 @@ private:
     QTimer m_publishTimer;
     QString m_lastTitle;
     QUrl m_lastSource;
+    qint64 m_lastRequest = 0;
+    int m_lastGeneration = -1;
     int m_lastState = -1;
     bool m_lastHasTrack = false;
     bool m_lastSeekable = false;

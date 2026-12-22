@@ -1338,7 +1338,7 @@ void Player::replaceQueue(const QList<QUrl> &tracks, int index, bool startPlayin
 {
     cancelTransition();
     m_media->stop();
-    m_intent = Stopped;
+    if (!startPlaying) m_intent = Stopped;
     m_queue = tracks;
     m_queueGroups.clear();
     appendQueueGroup(playlist, int(tracks.size()));
@@ -2358,7 +2358,19 @@ void Player::toggle()
 void Player::play()
 {
     if (m_index < 0) return;
+    if (m_focusRequired && !playRequested()) {
+        ++m_focusSerial;
+        m_focusGranted = false;
+        m_error.clear();
+        QTimer::singleShot(10000, this, [this, request=m_focusSerial] {
+            if (!m_focusGranted) resolveAudioFocus(request, false);
+        });
+    }
     m_intent = Playing;
+    if (m_focusRequired && !m_focusGranted) {
+        emit stateChanged();
+        return;
+    }
     if (m_media->mediaStatus() == QMediaPlayer::InvalidMedia) {
         // A retry must reopen even when the selected URL hasn't changed.
         ++m_entryGeneration;
@@ -2369,10 +2381,22 @@ void Player::play()
     m_media->play();
 }
 
+void Player::resolveAudioFocus(qint64 request, bool granted)
+{
+    if (!request || request != focusRequest()) return;
+    if (!granted) {
+        if (!m_focusGranted) m_error = tr("Audio focus unavailable. Press Play to retry.");
+        pause();
+    } else if (!m_focusGranted) {
+        m_focusGranted = true;
+        play();
+    }
+}
+
 void Player::pause()
 {
     m_intent = Paused;
-    m_media->pause();
+    if (playing()) m_media->pause();
     cancelTransition();
     m_autoAttempted=false;
     emit stateChanged();

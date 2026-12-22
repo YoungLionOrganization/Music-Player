@@ -72,6 +72,7 @@ class Player final : public QObject
     Q_PROPERTY(bool canGoNext READ canGoNext NOTIFY stateChanged)
     Q_PROPERTY(bool canGoPrevious READ canGoPrevious NOTIFY stateChanged)
     Q_PROPERTY(int entryGeneration READ entryGeneration NOTIFY stateChanged)
+    Q_PROPERTY(bool playRequested READ playRequested NOTIFY stateChanged)
     Q_PROPERTY(bool playing READ playing NOTIFY stateChanged)
     Q_PROPERTY(bool seekable READ seekable NOTIFY stateChanged)
     Q_PROPERTY(qint64 position READ position NOTIFY positionChanged)
@@ -125,6 +126,10 @@ public:
     QString title() const;
     QString error() const { return m_error; }
     int index() const { return m_index; }
+    bool playRequested() const { return m_intent == Playing; }
+    void requireAudioFocus() { m_focusRequired = true; }
+    qint64 focusRequest() const { return playRequested() ? m_focusSerial : 0; }
+    void resolveAudioFocus(qint64 request, bool granted);
     bool playing() const { return m_media->playbackState() == QMediaPlayer::PlayingState; }
     bool paused() const { return m_intent == Paused; }
     QUrl source() const { return m_media->source(); }
@@ -271,6 +276,8 @@ private:
     void navigate(int index);
     enum Intent { Stopped, Paused, Playing };
     Intent m_intent = Stopped;
+    bool m_focusRequired = false, m_focusGranted = false;
+    qint64 m_focusSerial = 0;
     int m_entryGeneration = 0;
     bool m_automatic = false;
     bool beginTransition(int index, bool automatic);

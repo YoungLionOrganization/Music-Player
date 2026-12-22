@@ -42,7 +42,7 @@ Pane {
         Label { text: player.title || qsTr("No track selected"); font.pixelSize: 24; Layout.fillWidth: true; elide: Text.ElideRight }
         RowLayout {
             CompactButton { text: qsTr("Previous"); enabled: player.canGoPrevious; onClicked: player.previous() }
-            CompactButton { text: player.playing ? qsTr("Pause") : qsTr("Play"); onClicked: player.toggle() }
+            CompactButton { text: player.playRequested ? qsTr("Pause") : qsTr("Play"); onClicked: player.toggle() }
             CompactButton { text: qsTr("Next"); enabled: player.canGoNext; onClicked: player.next() }
         }
         CompactButton { text: qsTr("Return to YoungLion"); onClicked: plugins.shell = plugins.defaultShell }

@@ -2428,8 +2428,8 @@ Item {
                     ArtworkButton {
                         id: compactPlay
                         KeyNavigation.left: compactTitle
-                        icon.source: shell.artwork(shell.player.playing ? "pause" : "play")
-                        Accessible.name: shell.player.playing ? qsTr("Pause") : qsTr("Play")
+                        icon.source: shell.artwork(shell.player.playRequested ? "pause" : "play")
+                        Accessible.name: shell.player.playRequested ? qsTr("Pause") : qsTr("Play")
                         enabled: shell.player.index >= 0
                         onClicked: shell.player.toggle()
                     }
@@ -2519,8 +2519,8 @@ Item {
                                          - transport.rightPadding - 2 * transport.sideWidth - 4 * playbackRow.spacing
                                          - previousTrack.implicitWidth - nextTrack.implicitWidth
                         Accessible.name: text
-                        text: shell.player.playing ? qsTr("Pause") : qsTr("Play")
-                        icon.source: shell.accentArtwork(shell.player.playing ? "pause" : "play")
+                        text: shell.player.playRequested ? qsTr("Pause") : qsTr("Play")
+                        icon.source: shell.accentArtwork(shell.player.playRequested ? "pause" : "play")
                         enabled: shell.player.index >= 0
                         scale: down && !preferences.reduceMotion ? 0.96 : 1
                         Behavior on scale {
@@ -2684,8 +2684,8 @@ Item {
                     onClicked: shell.player.previous()
                 }
                 AccentButton {
-                    text: shell.player.playing ? qsTr("Pause") : qsTr("Play")
-                    icon.source: shell.accentArtwork(shell.player.playing ? "pause" : "play")
+                    text: shell.player.playRequested ? qsTr("Pause") : qsTr("Play")
+                    icon.source: shell.accentArtwork(shell.player.playRequested ? "pause" : "play")
                     enabled: shell.player.index >= 0
                     onClicked: shell.player.toggle()
                 }

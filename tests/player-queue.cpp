@@ -184,6 +184,31 @@ bool transport(const QTemporaryDir &data, const QUrl &tone)
     ok &= check(player.index() == 2 && settings.value("index").toInt() == 2,
                 "Fallback selection not persisted");
     player.stop();
+    player.clearQueue();
+    player.setTransitionMode(0);
+    player.enqueueMany({tone, tone});
+    player.requireAudioFocus();
+    player.play();
+    const auto cancelled = player.focusRequest();
+    ok &= check(cancelled && !player.playing(), "Playback started before focus");
+    player.stop();
+    player.resolveAudioFocus(cancelled, true);
+    ok &= check(!player.playing() && !player.focusRequest(), "Stopped request started late");
+    player.play();
+    const auto denied = player.focusRequest();
+    player.resolveAudioFocus(denied, false);
+    ok &= check(!player.playing() && !player.error().isEmpty(), "Focus denial not reported");
+    player.play();
+    const auto granted = player.focusRequest();
+    player.resolveAudioFocus(denied, true);
+    ok &= check(!player.playing() && granted != denied, "Stale focus grant accepted");
+    player.resolveAudioFocus(granted, true);
+    ok &= check(waitFor([&] { return player.position() > 0; }), "Focus grant did not start playback");
+    player.next();
+    ok &= check(player.focusRequest() == granted && player.index() == 1, "Lost focus on skip");
+    player.resolveAudioFocus(granted, false);
+    player.previous();
+    ok &= check(!player.playing() && !player.focusRequest(), "Focus loss resumed on skip");
     return ok;
 }
 }
