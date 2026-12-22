@@ -74,6 +74,46 @@ bool waitFor(Predicate ready, int timeout = 4000)
     return ready();
 }
 
+bool details(const QTemporaryDir &data, const QUrl &a, const QUrl &b)
+{
+    Player player;
+    QFile lyrics(data.filePath("restored.lrc"));
+    if (!lyrics.open(QIODevice::WriteOnly) || lyrics.write("[00:00]Opening") != 14) return false;
+    lyrics.close();
+    int deliveries = 0;
+    QVariantMap payload;
+    QObject::connect(&player, &Player::trackMetadataReady, [&](QUrl, QVariantMap value) {
+        ++deliveries;
+        payload = value;
+    });
+    player.requestTrackMetadata(a);
+    player.requestTrackMetadata(b);
+    player.requestTrackMetadata(a);
+    bool ok = check(waitFor([&] { return deliveries > 0; }) && deliveries == 1
+                    && payload.value("lyrics").toString() == "[00:00]Opening",
+                    "Details did not deliver only the latest lyrics");
+    player.requestTrackMetadata(b);
+    player.closeTrackDetails();
+    waitFor([] { return false; }, 100);
+    ok &= check(deliveries == 1 && !player.detailsActive(), "Closed details received a late response");
+    QElapsedTimer clock;
+    clock.start();
+    for (int i = 0; i < 100; ++i) {
+        player.playAt(i % 2);
+        const int before = deliveries;
+        player.requestTrackMetadata(i % 2 ? b : a);
+        if (!waitFor([&] { return deliveries > before; })) return false;
+        ok &= check(payload.value("lyrics").toString().isEmpty() == bool(i % 2),
+                    "Lyrics crossed entry boundaries");
+        payload.clear();
+        player.closeTrackDetails();
+        ok &= check(!player.detailsActive(), "Details retained after close");
+    }
+    qInfo() << "100 switches and detail cycles, ms" << clock.elapsed();
+    player.stop();
+    return ok;
+}
+
 bool transport(const QTemporaryDir &data, const QUrl &tone)
 {
     QSettings settings;
@@ -243,6 +283,7 @@ int main(int argc, char **argv)
     }
     const auto studioHistory = data.filePath("studio/history.json");
     qputenv("YOUNGLION_RESONANCE_HISTORY", studioHistory.toUtf8());
+    if (app.arguments().contains("--details")) return details(data, restored, later) ? 0 : 1;
     if (app.arguments().contains("--transport")) return transport(data, restored) ? 0 : 1;
     Player player;
     bool ok = check(player.queueSize() == 2 && player.index() == 0 && player.source() == restored,

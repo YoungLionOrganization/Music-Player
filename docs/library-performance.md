@@ -16,6 +16,12 @@ The application preserves existing plugin-facing queue/library snapshots on expl
 - Add music > Find music on this device asks for audio permission on Android 13+ or legacy read storage permission on older supported Android versions, then queries MediaStore by storage volume on a worker. Permission denial leaves folder and file selection available. MediaStore discovers indexed audio, not every hidden/unindexed file. URI deduplication does not yet identify the same physical file selected via different providers (SAF versus MediaStore).
 - Settings > Visualizers > Low-power mode is opt-in and persistent. It unloads live visualizers, displays static artwork, and suspends the player's visual analysis without changing audio output quality.
 
+## Track information
+
+The queue's Track information action opens one explicit selection. The dialog can stay on that selection while playback moves on. Opening another selection invalidates the previous request. Closing the dialog, stopping, clearing the queue or suspending the app releases the selection. A late result must match both the request generation and local media fingerprint. Provider URLs lack a reliable file fingerprint.
+
+Only an explicit details request reads a matching UTF-8 `.lrc` beside a local audio file (128 KiB maximum, no symlinks). Lyrics display as plain text with any original timestamps. Genre and composer come from Qt when available. The details worker writes a bounded cover to the existing disk cache. The dialog disables the QML image cache and clears its text and image source on dismissal. One worker may finish after cancellation, with only the latest replacement URL waiting. Qt's decoder can retain its own buffers independently.
+
 ## Validation
 
 The player-queue CTest covers 5,000-file directory scans, repeat-scan deduplication, a cancelled import, 10,000+ queue/playlist entries, legacy migration, reopened playlist storage, lazy queue labels, filtered paged models, and random access to a synthetic 100,000-row lazy model. Theme UI tests verify that low-power mode unloads/restores visualizers. Synthetic files are empty placeholders, not playback benchmarks.

@@ -302,6 +302,7 @@ Player::Player(QObject *parent)
                 // Some platforms suspend device notifications in background.
                 syncSystemAudioOutput();
             } else {
+                if (state == Qt::ApplicationSuspended) closeTrackDetails();
                 save();
                 m_settings.sync();
             }
@@ -465,8 +466,6 @@ void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
         if (media==m_media && !m_transitionGuard) {
             if (media->source().isLocalFile() || media->source().scheme() == "content") {
                 younglion::storeMetadata(m_libraryDb,media->source(),media->metaData(),media->duration());
-                if (trackArtwork(media->source()).isEmpty())
-                    cacheTrackArtwork(media->source(),media->metaData());
             }
             emit stateChanged();
         }
@@ -754,6 +753,7 @@ void Player::setManualTransitions(bool enabled)
 
 void Player::stop()
 {
+    closeTrackDetails();
     m_intent = Stopped;
     m_media->stop();
     cancelTransition();
@@ -785,24 +785,60 @@ QUrl Player::trackArtwork(const QUrl &url) const
     return younglion::ArtworkCache::lookup(url);
 }
 
-void Player::cacheTrackArtwork(const QUrl &url, const QMediaMetaData &metadata)
+namespace {
+QString localLyrics(const QUrl &url)
 {
-    if (url.isEmpty()) return;
+    if (!url.isLocalFile()) return {};
+    const QFileInfo audio(url.toLocalFile());
+    if (!audio.isFile() || audio.isSymLink()) return {};
+    const QFileInfo sidecar(audio.dir(), audio.completeBaseName() + ".lrc");
+    constexpr int maxBytes = 128 * 1024;
+    if (sidecar.isSymLink() || !sidecar.isFile() || sidecar.size() > maxBytes) return {};
+    QFile file(sidecar.absoluteFilePath());
+    if (!file.open(QIODevice::ReadOnly)) return {};
+    const auto bytes = file.read(maxBytes + 1);
+    if (bytes.size() > maxBytes || bytes.contains(char(0)) || !bytes.isValidUtf8()) return {};
+    return QString::fromUtf8(bytes);
+}
+}
+
+void Player::deliverDetails(const QUrl &url, const QMediaMetaData &metadata)
+{
+    if (url != m_detailUrl) return;
+    auto fields = trackMetadata(url);
+    fields.insert("genre", metadata.stringValue(QMediaMetaData::Genre).left(512));
+    fields.insert("composer", metadata.stringValue(QMediaMetaData::Composer).left(512));
+    const auto revision = m_detailRevision;
     auto image = metadata.value(QMediaMetaData::CoverArtImage).value<QImage>();
-    if (image.isNull()) return;
-    const auto file = younglion::ArtworkCache::path(url);
-    auto promise = std::make_shared<QPromise<QUrl>>();
-    auto *watcher = new QFutureWatcher<QUrl>(this);
-    connect(watcher, &QFutureWatcher<QUrl>::finished, this, [this, watcher, url] {
-        const auto future = watcher->future();
-        const auto artwork = future.resultCount() ? future.result() : QUrl();
+    auto promise = std::make_shared<QPromise<QVariantMap>>();
+    auto *watcher = new QFutureWatcher<QVariantMap>(this);
+    m_detailJob = true;
+    connect(watcher, &QFutureWatcher<QVariantMap>::finished, this,
+            [this, watcher, url, revision, generation=m_metadataGeneration] {
         watcher->deleteLater();
-        if (!artwork.isEmpty()) emit trackArtworkReady(url,artwork);
+        m_detailJob = false;
+        if (generation != m_metadataGeneration || url != m_detailUrl) {
+            // At most one worker and one replacement URL, even during rapid A-B-A.
+            if (detailsActive()) beginMetadataProbe(m_detailUrl);
+            return;
+        }
+        if (revision != younglion::ArtworkCache::path(url)) {
+            closeTrackDetails();
+            return;
+        }
+        auto result = watcher->future().takeResult();
+        const auto artwork = result.take("artwork").toUrl();
+        if (!artwork.isEmpty()) emit trackArtworkReady(url, artwork);
+        if (generation == m_metadataGeneration) emit trackMetadataReady(url, result);
     });
     promise->start();
     watcher->setFuture(promise->future());
-    QThreadPool::globalInstance()->start([promise, file, image=std::move(image)] {
-        promise->addResult(younglion::ArtworkCache::store(file,image));
+    QThreadPool::globalInstance()->start([promise, revision, url, fields=std::move(fields),
+                                         image=std::move(image)]() mutable {
+        fields.insert("lyrics", localLyrics(url));
+        if (!image.isNull())
+            fields.insert("artwork", younglion::ArtworkCache::store(revision, std::move(image)));
+        promise->addResult(std::move(fields));
         promise->finish();
     });
 }
@@ -815,7 +851,7 @@ QString Player::metadataIndexStatus() const
 void Player::startMetadataIndex()
 {
     if (m_metadataIndexing || m_libraryBusy || !m_libraryDb.isOpen()) return;
-    if (!m_metadataSource.isEmpty()) return;
+    if (detailsActive() || !m_metadataSource.isEmpty()) return;
     m_metadataIndexing = true;
     m_metadataCursor = QStringLiteral("");
     m_metadataIndexed = m_metadataFailed = 0;
@@ -866,22 +902,33 @@ void Player::nextMetadataProbe()
     beginMetadataProbe(url);
 }
 
+void Player::closeTrackDetails()
+{
+    if (!detailsActive()) return;
+    ++m_metadataGeneration;
+    m_detailUrl = QUrl();
+    m_detailRevision.clear();
+    m_metadataSource = QUrl();
+    m_metadataTimeout.stop();
+    m_metadataProbe.setSource(QUrl());
+    emit trackDetailsClosed();
+}
+
 void Player::requestTrackMetadata(const QUrl &url)
 {
-    // Manual inspection takes priority over background indexing.
     cancelMetadataIndex();
-    // No network probing or playback; one asynchronous backend load at a time.
+    ++m_metadataGeneration;
+    m_metadataTimeout.stop();
+    m_metadataSource = QUrl();
+    m_metadataProbe.setSource(QUrl());
+    m_detailUrl = QUrl();
     if (!supported(url) || (!url.isLocalFile() && url.scheme() != "content")) {
         emit trackMetadataReady(url, {});
         return;
     }
-    const auto cached = trackMetadata(url);
-    if (!cached.isEmpty() && url.isLocalFile() &&
-        (resonanceTitle(url).isEmpty() || cached.value("duration").toLongLong() > 0)) {
-        emit trackMetadataReady(url,cached);
-        return;
-    }
-    beginMetadataProbe(url);
+    m_detailUrl = url;
+    m_detailRevision = younglion::ArtworkCache::path(url);
+    if (!m_detailJob) beginMetadataProbe(url);
 }
 
 void Player::beginMetadataProbe(const QUrl &url)
@@ -901,10 +948,15 @@ void Player::finishMetadataProbe(bool success)
     ++m_metadataGeneration;
     m_metadataSource = QUrl();
     m_metadataTimeout.stop();
+    if (!m_metadataIndexing && m_detailRevision != younglion::ArtworkCache::path(url)) {
+        closeTrackDetails();
+        return;
+    }
+    QMediaMetaData tags;
     bool stored = false;
     if (success && m_metadataProbe.source() == url) {
-        stored = younglion::storeMetadata(m_libraryDb,url,m_metadataProbe.metaData(),m_metadataProbe.duration());
-        cacheTrackArtwork(url,m_metadataProbe.metaData());
+        tags = m_metadataProbe.metaData();
+        stored = younglion::storeMetadata(m_libraryDb,url,tags,m_metadataProbe.duration());
     }
     m_metadataProbe.setSource(QUrl());
     if (m_metadataIndexing) {
@@ -914,7 +966,7 @@ void Player::finishMetadataProbe(bool success)
         // Yield between tracks; never schedule an unbounded set of decoders.
         QTimer::singleShot(25,this,&Player::nextMetadataProbe);
     } else {
-        emit trackMetadataReady(url,trackMetadata(url));
+        deliverDetails(url, tags);
     }
 }
 
@@ -2354,6 +2406,7 @@ void Player::remove(int index)
 
 void Player::clearQueue()
 {
+    closeTrackDetails();
     if (m_queue.isEmpty() && m_queueGroups.isEmpty()) return;
     replaceQueue({}, -1, false);
     m_settings.sync();

@@ -52,12 +52,13 @@ if(BUILD_TESTING AND NOT ANDROID AND NOT IOS)
     add_test(NAME live-analysis COMMAND LiveAnalysisTest)
     add_test(NAME player-queue COMMAND PlayerQueueTest)
     add_test(NAME player-transport COMMAND PlayerQueueTest --transport)
+    add_test(NAME player-details COMMAND PlayerQueueTest --details)
     add_test(NAME playlist-ui COMMAND $<TARGET_FILE:MusicPlayerApp> --verify-playlist-ui)
     add_test(NAME theme-ui COMMAND $<TARGET_FILE:MusicPlayerApp> --verify-theme)
     set_tests_properties(playlist-ui theme-ui PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software"
         TIMEOUT 20)
-    set_tests_properties(player-queue player-transport PROPERTIES
+    set_tests_properties(player-queue player-transport player-details PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_FORCE_STDERR_LOGGING=1"
         TIMEOUT 180)
 endif()

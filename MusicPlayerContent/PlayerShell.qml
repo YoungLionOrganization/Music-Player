@@ -20,6 +20,7 @@ Item {
         modal: true
         anchors.centerIn: parent
         width: Math.min(shell.width - 32, 420)
+        height: Math.min(shell.height - 32, 490)
         standardButtons: Dialog.Close
         property url trackUrl
         property var metadata: ({})
@@ -33,8 +34,19 @@ Item {
             open()
             shell.player.requestTrackMetadata(url)
         }
+        onAboutToHide: {
+            metadata = ({})
+            artworkUrl = ""
+            trackUrl = ""
+            loading = false
+            shell.player.closeTrackDetails()
+        }
+        Component.onDestruction: if (visible && shell.player) shell.player.closeTrackDetails()
         Connections {
             target: shell.player
+            function onTrackDetailsClosed() {
+                if (trackInfo.visible && String(trackInfo.trackUrl)) trackInfo.close()
+            }
             function onTrackMetadataReady(url, data) {
                 if (String(url) !== String(trackInfo.trackUrl)) return
                 trackInfo.metadata = data
@@ -44,14 +56,36 @@ Item {
                 if (String(url) === String(trackInfo.trackUrl)) trackInfo.artworkUrl = artwork
             }
         }
-        ColumnLayout {
-            width: parent.width
-            Image { source: trackInfo.artworkUrl; visible: status === Image.Ready; Layout.preferredWidth: 144; Layout.preferredHeight: 144; Layout.alignment: Qt.AlignHCenter; asynchronous: true; fillMode: Image.PreserveAspectFit }
-            BusyIndicator { running: trackInfo.loading; visible: running; Layout.alignment: Qt.AlignHCenter }
-            Label { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: trackInfo.metadata.title || qsTr("No embedded title") }
-            Label { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: qsTr("Artist: %1").arg(trackInfo.metadata.artist || qsTr("Unknown")) }
-            Label { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: qsTr("Album: %1").arg(trackInfo.metadata.album || qsTr("Unknown")) }
-            Label { Layout.fillWidth: true; text: qsTr("Duration: %1 s").arg(Math.round((trackInfo.metadata.duration || 0) / 1000)) }
+        contentItem: ScrollView {
+            id: detailsScroll
+            contentWidth: availableWidth
+            ColumnLayout {
+                width: detailsScroll.availableWidth
+                Image {
+                    source: trackInfo.artworkUrl
+                    visible: status === Image.Ready
+                    Layout.preferredWidth: 144
+                    Layout.preferredHeight: 144
+                    Layout.alignment: Qt.AlignHCenter
+                    asynchronous: true
+                    cache: false
+                    fillMode: Image.PreserveAspectFit
+                }
+                BusyIndicator { running: trackInfo.loading; visible: running; Layout.alignment: Qt.AlignHCenter }
+                component DetailText: Label {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    textFormat: Text.PlainText
+                }
+                DetailText { text: trackInfo.metadata.title || qsTr("No embedded title") }
+                DetailText { text: qsTr("Artist: %1").arg(trackInfo.metadata.artist || qsTr("Unknown")) }
+                DetailText { text: qsTr("Album: %1").arg(trackInfo.metadata.album || qsTr("Unknown")) }
+                DetailText { text: qsTr("Duration: %1 s").arg(Math.round((trackInfo.metadata.duration || 0) / 1000)) }
+                DetailText { visible: !!trackInfo.metadata.genre; text: qsTr("Genre: %1").arg(trackInfo.metadata.genre || "") }
+                DetailText { visible: !!trackInfo.metadata.composer; text: qsTr("Composer: %1").arg(trackInfo.metadata.composer || "") }
+                DetailText { visible: !!trackInfo.metadata.lyrics; text: qsTr("Lyrics"); font.bold: true }
+                DetailText { visible: !!text; text: trackInfo.metadata.lyrics || "" }
+            }
         }
     }
     property int section: 0

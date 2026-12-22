@@ -191,6 +191,8 @@ public:
     Q_INVOKABLE void setResonanceHistory(const QUrl &file);
     Q_INVOKABLE void refreshResonanceHistory();
     Q_INVOKABLE void scanDeviceMusic();
+    bool detailsActive() const { return !m_detailUrl.isEmpty(); }
+    Q_INVOKABLE void closeTrackDetails();
     Q_INVOKABLE void requestTrackMetadata(const QUrl &url);
     bool metadataIndexing() const { return m_metadataIndexing; }
     QString metadataIndexStatus() const;
@@ -223,6 +225,7 @@ signals:
     void resonanceStatusChanged();
     void libraryImportProgressChanged();
     void libraryScanFinished(bool success);
+    void trackDetailsClosed();
     void trackMetadataReady(const QUrl &url, const QVariantMap &metadata);
     void metadataIndexingChanged();
     void trackArtworkReady(const QUrl &url, const QUrl &artwork);
@@ -251,7 +254,7 @@ private:
     void finishMetadataProbe(bool success);
     void nextMetadataProbe();
     void beginMetadataProbe(const QUrl &url);
-    void cacheTrackArtwork(const QUrl &url, const QMediaMetaData &metadata);
+    void deliverDetails(const QUrl &url, const QMediaMetaData &metadata);
     void startLibraryImport(std::function<QList<QUrl>(LibraryImportControl *)> collect, const QString &source = QStringLiteral("manual"));
     bool storeLibraryTracks(const QList<QUrl> &tracks);
     bool playlistError(const QString &message);
@@ -296,7 +299,9 @@ private:
     QMediaPlayer m_deckA, m_deckB;
     QMediaPlayer m_metadataProbe;
     QTimer m_metadataTimeout;
-    QUrl m_metadataSource;
+    QUrl m_metadataSource, m_detailUrl;
+    QString m_detailRevision;
+    bool m_detailJob = false;
     bool m_metadataIndexing = false;
     QString m_metadataCursor;
     int m_metadataIndexed = 0, m_metadataFailed = 0;
