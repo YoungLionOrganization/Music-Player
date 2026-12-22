@@ -852,6 +852,8 @@ void Player::deliverDetails(const QUrl &url, const QMediaMetaData &metadata)
     fields.insert("composer", metadata.stringValue(QMediaMetaData::Composer).left(512));
     const auto revision = m_detailRevision;
     auto image = metadata.value(QMediaMetaData::CoverArtImage).value<QImage>();
+    // Qt FFmpeg exposes attached MP3 pictures as thumbnails.
+    if (image.isNull()) image = metadata.value(QMediaMetaData::ThumbnailImage).value<QImage>();
     auto promise = std::make_shared<QPromise<QVariantMap>>();
     auto *watcher = new QFutureWatcher<QVariantMap>(this);
     m_detailJob = true;

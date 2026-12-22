@@ -73,6 +73,11 @@ if(BUILD_TESTING AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     find_program(DBUS_RUN_SESSION dbus-run-session)
     find_program(FFMPEG_EXECUTABLE ffmpeg)
     find_program(BUSCTL_EXECUTABLE busctl)
+    if(FFMPEG_EXECUTABLE)
+        add_test(NAME tagged-details COMMAND PlayerQueueTest --tagged ${FFMPEG_EXECUTABLE})
+        set_tests_properties(tagged-details PROPERTIES TIMEOUT 20
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_MEDIA_BACKEND=ffmpeg")
+    endif()
     if(DBUS_RUN_SESSION AND FFMPEG_EXECUTABLE AND BUSCTL_EXECUTABLE)
         add_test(NAME linux-media-controls COMMAND ${DBUS_RUN_SESSION} --
             bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/mpris.sh

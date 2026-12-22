@@ -18,6 +18,7 @@
 #include <QThread>
 #include <QGuiApplication>
 #include <QSettings>
+#include <QProcess>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QEventLoop>
@@ -72,6 +73,30 @@ bool waitFor(Predicate ready, int timeout = 4000)
         QThread::msleep(5);
     }
     return ready();
+}
+
+bool taggedDetails(const QTemporaryDir &data, const QString &ffmpeg)
+{
+    const auto path = data.filePath("tagged.mp3");
+    if (QProcess::execute(ffmpeg, {"-loglevel", "error", "-f", "lavfi", "-i",
+            "sine=frequency=440:duration=1", "-f", "lavfi", "-i", "color=c=red:s=512x512:d=0.04",
+            "-map", "0:a", "-map", "1:v", "-c:v", "mjpeg", "-id3v2_version", "3",
+            "-metadata", "genre=Rock", "-disposition:v", "attached_pic", path}) != 0)
+        return false;
+    Player player;
+    const auto url = QUrl::fromLocalFile(path);
+    QVariantMap fields;
+    QObject::connect(&player, &Player::trackMetadataReady, [&](QUrl, QVariantMap result) {
+        fields = result;
+    });
+    player.requestTrackMetadata(url);
+    if (!waitFor([&] { return !fields.isEmpty(); })) return false;
+    const auto artwork = player.trackArtwork(url);
+    const QImage image(artwork.toLocalFile());
+    player.closeTrackDetails();
+    return check(fields.value("genre").toString() == "Rock" && !image.isNull()
+                 && image.width() <= younglion::ArtworkCache::maxEdge,
+                 "Tagged MP3 missing genre or bounded embedded artwork");
 }
 
 bool details(const QTemporaryDir &data, const QUrl &a, const QUrl &b)
@@ -307,6 +332,7 @@ int main(int argc, char **argv)
     }
     const auto studioHistory = data.filePath("studio/history.json");
     qputenv("YOUNGLION_RESONANCE_HISTORY", studioHistory.toUtf8());
+    if (app.arguments().value(1) == "--tagged") return taggedDetails(data, app.arguments().value(2)) ? 0 : 1;
     if (app.arguments().contains("--details")) return details(data, restored, later) ? 0 : 1;
     if (app.arguments().contains("--transport")) return transport(data, restored) ? 0 : 1;
     Player player;
