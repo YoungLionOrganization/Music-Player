@@ -139,7 +139,7 @@ public:
     int entryGeneration() const { return m_entryGeneration; }
     Q_INVOKABLE void seekEntry(int generation, qint64 position);
     void stop();
-    bool seekable() const { return m_media->isSeekable(); }
+    bool seekable() const { return m_media->isSeekable() && duration() > 0; }
     qint64 position() const { return m_media->position(); }
     qint64 duration() const { return m_media->duration(); }
     qreal volume() const { return m_masterVolume; }

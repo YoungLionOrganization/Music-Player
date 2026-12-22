@@ -79,6 +79,14 @@ if(BUILD_TESTING AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
             $<TARGET_FILE:MusicPlayerApp> ${FFMPEG_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/plugins/compact/manifest.json)
         set_tests_properties(linux-media-controls PROPERTIES TIMEOUT 20)
+        find_program(PYTHON3_EXECUTABLE python3)
+        if(PYTHON3_EXECUTABLE)
+            add_test(NAME live-previous COMMAND ${DBUS_RUN_SESSION} --
+                ${PYTHON3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/live-previous.py
+                $<TARGET_FILE:MusicPlayerApp> ${FFMPEG_EXECUTABLE})
+            set_tests_properties(live-previous PROPERTIES TIMEOUT 40
+                ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_MEDIA_BACKEND=ffmpeg")
+        endif()
     endif()
 endif()
 
