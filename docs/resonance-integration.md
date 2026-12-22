@@ -4,8 +4,10 @@ The player discovers the Studio's existing `history.json` via Qt's application
 data locations (including the sibling YoungLion application directory).
 No Studio process, AI model, network service or audio copy is required. The
 Studio's QSaveFile publication is the completion event; only readable supported
-local audio files from completed records are imported. The Studio title is
-preserved even if an audio file has no embedded title. Other audio metadata
+local audio files from completed records are imported.
+The reader accepts histories up to 16 MiB. Legacy entries need no status.
+When present, `status` must be `completed` and `completed` must be true.
+The Studio title is preserved even if an audio file has no embedded title. Other audio metadata
 continues to use the player's existing metadata probe/cache.
 
 On startup the player checks the known manifest paths once. It then watches

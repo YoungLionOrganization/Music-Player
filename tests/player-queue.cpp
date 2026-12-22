@@ -487,7 +487,10 @@ int main(int argc, char **argv)
         QObject::disconnect(connection);
         return succeeded && !player.libraryBusy();
     };
+    QElapsedTimer scanClock;
+    scanClock.start();
     ok &= check(scanLarge(), "5000-track background library scan failed");
+    qInfo() << "Import" << largeCount << "empty fixtures, ms" << scanClock.elapsed();
     const auto librarySize = player.library().size();
     ok &= check(librarySize >= largeCount, "Large library dropped tracks");
     ok &= check(scanLarge() && player.library().size() == librarySize, "Repeated scan duplicated library tracks");
@@ -664,10 +667,15 @@ int main(int argc, char **argv)
     const auto studioUrl = QUrl::fromLocalFile(QFileInfo(studioSong).canonicalFilePath());
     const auto secondUrl = QUrl::fromLocalFile(QFileInfo(studioSecond).canonicalFilePath());
     const auto beforeStudio = player.libraryCount();
+    const QJsonObject unfinished{{"path",later.toLocalFile()},{"status","pending"}};
+    player.enqueueMany({restored, restored, later});
+    ok &= check(player.savePlaylist("Studio control"), "Could not save control playlist");
+    const auto snapshot = player.queue();
+    const auto savedControl = player.playlistTracks("Studio control");
     ok &= check(publish(QJsonArray{one}) && waitFor([&] {
         return !player.libraryBusy() && player.trackMetadata(studioUrl).value("title").toString() == "Studio title";
     }), "First Studio history was not discovered");
-    ok &= check(publish(QJsonArray{two,one,one}) && waitFor([&] {
+    ok &= check(publish(QJsonArray{two,unfinished,one,one}) && waitFor([&] {
         return !player.libraryBusy() && player.trackMetadata(secondUrl).value("title").toString() == "Second generated song";
     }), "Atomic Studio history replacement was not detected");
     const auto smart = player.resonancePlaylistName();
@@ -677,8 +685,15 @@ int main(int argc, char **argv)
                 "Resonance smart playlist did not follow manifest order");
     ok &= check(!player.removePlaylist(smart) && !player.addToPlaylist(smart, {studioUrl}) &&
                 !player.renamePlaylist(smart, "Other"), "Automatic playlist accepted a manual edit");
-    ok &= check(player.libraryCount() == beforeStudio + 2 && player.queueSize() == 0,
+    ok &= check(player.libraryCount() == beforeStudio + 2 && player.queue() == snapshot && player.index() == 0,
                 "Studio import duplicated tracks or modified queue");
+    QFile manifestCheck(studioHistory);
+    ok &= check(manifestCheck.open(QIODevice::ReadOnly) && manifestCheck.readAll() ==
+                QJsonDocument(QJsonArray{two,unfinished,one,one}).toJson(), "Studio history was modified");
+    manifestCheck.close();
+    ok &= check(player.playlistTracks("Studio control") == savedControl,
+                "Studio import modified saved playlist");
+    player.clearQueue();
     player.playLibraryTrack(studioUrl);
     ok &= check(player.queueSize() == 1 && player.index() == 0 &&
                 player.source() == studioUrl, "Playing a library track repopulated a cleared queue");

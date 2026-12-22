@@ -2025,8 +2025,10 @@ void Player::syncResonanceLibrary()
             if (control->cancelled()) break;
             QFile file(manifest);
             QJsonParseError error;
-            const auto document = file.open(QIODevice::ReadOnly)
-                ? QJsonDocument::fromJson(file.readAll(), &error) : QJsonDocument();
+            constexpr qint64 maxHistoryBytes = 16 * 1024 * 1024;
+            const auto bytes = file.open(QIODevice::ReadOnly) ? file.read(maxHistoryBytes + 1) : QByteArray();
+            const auto document = bytes.size() <= maxHistoryBytes
+                ? QJsonDocument::fromJson(bytes, &error) : QJsonDocument();
             if (!document.isArray()) {
                 ++control->resonanceInvalid;
                 continue;
@@ -2036,6 +2038,13 @@ void Player::syncResonanceLibrary()
             for (const auto &entry : document.array()) {
                 if (control->cancelled()) break;
                 const auto record = entry.toObject();
+                // Legacy Studio histories publish only completed entries.
+                // Respect explicit completion fields when a producer supplies them.
+                if ((record.contains("status") && record.value("status").toString() != "completed")
+                    || (record.contains("completed") && !record.value("completed").toBool())) {
+                    ++control->resonanceSkipped;
+                    continue;
+                }
                 auto path = record.value("path").toString();
                 if (path.isEmpty()) { ++control->resonanceSkipped; continue; }
                 if (path.startsWith("file:", Qt::CaseInsensitive)) path = QUrl(path).toLocalFile();
