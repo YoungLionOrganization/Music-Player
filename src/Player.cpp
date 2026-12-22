@@ -377,11 +377,9 @@ Player::Player(QObject *parent)
             : (nextAvailable >= 0 ? nextAvailable : int(m_queue.size()) - 1);
         select(track);
         if (restoredIndex >= 0) {
-            m_resume = qMax(qint64(0), m_settings.value("position", 0).toLongLong());
-            if (seekable()) {
-                seek(m_resume);
-                m_resume = -1;
-            }
+            const auto offset = m_settings.value("position", 0).toLongLong();
+            if (offset > 0) m_resume = offset;
+            restorePosition();
         }
     }
     restoreQueueGroups(int(storedQueue.size()));
@@ -422,6 +420,21 @@ void Player::syncSystemAudioOutput()
     }
 }
 
+void Player::restorePosition()
+{
+    // Qt can announce seekability while the decoder is still loading.
+    if (m_resume <= 0 || !seekable() || duration() <= 0) return;
+    switch (m_media->mediaStatus()) {
+    case QMediaPlayer::LoadedMedia:
+    case QMediaPlayer::BufferedMedia:
+    case QMediaPlayer::BufferingMedia:
+        seek(m_resume);
+        break;
+    default:
+        break;
+    }
+}
+
 void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
 {
     connect(media,&QMediaPlayer::positionChanged,this,[this,media] {
@@ -440,11 +453,12 @@ void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
     });
     connect(media,&QMediaPlayer::durationChanged,this,[this,media] {
         if (media!=m_media || m_transitionGuard) return;
+        restorePosition();
         emit positionChanged(); emit stateChanged();
     });
     connect(media,&QMediaPlayer::seekableChanged,this,[this,media](bool seekable) {
         if (media!=m_media || m_transitionGuard) return;
-        if (seekable && m_resume>=0) { seek(m_resume); m_resume=-1; }
+        if (seekable) restorePosition();
         emit stateChanged();
     });
     connect(media,&QMediaPlayer::playbackStateChanged,this,[this,media] {
@@ -480,6 +494,7 @@ void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
                 });
             return;
         }
+        restorePosition();
         if (status!=QMediaPlayer::EndOfMedia) return;
         if (m_pendingIndex>=0) return; // incoming deck owns the next entry
         if (m_fading) {
@@ -2299,8 +2314,14 @@ void Player::toggle()
 
 void Player::play()
 {
-    if (m_index >= 0)
-        m_media->play();
+    if (m_index < 0) return;
+    if (m_media->mediaStatus() == QMediaPlayer::InvalidMedia) {
+        // A retry must reopen even when the selected URL hasn't changed.
+        m_error.clear();
+        m_media->setSource({});
+        m_media->setSource(m_queue.at(m_index));
+    }
+    m_media->play();
 }
 
 void Player::pause()

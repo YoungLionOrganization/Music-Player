@@ -62,6 +62,46 @@ bool writeWave(const QString &path)
     return out.writeRawData(silence.constData(),silence.size()) == silence.size()
         && out.status() == QDataStream::Ok && file.flush();
 }
+template<class Predicate>
+bool waitFor(Predicate ready, int timeout = 4000)
+{
+    QElapsedTimer clock;
+    clock.start();
+    while (!ready() && clock.elapsed() < timeout) {
+        QCoreApplication::processEvents();
+        QThread::msleep(5);
+    }
+    return ready();
+}
+
+bool transport(const QTemporaryDir &data, const QUrl &tone)
+{
+    QSettings settings;
+    settings.setValue("position", 420);
+    settings.sync();
+    Player player;
+    bool ok = check(waitFor([&] { return player.position() == 420; }) && !player.playing(),
+                    "Restored offset lost while loading");
+    player.play();
+    ok &= check(waitFor([&] { return player.position() > 500; }), "No playback progress");
+    player.pause();
+    const auto position = player.position();
+    player.play();
+    ok &= check(waitFor([&] { return player.position() > position; }), "Resume stalled");
+    player.stop();
+
+    const auto missing = QUrl::fromLocalFile(data.filePath("retry.wav"));
+    player.clearQueue();
+    player.enqueue(missing);
+    player.play();
+    ok &= check(waitFor([&] { return !player.error().isEmpty(); }), "Missing source did not fail");
+    if (!QFile::copy(tone.toLocalFile(), missing.toLocalFile())) return false;
+    player.play();
+    ok &= check(waitFor([&] { return player.position() > 0; }) && player.error().isEmpty()
+                && player.index() == 0 && player.queueSize() == 1, "Explicit retry failed");
+    player.stop();
+    return ok;
+}
 }
 
 int main(int argc, char **argv)
@@ -94,6 +134,7 @@ int main(int argc, char **argv)
     }
     const auto studioHistory = data.filePath("studio/history.json");
     qputenv("YOUNGLION_RESONANCE_HISTORY", studioHistory.toUtf8());
+    if (app.arguments().contains("--transport")) return transport(data, restored) ? 0 : 1;
     Player player;
     bool ok = check(player.queueSize() == 2 && player.index() == 0 && player.source() == restored,
                     "Filtering saved URLs shifted the restored selection");

@@ -228,6 +228,7 @@ signals:
 
 private:
     void select(int index);
+    void restorePosition();
     void refreshLibrary();
     void initializeResonanceDiscovery();
     void rebuildResonanceCandidates();
