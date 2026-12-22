@@ -2445,13 +2445,21 @@ Item {
                     Slider {
                         id: seek
                         property real pendingPosition: -1
+                        property int dragGeneration: -1
+                        PointHandler {
+                            onCanceled: seek.dragGeneration = -1
+                        }
+                        onEnabledChanged: if (!enabled) dragGeneration = -1
                         Layout.fillWidth: true
                         Layout.preferredHeight: 32
                         enabled: shell.player.seekable && shell.player.duration > 0
                         Accessible.name: qsTr("Playback position")
                         onPressedChanged: {
-                            if (!pressed && pendingPosition >= 0) {
-                                shell.player.seek(pendingPosition)
+                            if (pressed) {
+                                dragGeneration = shell.player.entryGeneration
+                                pendingPosition = -1
+                            } else if (pendingPosition >= 0) {
+                                shell.player.seekEntry(dragGeneration, pendingPosition)
                                 pendingPosition = -1
                             }
                         }
@@ -2501,7 +2509,7 @@ Item {
                         id: previousTrack
                         icon.source: shell.artwork("skip-back")
                         Accessible.name: qsTr("Previous track")
-                        enabled: shell.player.index >= 0
+                        enabled: shell.player.canGoPrevious
                         onClicked: shell.player.previous()
                     }
                     AccentButton {
@@ -2525,7 +2533,7 @@ Item {
                         id: nextTrack
                         icon.source: shell.artwork("skip-forward")
                         Accessible.name: qsTr("Next track")
-                        enabled: shell.player.index >= 0
+                        enabled: shell.player.canGoNext
                         onClicked: shell.player.next()
                     }
                     Item {
@@ -2672,7 +2680,7 @@ Item {
                 ArtworkButton {
                     icon.source: shell.artwork("skip-back")
                     Accessible.name: qsTr("Previous track")
-                    enabled: shell.player.index >= 0
+                    enabled: shell.player.canGoPrevious
                     onClicked: shell.player.previous()
                 }
                 AccentButton {
@@ -2684,7 +2692,7 @@ Item {
                 ArtworkButton {
                     icon.source: shell.artwork("skip-forward")
                     Accessible.name: qsTr("Next track")
-                    enabled: shell.player.index >= 0
+                    enabled: shell.player.canGoNext
                     onClicked: shell.player.next()
                 }
             }

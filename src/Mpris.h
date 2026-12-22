@@ -44,7 +44,7 @@ class MprisPlayer final : public QDBusAbstractAdaptor
     Q_PROPERTY(bool CanPlay READ hasTrack)
     Q_PROPERTY(bool CanPause READ hasTrack)
     Q_PROPERTY(bool CanGoNext READ canGoNext)
-    Q_PROPERTY(bool CanGoPrevious READ hasTrack)
+    Q_PROPERTY(bool CanGoPrevious READ canGoPrevious)
     Q_PROPERTY(bool CanSeek READ canSeek)
 
 public:
@@ -58,6 +58,7 @@ public:
     bool yes() const { return true; }
     bool hasTrack() const;
     bool canGoNext() const;
+    bool canGoPrevious() const;
     bool canSeek() const;
 
 public slots:

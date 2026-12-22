@@ -77,7 +77,7 @@ void AndroidMediaSession::publish(bool force)
     const int state = m_player.playing() ? 3 : m_player.paused() ? 2 : 1;
     const bool hasTrack = m_player.index() >= 0;
     const bool seekable = m_player.seekable();
-    const bool previous = m_player.index() > 0 || seekable;
+    const bool previous = m_player.canGoPrevious();
     const bool next = m_player.canGoNext();
     // Android extrapolates playback position from its monotonic clock. A
     // normal tick doesn't need a JNI call; a seek or state change still does.

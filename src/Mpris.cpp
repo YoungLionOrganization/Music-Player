@@ -28,7 +28,7 @@ QDBusObjectPath MprisPlayer::trackId() const
     if (!hasTrack())
         return QDBusObjectPath("/org/mpris/MediaPlayer2/TrackList/NoTrack");
     const auto hash = QCryptographicHash::hash(m_player->source().toEncoded(), QCryptographicHash::Sha256).toHex();
-    return QDBusObjectPath(QStringLiteral("/xyz/younglion/track/t") + QString::fromLatin1(hash));
+    return QDBusObjectPath(QStringLiteral("/xyz/younglion/track/t") + QString::fromLatin1(hash) + "_" + QString::number(m_player->entryGeneration()));
 }
 
 QVariantMap MprisPlayer::metadata() const
@@ -44,6 +44,7 @@ qlonglong MprisPlayer::position() const { return m_player->position() * 1000; }
 double MprisPlayer::volume() const { return m_player->volume(); }
 void MprisPlayer::setVolume(double value) { m_player->setVolume(value); }
 bool MprisPlayer::hasTrack() const { return m_player->index() >= 0; }
+bool MprisPlayer::canGoPrevious() const { return m_player->canGoPrevious(); }
 bool MprisPlayer::canGoNext() const { return m_player->canGoNext(); }
 bool MprisPlayer::canSeek() const { return m_player->seekable(); }
 void MprisPlayer::Play() { m_player->play(); }
@@ -73,7 +74,7 @@ void MprisPlayer::publish()
 {
     const QVariantMap values{{"PlaybackStatus", playbackStatus()}, {"Metadata", metadata()},
                              {"Volume", volume()}, {"CanPlay", hasTrack()}, {"CanPause", hasTrack()},
-                             {"CanGoNext", canGoNext()}, {"CanGoPrevious", hasTrack()}, {"CanSeek", canSeek()}};
+                             {"CanGoNext", canGoNext()}, {"CanGoPrevious", canGoPrevious()}, {"CanSeek", canSeek()}};
     auto signal = QDBusMessage::createSignal(path, "org.freedesktop.DBus.Properties", "PropertiesChanged");
     signal.setArguments({QStringLiteral("org.mpris.MediaPlayer2.Player"), values, QStringList()});
     QDBusConnection::sessionBus().send(signal);

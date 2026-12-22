@@ -100,6 +100,39 @@ bool transport(const QTemporaryDir &data, const QUrl &tone)
     ok &= check(waitFor([&] { return player.position() > 0; }) && player.error().isEmpty()
                 && player.index() == 0 && player.queueSize() == 1, "Explicit retry failed");
     player.stop();
+    player.clearQueue();
+    player.enqueueMany({tone, tone, tone});
+    player.play();
+    ok &= check(waitFor([&] { return player.position() > 0; }), "Cold start stalled");
+    player.pause();
+    const int drag = player.entryGeneration();
+    player.next();
+    player.seekEntry(drag, 800);
+    ok &= check(player.position() < 100, "Stale seek reached duplicate entry");
+    player.seekEntry(player.entryGeneration(), 400);
+    ok &= check(player.position() == 400, "Current entry rejected seek");
+    ok &= check(player.index() == 1 && !player.playing(), "Next resumed a paused queue");
+    player.previous();
+    ok &= check(player.index() == 0 && !player.playing(), "Previous resumed a paused queue");
+    player.play();
+    ok &= check(waitFor([&] { return player.index() == 1 && player.playing(); }),
+                "Automatic advance failed");
+    player.setTransitionMode(1);
+    player.setTransitionDuration(800);
+    player.previous();
+    player.next();
+    ok &= check(waitFor([&] { return !player.transitioning(); }) && player.index() == 1,
+                "Rapid reverse skip committed the wrong entry");
+    player.stop();
+    player.setTransitionMode(0);
+    player.clearQueue();
+    player.enqueue(tone);
+    player.setRepeat(1);
+    player.play();
+    ok &= check(waitFor([&] { return player.position() >= 300; }), "Repeat fixture stalled");
+    player.next();
+    ok &= check(player.position() < 200 && player.playing(), "Single-item wrap did not restart");
+    player.stop();
     return ok;
 }
 }

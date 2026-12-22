@@ -69,6 +69,9 @@ class Player final : public QObject
     Q_PROPERTY(QString title READ title NOTIFY stateChanged)
     Q_PROPERTY(QString error READ error NOTIFY stateChanged)
     Q_PROPERTY(int index READ index NOTIFY stateChanged)
+    Q_PROPERTY(bool canGoNext READ canGoNext NOTIFY stateChanged)
+    Q_PROPERTY(bool canGoPrevious READ canGoPrevious NOTIFY stateChanged)
+    Q_PROPERTY(int entryGeneration READ entryGeneration NOTIFY stateChanged)
     Q_PROPERTY(bool playing READ playing NOTIFY stateChanged)
     Q_PROPERTY(bool seekable READ seekable NOTIFY stateChanged)
     Q_PROPERTY(qint64 position READ position NOTIFY positionChanged)
@@ -123,10 +126,13 @@ public:
     QString error() const { return m_error; }
     int index() const { return m_index; }
     bool playing() const { return m_media->playbackState() == QMediaPlayer::PlayingState; }
-    bool paused() const { return m_media->playbackState() == QMediaPlayer::PausedState; }
+    bool paused() const { return m_intent == Paused; }
     QUrl source() const { return m_media->source(); }
     int queueSize() const { return int(m_queue.size()); }
-    bool canGoNext() const { return !m_queue.isEmpty() && (m_index + 1 < queueSize() || m_repeat == 1 || (m_shuffle && queueSize() > 1)); }
+    bool canGoNext() const { return navigationIndex() + 1 < queueSize() || (!m_queue.isEmpty() && m_repeat == 1) || (m_shuffle && queueSize() > 1); }
+    bool canGoPrevious() const { return navigationIndex() > 0 || seekable(); }
+    int entryGeneration() const { return m_entryGeneration; }
+    Q_INVOKABLE void seekEntry(int generation, qint64 position);
     void stop();
     bool seekable() const { return m_media->isSeekable(); }
     qint64 position() const { return m_media->position(); }
@@ -260,7 +266,13 @@ private:
     void clearAnalysis();
     void connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap);
     void syncSystemAudioOutput();
+    int navigationIndex() const { return m_pendingIndex >= 0 && !m_automatic ? m_pendingIndex : m_index; }
     int nextIndex() const;
+    void navigate(int index);
+    enum Intent { Stopped, Paused, Playing };
+    Intent m_intent = Stopped;
+    int m_entryGeneration = 0;
+    bool m_automatic = false;
     bool beginTransition(int index, bool automatic);
     void startIncoming();
     void activateIncoming();
