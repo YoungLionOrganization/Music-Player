@@ -49,3 +49,17 @@ Debian 13 cloud, four CPUs, Qt 6.8.2, FFmpeg 7.1.5, Ninja default flags, offscre
 | 50,000 | 121 → 127 | 5,295 → 5,186 | 2,267 → 1,950 | 102,172 → 93,696 | 14 / 15 → 14 / 15 |
 
 The repeat scan still enumerates the root. Matching source membership, file size and modification time now bypass track, membership and fingerprint writes. The regression guard rejects even attempted inserts on an unchanged root. Small timing changes can reflect filesystem cache and scheduling. These measurements exclude decoding, rendering and Android provider costs.
+
+## Track information (24.1–24.6, 24.13)
+
+The details dialog requests one record. Qt supplies available album artist, genre, composer, copyright, track number, codec, bitrate and artwork. Companion reads, lyric parsing and artwork scaling run in the existing bounded details worker. The dialog releases the payload on close. Opening another file supersedes the previous response.
+
+For a local file `Song.wav`, an optional UTF-8 `Song.wav.younglion.json` companion can carry explicitly published fields. Example
+
+```json
+{"version":1,"disc":2,"origin":"AI export","generation":"Public mix","custom":{"Style":"Folk"}}
+```
+
+The version must be 1. Optional strings include origin, generation, composer, genre and copyright (512 characters each), plus lyrics. Disc is 1–999. Custom accepts up to 16 plain string pairs with keys up to 64 characters and values up to 512. Keep private prompts, account data and job records out of public fields. The reader ignores other keys and never infers a generator or edits audio. This local companion does not imply a Studio export format.
+
+`Song.lrc` takes precedence over companion lyrics. Both files must be regular, non-symlink siblings up to 128 KiB. LRC accepts minute and two-digit second timestamps with optional tenths, hundredths or milliseconds, up to 16 tags per line and 2,048 cues. A signed offset in milliseconds is added to each cue. Out-of-range timestamps disable synchronization. The original text remains visible. Only the selected playing source drives the current line. Content providers do not imply sibling access.

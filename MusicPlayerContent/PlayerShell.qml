@@ -26,6 +26,19 @@ Item {
         property var metadata: ({})
         property bool loading: false
         property url artworkUrl
+        readonly property string currentLyric: {
+            const cues = metadata.timedLyrics
+            if (!visible || !cues || !cues.length || !shell.player ||
+                    String(shell.player.activeSource) !== String(trackUrl)) return ""
+            const time = shell.player.position
+            let lo = 0, hi = cues.length
+            while (lo < hi) {
+                const mid = (lo + hi) >> 1
+                if (cues[mid].ms <= time) lo = mid + 1
+                else hi = mid
+            }
+            return lo ? cues[lo - 1].text : ""
+        }
         function inspect(url) {
             trackUrl = url
             metadata = ({})
@@ -83,7 +96,29 @@ Item {
                 DetailText { text: qsTr("Duration: %1 s").arg(Math.round((trackInfo.metadata.duration || 0) / 1000)) }
                 DetailText { visible: !!trackInfo.metadata.genre; text: qsTr("Genre: %1").arg(trackInfo.metadata.genre || "") }
                 DetailText { visible: !!trackInfo.metadata.composer; text: qsTr("Composer: %1").arg(trackInfo.metadata.composer || "") }
+                DetailText { visible: !!trackInfo.metadata.albumArtist; text: qsTr("Album artist: %1").arg(trackInfo.metadata.albumArtist || "") }
+                DetailText { visible: !!trackInfo.metadata.trackNumber; text: qsTr("Track: %1").arg(trackInfo.metadata.trackNumber || "") }
+                DetailText { visible: !!trackInfo.metadata.disc; text: qsTr("Disc: %1").arg(trackInfo.metadata.disc || "") }
+                DetailText { visible: !!trackInfo.metadata.copyright; text: qsTr("Copyright: %1").arg(trackInfo.metadata.copyright || "") }
+                DetailText { visible: !!trackInfo.metadata.codec; text: qsTr("Codec: %1").arg(trackInfo.metadata.codec || "") }
+                DetailText { visible: trackInfo.metadata.bitRate > 0; text: qsTr("%1 kbps").arg(Math.round((trackInfo.metadata.bitRate || 0) / 1000)) }
+                DetailText { visible: !!trackInfo.metadata.origin; text: qsTr("Origin: %1").arg(trackInfo.metadata.origin || "") }
+                DetailText { visible: !!trackInfo.metadata.generation; text: qsTr("Generation: %1").arg(trackInfo.metadata.generation || "") }
+                Repeater {
+                    model: Object.keys(trackInfo.metadata.custom || {})
+                    delegate: DetailText {
+                        required property string modelData
+                        text: qsTr("%1: %2").arg(modelData).arg((trackInfo.metadata.custom || {})[modelData] || "")
+                    }
+                }
                 DetailText { visible: !!trackInfo.metadata.lyrics; text: qsTr("Lyrics"); font.bold: true }
+                DetailText {
+                    visible: !!text
+                    text: trackInfo.currentLyric
+                    font.bold: true
+                    color: Material.accent
+                    Accessible.name: qsTr("Current lyric: %1").arg(text)
+                }
                 DetailText { visible: !!text; text: trackInfo.metadata.lyrics || "" }
             }
         }

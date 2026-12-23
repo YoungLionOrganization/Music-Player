@@ -81,7 +81,7 @@ bool taggedDetails(const QTemporaryDir &data, const QString &ffmpeg)
     if (QProcess::execute(ffmpeg, {"-loglevel", "error", "-f", "lavfi", "-i",
             "sine=frequency=440:duration=1", "-f", "lavfi", "-i", "color=c=red:s=512x512:d=0.04",
             "-map", "0:a", "-map", "1:v", "-c:v", "mjpeg", "-id3v2_version", "3",
-            "-metadata", "genre=Rock", "-disposition:v", "attached_pic", path}) != 0)
+            "-metadata", "genre=Rock", "-metadata", "track=3", "-metadata", "copyright=Fixture", "-disposition:v", "attached_pic", path}) != 0)
         return false;
     Player player;
     const auto url = QUrl::fromLocalFile(path);
@@ -94,6 +94,8 @@ bool taggedDetails(const QTemporaryDir &data, const QString &ffmpeg)
     const auto artwork = player.trackArtwork(url);
     const QImage image(artwork.toLocalFile());
     player.closeTrackDetails();
+    if (fields.value("trackNumber").toInt() != 3 || fields.value("codec").toString().isEmpty())
+        return check(false, "Missing embedded track number or audio codec");
     return check(fields.value("genre").toString() == "Rock" && !image.isNull()
                  && image.width() <= younglion::ArtworkCache::maxEdge,
                  "Tagged MP3 missing genre or bounded embedded artwork");
@@ -117,10 +119,37 @@ bool details(const QTemporaryDir &data, const QUrl &a, const QUrl &b)
     bool ok = check(waitFor([&] { return deliveries > 0; }) && deliveries == 1
                     && payload.value("lyrics").toString() == "[00:00]Opening",
                     "Details did not deliver only the latest lyrics");
+    auto lines = payload.value("timedLyrics").toList();
+    ok &= check(lines.size() == 1 && lines.first().toMap().value("text") == "Opening",
+                "Missing synchronized lyric at zero");
+    if (!lyrics.open(QIODevice::WriteOnly)) return false;
+    lyrics.write("[offset:+25]\n[00:00.5][00:00.92]Echo\n[00:00.750]Middle");
+    lyrics.close();
+    QFile companion(data.filePath("restored.wav.younglion.json"));
+    if (!companion.open(QIODevice::WriteOnly)) return false;
+    companion.write(R"({"version":1,"disc":2,"origin":"AI export","generation":"Public mix","custom":{"Style":"Folk"},"prompt":"private"})");
+    companion.close();
+    player.requestTrackMetadata(a);
+    if (!waitFor([&] { return deliveries == 2; })) return false;
+    lines = payload.value("timedLyrics").toList();
+    ok &= check(lines.size() == 3 && lines[0].toMap().value("ms") == 525 &&
+                lines[1].toMap().value("ms") == 775 && lines[2].toMap().value("ms") == 945,
+                "Multiple LRC cues or offset lost");
+    ok &= check(payload.value("disc") == 2 && payload.value("origin") == "AI export" &&
+                payload.value("generation") == "Public mix" && !payload.contains("prompt") &&
+                payload.value("custom").toMap().value("Style") == "Folk", "Unexpected companion fields");
+    if (!lyrics.open(QIODevice::WriteOnly)) return false;
+    lyrics.write("[00:70]invalid");
+    lyrics.close();
+    if (!companion.remove()) return false;
+    player.requestTrackMetadata(a);
+    if (!waitFor([&] { return deliveries == 3; })) return false;
+    ok &= check(payload.value("timedLyrics").toList().isEmpty() && !payload.contains("generation"),
+                "Invalid lyric timing or removed companion survived");
     player.requestTrackMetadata(b);
     player.closeTrackDetails();
     waitFor([] { return false; }, 100);
-    ok &= check(deliveries == 1 && !player.detailsActive(), "Closed details received a late response");
+    ok &= check(deliveries == 3 && !player.detailsActive(), "Closed details received a late response");
     QElapsedTimer clock;
     clock.start();
     for (int i = 0; i < 100; ++i) {

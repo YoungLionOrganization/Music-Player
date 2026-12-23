@@ -67,6 +67,7 @@ class Player final : public QObject
     Q_PROPERTY(QString metadataIndexStatus READ metadataIndexStatus NOTIFY metadataIndexingChanged)
     Q_PROPERTY(QString libraryImportStatus READ libraryImportStatus NOTIFY libraryImportProgressChanged)
     Q_PROPERTY(bool libraryImportCancelable READ libraryImportCancelable NOTIFY libraryImportProgressChanged)
+    Q_PROPERTY(QUrl activeSource READ source NOTIFY stateChanged)
     Q_PROPERTY(QString title READ title NOTIFY stateChanged)
     Q_PROPERTY(QString error READ error NOTIFY stateChanged)
     Q_PROPERTY(int index READ index NOTIFY stateChanged)

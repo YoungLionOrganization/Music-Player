@@ -3,6 +3,7 @@
 #include "LibrarySources.h"
 #include "TrackMetadata.h"
 #include "ArtworkCache.h"
+#include "DetailFields.h"
 
 #include <QAudioBuffer>
 #include <QAudioDevice>
@@ -836,29 +837,17 @@ QUrl Player::trackArtwork(const QUrl &url) const
     return younglion::ArtworkCache::lookup(url);
 }
 
-namespace {
-QString localLyrics(const QUrl &url)
-{
-    if (!url.isLocalFile()) return {};
-    const QFileInfo audio(url.toLocalFile());
-    if (!audio.isFile() || audio.isSymLink()) return {};
-    const QFileInfo sidecar(audio.dir(), audio.completeBaseName() + ".lrc");
-    constexpr int maxBytes = 128 * 1024;
-    if (sidecar.isSymLink() || !sidecar.isFile() || sidecar.size() > maxBytes) return {};
-    QFile file(sidecar.absoluteFilePath());
-    if (!file.open(QIODevice::ReadOnly)) return {};
-    const auto bytes = file.read(maxBytes + 1);
-    if (bytes.size() > maxBytes || bytes.contains(char(0)) || !bytes.isValidUtf8()) return {};
-    return QString::fromUtf8(bytes);
-}
-}
-
 void Player::deliverDetails(const QUrl &url, const QMediaMetaData &metadata)
 {
     if (url != m_detailUrl) return;
     auto fields = trackMetadata(url);
     fields.insert("genre", metadata.stringValue(QMediaMetaData::Genre).left(512));
     fields.insert("composer", metadata.stringValue(QMediaMetaData::Composer).left(512));
+    fields.insert("copyright", metadata.stringValue(QMediaMetaData::Copyright).left(512));
+    fields.insert("albumArtist", metadata.stringValue(QMediaMetaData::AlbumArtist).left(512));
+    fields.insert("codec", metadata.stringValue(QMediaMetaData::AudioCodec).left(128));
+    fields.insert("trackNumber", metadata.value(QMediaMetaData::TrackNumber).toInt());
+    fields.insert("bitRate", metadata.value(QMediaMetaData::AudioBitRate).toInt());
     const auto revision = m_detailRevision;
     auto image = metadata.value(QMediaMetaData::CoverArtImage).value<QImage>();
     // Qt FFmpeg exposes attached MP3 pictures as thumbnails.
@@ -888,7 +877,7 @@ void Player::deliverDetails(const QUrl &url, const QMediaMetaData &metadata)
     watcher->setFuture(promise->future());
     QThreadPool::globalInstance()->start([promise, revision, url, fields=std::move(fields),
                                          image=std::move(image)]() mutable {
-        fields.insert("lyrics", localLyrics(url));
+        younglion::addLocalDetails(url, fields);
         if (!image.isNull())
             fields.insert("artwork", younglion::ArtworkCache::store(revision, std::move(image)));
         promise->addResult(std::move(fields));
