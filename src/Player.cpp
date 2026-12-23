@@ -1778,6 +1778,20 @@ QString writeLibrary(QSqlDatabase &db, const QList<QUrl> &tracks, LibraryImportC
         return db.lastError().text();
     QSqlQuery insert(db), membership(db), fingerprint(db), identityRead(db), identityWrite(db), tags(db);
     QSet<QString> seen;
+    // Skip writes only for a known local root. Other roots still need their
+    // own membership, and Studio and provider titles can change independently.
+    QSqlQuery known(db);
+    bool rescan = QUrl(source).isLocalFile();
+    if (rescan) {
+        known.prepare("SELECT 1 FROM library_sources WHERE source=? LIMIT 1");
+        known.addBindValue(source);
+        rescan = known.exec() && known.next();
+        known.finish();
+        if (rescan)
+            rescan = known.prepare("SELECT 1 FROM library_sources s JOIN library_fingerprints f USING(url) "
+                                   "JOIN tracks t USING(url) WHERE s.source=? AND s.url=? "
+                                   "AND f.size=? AND f.modified=?");
+    }
     if (!tags.prepare("INSERT INTO track_metadata(url,size,modified,title,artist,album,duration) VALUES(?,?,?,?,?,?,?) "
                       "ON CONFLICT(url) DO UPDATE SET size=excluded.size,modified=excluded.modified,title=excluded.title,artist=excluded.artist,album=excluded.album,duration=excluded.duration "
                       "WHERE size<>excluded.size OR modified<>excluded.modified") ||
@@ -1793,7 +1807,8 @@ QString writeLibrary(QSqlDatabase &db, const QList<QUrl> &tracks, LibraryImportC
     }
     for (const auto &url : tracks) {
         if (control && control->cancelled()) { db.rollback(); return QStringLiteral("cancelled"); }
-        auto key = url.toString(QUrl::FullyEncoded);
+        const auto original = url.toString(QUrl::FullyEncoded);
+        auto key = original;
         QString identity;
 #ifdef Q_OS_ANDROID
         if (url.scheme() == "content") identity = documentIdentity(url);
@@ -1805,8 +1820,21 @@ QString writeLibrary(QSqlDatabase &db, const QList<QUrl> &tracks, LibraryImportC
             identityRead.finish();
         }
         seen.insert(key);
+        const QFileInfo file(url.toLocalFile());
+        if (rescan && url.isLocalFile()) {
+            known.bindValue(0, source);
+            known.bindValue(1, key);
+            known.bindValue(2, file.size());
+            known.bindValue(3, file.lastModified().toMSecsSinceEpoch());
+            const bool unchanged = known.exec() && known.next();
+            known.finish();
+            if (unchanged) {
+                if (control) control->processed.fetch_add(1);
+                continue;
+            }
+        }
         insert.bindValue(0, key);
-        const auto studioTitle = control ? control->resonanceTitles.value(url.toString(QUrl::FullyEncoded)) : QString();
+        const auto studioTitle = control ? control->resonanceTitles.value(original) : QString();
         insert.bindValue(1, studioTitle.isEmpty() ? labelFor(url) : studioTitle);
         insert.bindValue(2, source == QStringLiteral("resonance-studio") ? 1 : 0);
         if (!insert.exec()) {
@@ -1824,14 +1852,13 @@ QString writeLibrary(QSqlDatabase &db, const QList<QUrl> &tracks, LibraryImportC
             db.rollback(); return membership.lastError().text();
         }
         if (url.isLocalFile()) {
-            const QFileInfo file(url.toLocalFile());
             fingerprint.bindValue(0,key);
             fingerprint.bindValue(1,file.size());
             fingerprint.bindValue(2,file.lastModified().toMSecsSinceEpoch());
             if (!fingerprint.exec()) { db.rollback(); return fingerprint.lastError().text(); }
         }
         if (control) {
-            const auto it = control->providerTags.constFind(url.toString(QUrl::FullyEncoded));
+            const auto it = control->providerTags.constFind(original);
             if (it != control->providerTags.cend()) {
                 const auto &row = it.value();
                 tags.bindValue(0,key);

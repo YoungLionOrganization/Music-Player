@@ -630,7 +630,19 @@ int main(int argc, char **argv)
     qInfo() << "Import" << largeCount << "empty fixtures, ms" << scanClock.elapsed();
     const auto librarySize = player.library().size();
     ok &= check(librarySize >= largeCount, "Large library dropped tracks");
-    ok &= check(scanLarge() && player.library().size() == librarySize, "Repeated scan duplicated library tracks");
+    // A no-op upsert still runs BEFORE INSERT triggers and takes a write lock.
+    QSqlQuery guard(QSqlDatabase::database("music-library"));
+    ok &= check(guard.exec("CREATE TRIGGER reject_reimport BEFORE INSERT ON tracks "
+                           "BEGIN SELECT RAISE(ABORT,'unchanged file reimported'); END"),
+                "Cannot install rescan guard");
+    ok &= check(scanLarge() && player.library().size() == librarySize, "Repeated scan rewrote unchanged tracks");
+    ok &= check(guard.exec("DROP TRIGGER reject_reimport"), "Cannot drop rescan guard");
+    QFile changed(largeSelection.last().toUrl().toLocalFile());
+    if (!changed.open(QIODevice::Append) || changed.write("updated") != 7) return 1;
+    changed.close();
+    ok &= check(scanLarge() && guard.exec("SELECT count(*) FROM library_fingerprints WHERE size=7")
+                && guard.next() && guard.value(0).toInt() >= 1, "Changed file fingerprint was not updated");
+    guard.finish();
     // A source scan removes only missing tracks which it owns.
     const auto removedPath = largeSelection.first().toUrl().toLocalFile();
     {

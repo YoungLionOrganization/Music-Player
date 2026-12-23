@@ -103,6 +103,7 @@ inline bool reconcileMissingLocal(QSqlDatabase &db, const QString &source, const
             missing.append(key);
     }
     read.finish();
+    if (missing.isEmpty()) return true;
     if (!remove.prepare("DELETE FROM library_sources WHERE url=? AND source=?")) return false;
     for (const auto &key : missing)
         if (!bindSource(remove,key,source)) return false;
