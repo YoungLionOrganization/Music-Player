@@ -2523,10 +2523,11 @@ void Player::play()
     if (m_index < 0) return;
     if (m_focusRequired && !playRequested()) {
         ++m_focusSerial;
+        m_interrupted = false;
         m_focusGranted = false;
         m_error.clear();
         QTimer::singleShot(10000, this, [this, request=m_focusSerial] {
-            if (!m_focusGranted) resolveAudioFocus(request, false);
+            if (!m_focusGranted && !m_interrupted) resolveAudioFocus(request, false);
         });
     }
     m_intent = Playing;
@@ -2546,14 +2547,29 @@ void Player::play()
     m_media->play();
 }
 
+void Player::interruptAudioFocus(qint64 request)
+{
+    if (!request || request != focusRequest() || !m_focusGranted) return;
+    m_interrupted = true;
+    m_focusGranted = false;
+    tracePlayback("focus-interrupted");
+    // Retain the existing request and user intent until gain or explicit pause.
+    if (playing()) m_media->pause();
+    cancelTransition();
+    m_autoAttempted = false;
+    emit stateChanged();
+    save();
+}
+
 void Player::resolveAudioFocus(qint64 request, bool granted)
 {
     if (!request || request != focusRequest()) return;
     tracePlayback(granted ? "focus-grant" : "focus-denied-or-lost");
     if (!granted) {
-        if (!m_focusGranted) m_error = tr("Audio focus unavailable. Press Play to retry.");
+        if (!m_focusGranted && !m_interrupted) m_error = tr("Audio focus unavailable. Press Play to retry.");
         pause();
     } else if (!m_focusGranted) {
+        m_interrupted = false;
         m_focusGranted = true;
         play();
     }

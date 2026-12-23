@@ -132,6 +132,8 @@ public:
     void requireAudioFocus() { m_focusRequired = true; }
     qint64 focusRequest() const { return playRequested() ? m_focusSerial : 0; }
     void resolveAudioFocus(qint64 request, bool granted);
+    void interruptAudioFocus(qint64 request);
+    bool interrupted() const { return playRequested() && m_interrupted; }
     bool playing() const { return m_media->playbackState() == QMediaPlayer::PlayingState; }
     bool paused() const { return m_intent == Paused; }
     QUrl source() const { return m_media->source(); }
@@ -292,7 +294,7 @@ private:
     void navigate(int index, bool backward = false);
     enum Intent { Stopped, Paused, Playing };
     Intent m_intent = Stopped;
-    bool m_focusRequired = false, m_focusGranted = false;
+    bool m_focusRequired = false, m_focusGranted = false, m_interrupted = false;
     qint64 m_focusSerial = 0;
     int m_entryGeneration = 0;
     bool m_automatic = false;

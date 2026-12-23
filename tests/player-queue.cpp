@@ -322,11 +322,23 @@ bool transport(const QTemporaryDir &data, const QUrl &tone)
     ok &= check(!player.playing() && granted != denied, "Stale focus grant accepted");
     player.resolveAudioFocus(granted, true);
     ok &= check(waitFor([&] { return player.position() > 0; }), "Focus grant did not start playback");
+    player.interruptAudioFocus(granted);
+    ok &= check(!player.playing() && player.focusRequest() == granted && player.playRequested(),
+                "Transient focus loss discarded pending intent or kept playing");
+    player.resolveAudioFocus(granted, true);
+    ok &= check(waitFor([&] { return player.playing(); }), "Transient gain did not recover");
     player.next();
     ok &= check(player.focusRequest() == granted && player.index() == 1, "Lost focus on skip");
     player.resolveAudioFocus(granted, false);
     player.previous();
     ok &= check(!player.playing() && !player.focusRequest(), "Focus loss resumed on skip");
+    player.play();
+    const auto transient = player.focusRequest();
+    player.resolveAudioFocus(transient, true);
+    player.interruptAudioFocus(transient);
+    player.pause();
+    player.resolveAudioFocus(transient, true);
+    ok &= check(!player.playRequested() && !player.playing(), "Late gain undid explicit pause");
     return ok;
 }
 }

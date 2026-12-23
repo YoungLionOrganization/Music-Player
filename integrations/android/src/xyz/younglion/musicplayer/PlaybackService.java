@@ -32,6 +32,7 @@ public final class PlaybackService extends Service {
     private static final int STOP = 6;
     private static final int FOCUS_GRANTED = 7;
     private static final int FOCUS_DENIED = 8;
+    private static final int FOCUS_INTERRUPTED = 9;
 
     private static final int NOTIFICATION = 1;
     private static final String CHANNEL = "playback";
@@ -155,6 +156,7 @@ public final class PlaybackService extends Service {
         boolean noisyRegistered;
         boolean hasAudioFocus;
         boolean focusRequested;
+        boolean interrupted;
         long request;
         int entryGeneration;
         boolean present;
@@ -260,7 +262,7 @@ public final class PlaybackService extends Service {
 
         private void updatePlaybackResources() {
             boolean playing = present && request != 0;
-            boolean foregroundPlaying = playing && instance != null && instance.foreground;
+            boolean foregroundPlaying = playing && !interrupted && instance != null && instance.foreground;
             if (wakeLock != null) {
                 if (foregroundPlaying && !wakeLock.isHeld()) wakeLock.acquire();
                 else if (!foregroundPlaying && wakeLock.isHeld()) wakeLock.release();
@@ -281,10 +283,19 @@ public final class PlaybackService extends Service {
             // Android 8 and newer can duck and restore volume itself.
             boolean duckOnLegacyAndroid = Build.VERSION.SDK_INT < 26
                 && change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK;
-            if (hasAudioFocus && (duckOnLegacyAndroid || change == AudioManager.AUDIOFOCUS_LOSS
-                                  || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)) {
+            if (change == AudioManager.AUDIOFOCUS_GAIN && interrupted) {
+                interrupted = false;
+                hasAudioFocus = true;
+                nativeCommand(FOCUS_GRANTED, request, 0);
+            } else if (change == AudioManager.AUDIOFOCUS_LOSS && (hasAudioFocus || interrupted)) {
+                interrupted = false;
                 hasAudioFocus = false;
                 nativeCommand(FOCUS_DENIED, request, 0);
+            } else if (hasAudioFocus && (duckOnLegacyAndroid ||
+                       change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)) {
+                interrupted = true;
+                hasAudioFocus = false;
+                nativeCommand(FOCUS_INTERRUPTED, request, 0);
             }
         }
 
@@ -328,6 +339,7 @@ public final class PlaybackService extends Service {
             if (!focusRequested)
                 return;
             focusRequested = false;
+            interrupted = false;
             hasAudioFocus = false;
             if (Build.VERSION.SDK_INT >= 26)
                 audioManager.abandonAudioFocusRequest(focusRequest);

@@ -11,7 +11,7 @@ constexpr auto javaClass = "xyz/younglion/musicplayer/PlaybackService";
 // Accessed only on the Qt application thread.
 Player *currentPlayer = nullptr;
 
-enum Command { Play = 1, Pause, Previous, Next, Seek, Stop, FocusGranted, FocusDenied };
+enum Command { Play = 1, Pause, Previous, Next, Seek, Stop, FocusGranted, FocusDenied, FocusInterrupted };
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -29,6 +29,7 @@ Java_xyz_younglion_musicplayer_PlaybackService_nativeCommand(JNIEnv *, jclass, j
             case Next: player->next(); break;
             case Seek: player->seekEntry(generation, position); break;
             case FocusGranted: player->resolveAudioFocus(position, true); break;
+            case FocusInterrupted: player->interruptAudioFocus(position); break;
             case FocusDenied: player->resolveAudioFocus(position, false); break;
             case Stop: player->stop(); break;
             }
@@ -81,7 +82,7 @@ void AndroidMediaSession::publish(bool force)
     const auto generation = m_player.entryGeneration();
     // Publish BUFFERING during startup and between decks. Android can promote
     // the service and grant focus without claiming elapsed playback.
-    const int state = request ? (m_player.playing() ? 3 : 6) : (m_player.paused() ? 2 : 1);
+    const int state = m_player.interrupted() ? 2 : request ? (m_player.playing() ? 3 : 6) : (m_player.paused() ? 2 : 1);
     const bool hasTrack = m_player.index() >= 0;
     const bool seekable = m_player.seekable();
     const bool previous = m_player.canGoPrevious();
