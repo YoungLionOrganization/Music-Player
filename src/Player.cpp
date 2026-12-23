@@ -29,7 +29,6 @@
 #include <memory>
 #include <algorithm>
 #include <QMediaMetaData>
-#include <QRandomGenerator>
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QStandardPaths>
@@ -375,6 +374,7 @@ Player::Player(QObject *parent)
             nextAvailable = int(m_queue.size());
         m_queue.append(url);
     }
+    appendIds();
     if (!m_queue.isEmpty()) {
         // Filtering unsupported entries must not shift the saved selection
         // to a different song or apply its saved seek offset to that song.
@@ -556,21 +556,28 @@ void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
     });
 }
 
-int Player::nextIndex() const
+void Player::appendIds()
+{
+    while (m_ids.size() < m_queue.size()) {
+        m_ids.append(++m_lastId);
+        if (m_shuffle) m_order.append(m_lastId);
+    }
+}
+
+int Player::nextIndex()
 {
     const int current = navigationIndex();
     if (m_queue.isEmpty()) return -1;
-    if (m_shuffle && m_queue.size()>1) {
-        if (current<0 || current>=m_queue.size())
-            return QRandomGenerator::global()->bounded(int(m_queue.size()));
-        const int candidate=QRandomGenerator::global()->bounded(int(m_queue.size())-1);
-        return candidate>=current ? candidate+1 : candidate;
+    if (m_shuffle) {
+        auto id = m_order.next(pendingId());
+        if (!id && m_repeat == 1 && !pendingId()) id = m_order.wrap(m_ids, entryId());
+        return int(m_ids.indexOf(id));
     }
     if (current+1<m_queue.size()) return current+1;
     return m_repeat==1 ? 0 : -1;
 }
 
-bool Player::beginTransition(int index,bool automatic)
+bool Player::beginTransition(int index,bool automatic,bool backward)
 {
     if (!m_transitionMode || (automatic ? !m_autoTransitions : !m_manualTransitions)
         || !playing() || m_media->mediaStatus()==QMediaPlayer::EndOfMedia || index<0 || index>=m_queue.size()
@@ -579,6 +586,7 @@ bool Player::beginTransition(int index,bool automatic)
     cancelTransition();
     m_autoAttempted=true;
     m_automatic = automatic;
+    m_pendingBackward = backward;
     m_pendingIndex=index;
     m_fadeLength=m_transitionDuration;
     if (automatic) m_fadeLength=int(qMin(qint64(m_fadeLength),duration()-position()));
@@ -626,6 +634,7 @@ void Player::activateIncoming()
     ++m_entryGeneration;
     m_firstPcm = m_firstPosition = false;
     m_index=m_pendingIndex;
+    if (m_shuffle) m_order.select(m_ids, entryId(), m_pendingBackward);
     m_pendingIndex=-1;
     m_resume=-1;
     m_error.clear();
@@ -744,7 +753,7 @@ void Player::fallbackTransition()
         m_transitionGuard=true;
         m_media->stop();
         m_transitionGuard=false;
-        select(index);
+        select(index, m_pendingBackward);
         play();
         save();
     } else {
@@ -1143,6 +1152,7 @@ void Player::rebuildQueueGroups(const QString &playlist, int removedGroup)
     const auto replacement = removedGroup < 0 && sourceExists ? readPlaylist(playlist) : QList<QUrl>();
     QList<QUrl> next;
     next.reserve(m_queue.size());
+    QList<quint64> ids;
     QList<QueueGroup> groups;
     groups.reserve(m_queueGroups.size());
     int oldStart = 0, newIndex = -1, fallback = -1;
@@ -1177,6 +1187,18 @@ void Player::rebuildQueueGroups(const QString &playlist, int removedGroup)
             }
         }
         if (!drop) groups.append(QueueGroup{group.playlist,int(tracks.size())});
+        // Match duplicate occurrences within their own linked group.
+        if (!target) {
+            ids.append(m_ids.mid(oldStart, group.count));
+        } else if (!drop) {
+            QHash<QUrl, QList<quint64>> occurrences;
+            for (int j = 0; j < group.count; ++j)
+                occurrences[previous[j]].append(m_ids[oldStart + j]);
+            for (const auto &url : tracks) {
+                auto &matches = occurrences[url];
+                ids.append(matches.isEmpty() ? ++m_lastId : matches.takeFirst());
+            }
+        }
         next.append(tracks);
         oldStart += group.count;
     }
@@ -1187,6 +1209,8 @@ void Player::rebuildQueueGroups(const QString &playlist, int removedGroup)
     cancelTransition();
     m_queue = std::move(next);
     m_queueGroups = std::move(groups);
+    if (m_shuffle) m_order.reconcile(m_ids, ids);
+    m_ids = std::move(ids);
     if (retainedCurrent) {
         m_index = newIndex;
         m_autoAttempted = false;
@@ -1211,9 +1235,11 @@ void Player::moveQueueGroup(int from, int to)
     const int activeGroup = queueGroupIndex(m_index);
     int activeOffset = m_index;
     QList<QList<QUrl>> segments;
+    QList<QList<quint64>> idSegments;
     int offset = 0;
     for (int i = 0; i < m_queueGroups.size(); ++i) {
         if (i == activeGroup) activeOffset -= offset;
+        idSegments.append(m_ids.mid(offset, m_queueGroups.at(i).count));
         segments.append(m_queue.mid(offset, m_queueGroups.at(i).count));
         offset += m_queueGroups.at(i).count;
     }
@@ -1223,12 +1249,15 @@ void Player::moveQueueGroup(int from, int to)
     else if (to <= activeGroup && activeGroup < from) ++nextActive;
     cancelTransition();
     segments.move(from,to);
+    idSegments.move(from,to);
+    m_ids.clear();
     m_queueGroups.move(from,to);
     QList<QUrl> next;
     next.reserve(m_queue.size());
     for (int i = 0; i < segments.size(); ++i) {
         if (i == nextActive) m_index = int(next.size()) + activeOffset;
         next.append(segments.at(i));
+        m_ids.append(idSegments.at(i));
     }
     m_queue = std::move(next);
     m_autoAttempted = false;
@@ -1271,6 +1300,7 @@ void Player::enqueueMany(const QVariantList &urls)
     }
     m_error.clear();
     m_queue.append(accepted);
+    appendIds();
     appendQueueGroup({}, int(accepted.size()));
     if (m_index < 0)
         select(0);
@@ -1436,6 +1466,9 @@ void Player::replaceQueue(const QList<QUrl> &tracks, int index, bool startPlayin
     m_media->stop();
     if (!startPlaying) m_intent = Stopped;
     m_queue = tracks;
+    m_ids.clear();
+    m_order.reset({}, 0);
+    appendIds();
     m_queueGroups.clear();
     appendQueueGroup(playlist, int(tracks.size()));
     select(index);
@@ -1476,6 +1509,7 @@ void Player::playLibraryTrack(const QUrl &url)
     if (index < 0) {
         index = m_queue.size();
         m_queue.append(url);
+        appendIds();
         appendQueueGroup({}, 1);
         emit queueChanged();
         playAt(index);
@@ -1498,6 +1532,7 @@ bool Player::appendPlaylist(const QString &name)
     const auto tracks = readPlaylist(name);
     m_error.clear();
     m_queue.append(tracks);
+    appendIds();
     appendQueueGroup(name, int(tracks.size()));
     if (m_index < 0 && !m_queue.isEmpty())
         select(0);
@@ -2404,7 +2439,7 @@ void Player::refreshLibrary()
     emit libraryChanged();
 }
 
-void Player::select(int index)
+void Player::select(int index, bool backward)
 {
     cancelTransition();
     m_autoAttempted=false;
@@ -2412,6 +2447,7 @@ void Player::select(int index)
     m_firstPcm = m_firstPosition = false;
     if (index < 0) m_intent = Stopped;
     m_index = index;
+    if (m_shuffle) m_order.select(m_ids, entryId(), backward);
     m_resume = -1;
     m_error.clear();
     clearAnalysis();
@@ -2445,6 +2481,7 @@ void Player::move(int from, int to)
     if (from == to || !canMoveQueueTrack(from, to)) return;
     cancelTransition();
     m_queue.move(from, to);
+    m_ids.move(from, to);
     if (m_index == from)
         m_index = to;
     else if (from < m_index && m_index <= to)
@@ -2463,6 +2500,9 @@ void Player::remove(int index)
     cancelTransition();
     const bool wasPlaying = m_intent == Playing;
     m_queue.removeAt(index);
+    const auto before = m_ids;
+    m_ids.removeAt(index);
+    if (m_shuffle) m_order.reconcile(before, m_ids);
     if (--m_queueGroups[group].count == 0) m_queueGroups.removeAt(group);
     if (index == m_index) {
         select(m_queue.isEmpty() ? -1 : qMin(index, int(m_queue.size()) - 1));
@@ -2541,19 +2581,18 @@ void Player::pause()
     save();
 }
 
-void Player::navigate(int index)
+void Player::navigate(int index, bool backward)
 {
     if (index < 0 || index >= m_queue.size()) return;
     if (m_intent == Playing && index != m_index) {
-        playAt(index);
-        return;
+        if (beginTransition(index, false, backward)) return;
     }
     // A reversal during preparation keeps the still-active entry and its offset.
     if (m_pendingIndex >= 0 && index == m_index && !m_automatic) {
         cancelTransition();
         return;
     }
-    select(index);
+    select(index, backward);
     if (m_intent == Playing) play();
     save();
 }
@@ -2569,7 +2608,11 @@ void Player::previous()
     if (current == m_index && seekable() && position() > 3000
         && m_media->mediaStatus() != QMediaPlayer::EndOfMedia)
         seek(0);
-    else if (current > 0)
+    else if (m_shuffle && pendingId())
+        cancelTransition();
+    else if (m_shuffle && m_order.previous())
+        navigate(int(m_ids.indexOf(m_order.previous())), true);
+    else if (!m_shuffle && current > 0)
         navigate(current - 1);
     else if (current != m_index)
         cancelTransition();
@@ -2607,7 +2650,11 @@ void Player::setVolume(qreal volume)
 void Player::setShuffle(bool enabled)
 {
     cancelTransition(); m_autoAttempted=false;
-    m_shuffle = enabled;
+    if (enabled != m_shuffle) {
+        m_shuffle = enabled;
+        if (enabled) m_order.reset(m_ids, entryId());
+        else m_order.reset({}, 0);
+    }
     emit stateChanged();
     save();
 }

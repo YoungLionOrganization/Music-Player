@@ -302,6 +302,61 @@ bool transport(const QTemporaryDir &data, const QUrl &tone)
 }
 }
 
+static bool shuffleQueue(const QUrl &tone)
+{
+    Player player;
+    player.clearQueue();
+    player.enqueueMany({tone, tone, tone, tone});
+    player.setShuffle(true);
+    player.setRepeat(0);
+    bool ok = true;
+    const QList<quint64> ids{11, 12, 13, 14};
+    for (unsigned seed = 0; seed < 64; ++seed) {
+        younglion::ShuffleOrder bag(seed);
+        bag.reset(ids, 11);
+        quint64 active = 11;
+        for (int cycle = 0; cycle < 4; ++cycle) {
+            QSet<quint64> seen;
+            if (!cycle) seen.insert(11);
+            while (seen.size() < ids.size()) {
+                auto id = bag.next();
+                if (!id) id = bag.wrap(ids, active);
+                if (!ids.contains(id) || seen.contains(id)) return false;
+                active = id;
+                seen.insert(id);
+                bag.select(ids, id, false);
+            }
+            ok &= check(!bag.next(), "Seeded bag did not exhaust");
+        }
+    }
+    QList<int> order{0};
+    for (int i = 1; i < 4; ++i) {
+        player.next();
+        ok &= check(!order.contains(player.index()), "Shuffle repeated an occurrence before exhaustion");
+        order.append(player.index());
+    }
+    ok &= check(!player.canGoNext(), "Repeat off did not exhaust shuffle");
+    player.next();
+    ok &= check(player.index() == order.last(), "Shuffle wrapped with Repeat off");
+    player.previous();
+    ok &= check(player.index() == order[2], "Previous ignored shuffle history");
+    player.next();
+    ok &= check(player.index() == order.last(), "Next ignored forward history");
+    player.enqueue(tone);
+    player.next();
+    ok &= check(player.index() == 4 && !player.canGoNext(), "Append lost or reset the shuffle cycle");
+    player.move(4, 0);
+    player.previous();
+    ok &= check(player.index() == order.last() + 1, "Move changed the identity of a shuffle entry");
+    player.remove(0);
+    ok &= check(!player.canGoNext(), "Deleted forward entry survived in shuffle");
+    player.setRepeat(1);
+    const int before = player.index();
+    player.next();
+    ok &= check(player.index() != before && !player.playing(), "Shuffle wrap restarted the same entry or resumed playback");
+    return ok;
+}
+
 static int measureLibrary(const QTemporaryDir &data, int count)
 {
     if (count < 1 || count > 50000) return 1;
@@ -380,6 +435,7 @@ int main(int argc, char **argv)
     qputenv("YOUNGLION_RESONANCE_HISTORY", studioHistory.toUtf8());
     if (app.arguments().value(1) == "--tagged") return taggedDetails(data, app.arguments().value(2)) ? 0 : 1;
     if (app.arguments().contains("--details")) return details(data, restored, later) ? 0 : 1;
+    if (app.arguments().contains("--shuffle")) return shuffleQueue(restored) ? 0 : 1;
     if (app.arguments().contains("--transport")) return transport(data, restored) ? 0 : 1;
     Player player;
     bool ok = check(player.queueSize() == 2 && player.index() == 0 && player.source() == restored,

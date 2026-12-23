@@ -11,6 +11,7 @@
 #include <QSet>
 #include <QVector>
 #include "TrackTransition.h"
+#include "ShuffleOrder.h"
 #include <QSqlDatabase>
 #include <QVariantList>
 #include <QVariantMap>
@@ -134,8 +135,14 @@ public:
     bool paused() const { return m_intent == Paused; }
     QUrl source() const { return m_media->source(); }
     int queueSize() const { return int(m_queue.size()); }
-    bool canGoNext() const { return navigationIndex() + 1 < queueSize() || (!m_queue.isEmpty() && m_repeat == 1) || (m_shuffle && queueSize() > 1); }
-    bool canGoPrevious() const { return navigationIndex() > 0 || seekable(); }
+    quint64 entryId() const { return m_ids.value(m_index); }
+    bool canGoNext() const {
+        if (m_shuffle) return m_order.next(pendingId()) || (m_repeat == 1 && !pendingId() && !m_ids.isEmpty());
+        return navigationIndex() + 1 < queueSize() || (!m_queue.isEmpty() && m_repeat == 1);
+    }
+    bool canGoPrevious() const {
+        return seekable() || (m_shuffle ? pendingId() || m_order.previous() : navigationIndex() > 0);
+    }
     int entryGeneration() const { return m_entryGeneration; }
     Q_INVOKABLE void seekEntry(int generation, qint64 position);
     void stop();
@@ -241,7 +248,7 @@ signals:
     void transitionSettingsChanged();
 
 private:
-    void select(int index);
+    void select(int index, bool backward = false);
     void restorePosition();
     void refreshLibrary();
     void initializeResonanceDiscovery();
@@ -278,15 +285,17 @@ private:
     void connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap);
     void syncSystemAudioOutput();
     int navigationIndex() const { return m_pendingIndex >= 0 && !m_automatic ? m_pendingIndex : m_index; }
-    int nextIndex() const;
-    void navigate(int index);
+    quint64 pendingId() const { return m_automatic ? 0 : m_ids.value(m_pendingIndex); }
+    void appendIds();
+    int nextIndex();
+    void navigate(int index, bool backward = false);
     enum Intent { Stopped, Paused, Playing };
     Intent m_intent = Stopped;
     bool m_focusRequired = false, m_focusGranted = false;
     qint64 m_focusSerial = 0;
     int m_entryGeneration = 0;
     bool m_automatic = false;
-    bool beginTransition(int index, bool automatic);
+    bool beginTransition(int index, bool automatic, bool backward = false);
     void startIncoming();
     void activateIncoming();
     void cancelTransition();
@@ -337,6 +346,10 @@ private:
     struct QueueGroup { QString playlist; int count = 0; };
     QList<QueueGroup> m_queueGroups;
     QList<QUrl> m_queue;
+    QList<quint64> m_ids;
+    quint64 m_lastId = 0;
+    younglion::ShuffleOrder m_order;
+    bool m_pendingBackward = false;
     QVariantList m_waveform;
     QVariantMap m_scopeFrame;
     younglion::WaveformScope m_scope;
