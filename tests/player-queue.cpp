@@ -302,6 +302,49 @@ bool transport(const QTemporaryDir &data, const QUrl &tone)
 }
 }
 
+static int measureLibrary(const QTemporaryDir &data, int count)
+{
+    if (count < 1 || count > 50000) return 1;
+    const auto folder = data.filePath("music");
+    if (!QDir().mkpath(folder)) return 1;
+    for (int i = 0; i < count; ++i) {
+        QFile file(folder + QString("/track-%1.mp3").arg(i));
+        if (!file.open(QIODevice::WriteOnly)) return 1;
+    }
+    qputenv("YOUNGLION_RESONANCE_HISTORY", data.filePath("absent.json").toUtf8());
+    QElapsedTimer clock;
+    clock.start();
+    Player player;
+    qInfo() << "tracks" << count << "Player startup ms" << clock.restart();
+    for (int pass = 0; pass < 2; ++pass) {
+        QEventLoop loop;
+        QTimer heartbeat;
+        heartbeat.setTimerType(Qt::PreciseTimer);
+        qint64 last = 0, gap = 0;
+        auto sample = [&] {
+            const auto now = clock.elapsed();
+            gap = qMax(gap, now - last);
+            last = now;
+        };
+        QObject::connect(&heartbeat, &QTimer::timeout, &loop, sample);
+        bool success = false;
+        QObject::connect(&player, &Player::libraryScanFinished, &loop, [&](bool ok) {
+            success = ok;
+            loop.quit();
+        });
+        clock.restart();
+        heartbeat.start(10);
+        player.scanFolder(QUrl::fromLocalFile(folder));
+        QTimer::singleShot(180000, &loop, &QEventLoop::quit);
+        if (player.libraryBusy()) loop.exec();
+        sample();
+        qInfo() << "scan" << pass << "elapsed ms" << last << "max event gap ms" << gap;
+        if (!success || player.libraryCount() != count || player.libraryModel()->rowCount() != count)
+            return 1;
+    }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     QTemporaryDir data;
@@ -315,6 +358,9 @@ int main(int argc, char **argv)
     QStandardPaths::setTestModeEnabled(true);
     QSettings::setDefaultFormat(QSettings::IniFormat);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, data.path());
+
+    if (app.arguments().value(1) == "--measure-library")
+        return measureLibrary(data, app.arguments().value(2).toInt());
 
     // A stored entry may become unsupported across versions. Its removal
     // must not shift the selection to the next valid entry.
