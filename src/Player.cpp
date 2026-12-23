@@ -482,6 +482,7 @@ void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
     connect(media,&QMediaPlayer::durationChanged,this,[this,media] {
         if (media!=m_media || m_transitionGuard) return;
         restorePosition();
+        if (playing()) queuePlaybackMetadata();
         emit positionChanged(); emit stateChanged();
     });
     connect(media,&QMediaPlayer::seekableChanged,this,[this,media](bool seekable) {
@@ -492,14 +493,15 @@ void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
     connect(media,&QMediaPlayer::playbackStateChanged,this,[this,media] {
         if (media==m_media && !m_transitionGuard) {
             tracePlayback("state");
-            if (media->source().isLocalFile() || media->source().scheme() == "content") {
-                younglion::storeMetadata(m_libraryDb,media->source(),media->metaData(),media->duration());
-            }
+            if (media->playbackState() == QMediaPlayer::PlayingState) queuePlaybackMetadata();
             emit stateChanged();
         }
     });
     connect(media,&QMediaPlayer::metaDataChanged,this,[this,media] {
-        if (media==m_media && !m_transitionGuard) emit stateChanged();
+        if (media==m_media && !m_transitionGuard) {
+            if (playing()) queuePlaybackMetadata();
+            emit stateChanged();
+        }
     });
     connect(media,&QMediaPlayer::errorOccurred,this,[this,media](auto,const QString &error) {
         if (m_transitionGuard) return;
@@ -640,6 +642,7 @@ void Player::activateIncoming()
     m_resume=-1;
     m_error.clear();
     m_media=incoming;
+    queuePlaybackMetadata();
     m_audio=output;
     m_fading=true;
     m_progress=m_fadeOut ? 0.5 : 0;
@@ -822,6 +825,54 @@ QString Player::title() const
     if (!studioTitle.isEmpty()) return studioTitle;
     const auto metadata = m_media->metaData().stringValue(QMediaMetaData::Title);
     return metadata.isEmpty() ? labelFor(m_media->source()) : metadata;
+}
+
+void Player::queuePlaybackMetadata()
+{
+    if (!m_libraryDb.isOpen() || m_metadataWriteScheduled) return;
+    m_metadataWriteScheduled = true;
+    if (!m_metadataWriteActive)
+        QTimer::singleShot(0, this, &Player::writePlaybackMetadata);
+}
+
+void Player::writePlaybackMetadata()
+{
+    // Coalesce decoder events into one active write and one refresh of the
+    // current selection. Never retain an image or a decoder on the worker.
+    m_metadataWriteScheduled = false;
+    const auto url = source();
+    if (!url.isLocalFile() && url.scheme() != "content") return;
+    const auto length = duration();
+    const auto tags = m_media->metaData();
+    QMediaMetaData summary;
+    for (auto key : {QMediaMetaData::Title, QMediaMetaData::ContributingArtist, QMediaMetaData::AlbumTitle})
+        if (tags.value(key).isValid()) summary.insert(key, tags.value(key));
+    if (length <= 0 && summary.isEmpty()) return;
+
+    m_metadataWriteActive = true;
+    auto *watcher = new QFutureWatcher<bool>(this);
+    connect(watcher, &QFutureWatcher<bool>::finished, this, [this, watcher] {
+        m_metadataWriteActive = false;
+        if (!watcher->result()) qWarning("Could not cache playback metadata");
+        watcher->deleteLater();
+        if (m_metadataWriteScheduled) writePlaybackMetadata();
+    });
+    auto promise = std::make_shared<QPromise<bool>>();
+    promise->start();
+    watcher->setFuture(promise->future());
+    QThreadPool::globalInstance()->start([promise, path=m_libraryDb.databaseName(), url, summary, length] {
+        const auto name = QUuid::createUuid().toString();
+        bool stored = false;
+        {
+            auto db = QSqlDatabase::addDatabase("QSQLITE", name);
+            db.setDatabaseName(path);
+            db.setConnectOptions("QSQLITE_BUSY_TIMEOUT=5000");
+            stored = db.open() && younglion::storeMetadata(db, url, summary, length);
+        }
+        QSqlDatabase::removeDatabase(name);
+        promise->addResult(stored);
+        promise->finish();
+    });
 }
 
 QVariantMap Player::trackMetadata(const QUrl &url) const

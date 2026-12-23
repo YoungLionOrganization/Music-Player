@@ -343,6 +343,31 @@ bool transport(const QTemporaryDir &data, const QUrl &tone)
 }
 }
 
+static bool lockedTransport(const QUrl &later)
+{
+    Player player;
+    if (!waitFor([&] { return player.duration() > 0; })) return false;
+    auto db = QSqlDatabase::addDatabase("QSQLITE", "test-writer");
+    db.setDatabaseName(QSqlDatabase::database("music-library").databaseName());
+    if (!db.open()) return false;
+    QSqlQuery writer(db);
+    if (!writer.exec("BEGIN IMMEDIATE")) return false;
+    QElapsedTimer elapsed;
+    elapsed.start();
+    player.play();
+    player.pause();
+    player.next();
+    player.play();
+    const auto time = elapsed.elapsed();
+    if (!writer.exec("ROLLBACK")) return false;
+    qInfo() << "Transport under SQLite lock, ms" << time;
+    bool ok = check(time < 500 && player.index() == 1, "SQLite writer blocked transport");
+    ok &= check(waitFor([&] { return player.trackMetadata(later).value("duration").toLongLong() > 0; }),
+                "Latest metadata absent after writer released lock");
+    player.stop();
+    return ok;
+}
+
 static bool shuffleQueue(const QUrl &tone)
 {
     Player player;
@@ -476,6 +501,7 @@ int main(int argc, char **argv)
     qputenv("YOUNGLION_RESONANCE_HISTORY", studioHistory.toUtf8());
     if (app.arguments().value(1) == "--tagged") return taggedDetails(data, app.arguments().value(2)) ? 0 : 1;
     if (app.arguments().contains("--details")) return details(data, restored, later) ? 0 : 1;
+    if (app.arguments().contains("--locked")) return lockedTransport(later) ? 0 : 1;
     if (app.arguments().contains("--shuffle")) return shuffleQueue(restored) ? 0 : 1;
     if (app.arguments().contains("--transport")) return transport(data, restored) ? 0 : 1;
     Player player;

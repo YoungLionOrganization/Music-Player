@@ -261,6 +261,9 @@ private:
     QString resonanceTitle(const QUrl &url) const;
     QString displayLabel(const QUrl &url) const;
     void refreshLibraryModel();
+    void queuePlaybackMetadata();
+    void writePlaybackMetadata();
+    bool m_metadataWriteScheduled = false, m_metadataWriteActive = false;
     void finishMetadataProbe(bool success);
     void nextMetadataProbe();
     void beginMetadataProbe(const QUrl &url);
