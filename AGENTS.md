@@ -9,6 +9,8 @@ Follow AGENT.md. Trace user intent across queue, deck, audio focus and output. P
 On every resume compare remote main, your working revision and existing evidence. Record the next unmet check before yielding. Preserve the goal on failure or interruption. Verify the reset on main before marking the Codex goal complete. Stop there, even if more roadmap items remain.
 
 
+For MP-02, keep [physical acceptance](MANUAL_TESTS.md) separate from development. Preserve MP-01 evidence and continue software work while device results are pending. Only hardware-dependent observations may be deferred. Require implementation, regression tests, measurements, current architecture and roadmap, verified remote delivery and green applicable CI before reset. Preserve the manual record across reset and leave device-dependent issues open until verified.
+
 ## Repository contract
 
 Follow all of AGENT.md. C++ owns playback, persistence and plugin registration. Use Material and YoungLion tokens. Keep a bundled recovery shell. Validate local entry paths before executing trusted external QML or native code. Build out of tree, use SemVer and qualify targets separately.

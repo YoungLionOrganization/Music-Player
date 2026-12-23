@@ -1,0 +1,154 @@
+--- a/App/main.cpp
++++ b/App/main.cpp
+@@ -132,6 +132,34 @@
+     Player player;
+ #ifdef Q_OS_ANDROID
+     AndroidMediaSession mediaSession(player);
++    // Opt-in debug fixture. Never replace an existing queue.
++    const auto root = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
++    QFile marker(root + "/mp01-seed");
++    if (player.queueSize() == 0 && marker.open(QIODevice::ReadOnly)) {
++        const auto mode = marker.read(16).trimmed();
++        marker.close();
++        if (mode == "normal" || mode == "missing" || mode == "append") {
++            marker.remove();
++            player.enqueue(QUrl::fromLocalFile(root + "/MP01-A-440.mp3"));
++            if (mode == "append") {
++                QObject::connect(&player, &Player::positionChanged, &player, [&player, root, sent=false]() mutable {
++                    if (!sent && player.playing() && player.queueSize() == 1 && player.position() >= 9000) {
++                        sent = true;
++                        QTimer::singleShot(0, &player, [&player, root] {
++                            if (player.playing() && player.queueSize() == 1) {
++                                qInfo("MP01TRACE late-append");
++                                player.enqueue(QUrl::fromLocalFile(root + "/MP01-B-660.mp3"));
++                            }
++                        });
++                    }
++                });
++            } else {
++                player.enqueue(QUrl::fromLocalFile(root + (mode == "missing"
++                    ? "/MP01-unavailable.mp3" : "/MP01-B-660.mp3")));
++                player.enqueue(QUrl::fromLocalFile(root + "/MP01-C-880.mp3"));
++            }
++        }
++    }
+ #endif
+ #ifdef MUSICPLAYER_MPRIS
+     QObject mprisHost;
+--- a/src/Player.cpp
++++ b/src/Player.cpp
+@@ -442,12 +442,12 @@
+
+ void Player::tracePlayback(const char *event, int frames) const
+ {
+-    if (!playbackLog().isInfoEnabled()) return;
++    // MP-01 private diagnostic build only.
+     const auto url = source();
+     const char *kind = url.isLocalFile() ? "file"
+         : url.scheme() == "content" ? (url.host() == "media" ? "MediaStore" : "document")
+         : url.isEmpty() ? "none" : "stream";
+-    qCInfo(playbackLog) << event << "ms" << m_traceClock.elapsed()
++    qInfo() << "MP01TRACE" << event << "ms" << m_traceClock.elapsed()
+         << kind << "entry" << m_index << "generation" << m_entryGeneration
+         << "deck" << (m_media == &m_deckA ? "A" : "B")
+         << "intent" << int(m_intent) << "focusRequest" << focusRequest()
+@@ -510,6 +510,7 @@
+         }
+         cancelTransition();
+         m_intent = Stopped;
++        tracePlayback("error");
+         m_error=error; clearAnalysis(); emit stateChanged();
+     });
+     connect(media,&QMediaPlayer::mediaStatusChanged,this,[this,media](auto status) {
+@@ -580,6 +581,7 @@
+     m_autoAttempted=true;
+     m_automatic = automatic;
+     m_pendingIndex=index;
++    tracePlayback(automatic ? "prepare-auto" : "prepare-manual");
+     m_fadeLength=m_transitionDuration;
+     if (automatic) m_fadeLength=int(qMin(qint64(m_fadeLength),duration()-position()));
+     if (m_fadeLength<250) { m_pendingIndex=-1; return false; }
+@@ -632,6 +634,7 @@
+     m_media=incoming;
+     m_audio=output;
+     m_fading=true;
++    tracePlayback("handoff");
+     m_progress=m_fadeOut ? 0.5 : 0;
+     m_transitionClock.restart();
+     m_autoAttempted=false;
+@@ -731,6 +734,7 @@
+
+ void Player::fallbackTransition()
+ {
++    tracePlayback("fallbackTransition");
+     const int index=m_pendingIndex;
+     // A speculative load never authorizes ending the current entry early.
+     if (m_automatic && m_media->mediaStatus() != QMediaPlayer::EndOfMedia) {
+@@ -795,6 +799,7 @@
+
+ void Player::stop()
+ {
++    tracePlayback("stop");
+     closeTrackDetails();
+     m_intent = Stopped;
+     m_media->stop();
+@@ -2533,11 +2538,13 @@
+
+ void Player::next()
+ {
++    tracePlayback("next");
+     navigate(nextIndex());
+ }
+
+ void Player::previous()
+ {
++    tracePlayback("previous");
+     const int current = navigationIndex();
+     if (current == m_index && seekable() && position() > 3000
+         && m_media->mediaStatus() != QMediaPlayer::EndOfMedia)
+--- a/integrations/android/src/xyz/younglion/musicplayer/PlaybackService.java
++++ b/integrations/android/src/xyz/younglion/musicplayer/PlaybackService.java
+@@ -106,6 +106,7 @@
+                 foreground = true;
+             } catch (RuntimeException error) {
+                 Log.w("YoungLion", "Foreground playback promotion failed", error);
++                Log.i("MP01TRACE", "promotion-failed");
+                 nativeCommand(FOCUS_DENIED, owner.request, 0);
+                 stopSelf(startId);
+                 return START_NOT_STICKY;
+@@ -275,9 +276,12 @@
+                 context.unregisterReceiver(noisyReceiver);
+                 noisyRegistered = false;
+             }
++            Log.i("MP01TRACE", "resources token=" + request + " foreground=" + foregroundPlaying
++                + " wake=" + (wakeLock != null && wakeLock.isHeld()) + " receiver=" + noisyRegistered);
+         }
+
+         private void onAudioFocusChanged(int change) {
++            Log.i("MP01TRACE", "focus-change token=" + request + " change=" + change);
+             // Android 8 and newer can duck and restore volume itself.
+             boolean duckOnLegacyAndroid = Build.VERSION.SDK_INT < 26
+                 && change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK;
+@@ -310,6 +314,7 @@
+                     .setOnAudioFocusChangeListener(focusListener, MAIN)
+                     .build()
+                 : null;
++            Log.i("MP01TRACE", "focus-request token=" + token + " foreground=" + instance.foreground);
+             focusRequested = true;
+             try {
+                 int result = Build.VERSION.SDK_INT >= 26
+@@ -321,12 +326,14 @@
+                 Log.w("YoungLion", "Audio focus request failed", error);
+                 hasAudioFocus = false;
+             }
++            Log.i("MP01TRACE", "focus-result token=" + token + " granted=" + hasAudioFocus);
+             nativeCommand(hasAudioFocus ? FOCUS_GRANTED : FOCUS_DENIED, token, 0);
+         }
+
+         private void abandonAudioFocus() {
+             if (!focusRequested)
+                 return;
++            Log.i("MP01TRACE", "focus-release token=" + request);
+             focusRequested = false;
+             hasAudioFocus = false;
+             if (Build.VERSION.SDK_INT >= 26)

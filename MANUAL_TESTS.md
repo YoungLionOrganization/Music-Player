@@ -1,0 +1,172 @@
+# Physical acceptance · PENDING
+
+MP-01 and MP-02 · Issue [#67](https://github.com/YoungLionOrganization/Music-Player/issues/67) is unresolved on hardware. The original MP3 stalls at 0:00 through pause/resume until a seek. Neither CI nor a diagnostic trace establishes audible output.
+
+## Reference APKs and reproduction
+
+Private ARM64 debug builds, version 0.3.0 (3000), package xyz.younglion.musicplayer, minimum API 28, compile API 35, packaged target API 34. SHA-256 digests
+
+```text
+b94264d3596a29fb78a69686f6345a311df795f14ea82e3367c80905c03e4996  diag.apk
+a7f6d1c87d4680c7e804c4d682c7f2cca45594685f3961b86e421abaffbcb36c  clean.apk
+f43126524c34c7c828dc37c5a0b6f9ccdfa87742c1d79e4415311b047eec230f  shared debug certificate
+```
+
+Use the private MP01-prebuilt-guide.zip or copy [tools/mp01](tools/mp01) outside Git. Copy [android-profile.py](tools/android-profile.py) alongside mp01.py. Keep all APKs, keys, media and evidence outside the repository. The diagnostic patch adds MP01TRACE and opt-in file queues. The clean copy has no patch. The repository patch omits trailing spaces on blank context lines.
+
+To rebuild the historical pair on Linux use Git, CMake 3.21+, Ninja, JDK 17, Android SDK 35, Build Tools 35.0.0, NDK 26.1.10909125 and Qt 6.8.3 desktop and Android ARM64 with Multimedia, Quick Controls and SVG. Set ANDROID_HOME, QT_ANDROID and QT_HOST_PATH to the SDK, android_arm64_v8a and gcc_64 roots. Run in the private copy with one debug key. Skip both builds for supplied APKs. Record actual hashes and target SDK from aapt2 dump badging because Qt can ignore the CMake target variable.
+
+```bash
+bash build.sh diag
+bash build.sh clean
+apksigner verify --print-certs diag.apk
+apksigner verify --print-certs clean.apk
+```
+
+For fresh fixtures run the following once with FFmpeg. For MP-02 repeat with the actual candidate revision and matching capture helper REV and build.sh rev in a separate copy. Review and retest patch applicability. Never attribute historical measurements to newer builds.
+
+```bash
+mkdir -p tones evidence
+cp -n results.csv evidence/
+for pair in A-440 B-660 C-880; do
+    ffmpeg -n -f lavfi -i "sine=frequency=${pair#*-}:duration=12" -ac 2 -b:a 192k "tones/MP01-$pair.mp3"
+done
+```
+
+## Additional hardware checks · PENDING
+
+Repeat Bluetooth disconnect with wired headphones. Verify no speaker leakage or automatic restart on reconnect. Lock the screen during playback for five minutes, compare notification, lock screen and headset play/pause, metadata, Next, Previous and seek with the actual entry. Check transient loss, permanent loss, late gain after Pause, service failure and resume after backgrounding. Save focus tokens, foreground state, position and audible timeline. Report app termination separately.
+
+On Linux (PipeWire and PulseAudio), Windows and macOS switch default and selected devices at 44.1 and 48 kHz during play and overlap. Check volume, route loss, suspension and shutdown. Capture actual output for missing or doubled samples across compatible boundaries with blending off. Record unsupported modes explicitly. Compare CPU, frame times, GPU memory and mobile power in active, hidden, static and low-power modes. Check narrow and wide layouts, keyboard, D-pad, touch, reduced motion and assistive technology. Record hardware, build and backend with each observation.
+
+
+Test revision [bcfa5665203273d5f26b4b762ad9574fc4162dc5](https://github.com/YoungLionOrganization/Music-Player/commit/bcfa5665203273d5f26b4b762ad9574fc4162dc5). [CI](https://github.com/YoungLionOrganization/Music-Player/actions/runs/51129905927) validated an unsigned ARM64 APK and skipped signing and upload. The download in the project README points to an older release.
+
+**Start with the original failure.** If you only have a phone, do section 1 now. If you can run just one computer-assisted session, do sections 1–4. Send failures as soon as you have them. A failed or partial run is useful. Keep the original file and the old app available until the regression is understood.
+
+## 1. Preserve the 0:00 case before changing apps
+
+1. Note phone model, Android version, app version, APK origin/build if known, audio output, visualizer, source and approximate frequency of the problem. Use an alias such as X for the affected MP3. Keep an unchanged copy privately. A same-length or same-bitrate tone alone does not establish equivalence.
+2. Use a comfortable low volume. Disconnect Bluetooth for the speaker run. Close other audio apps. With permission, use a second device to film the phone display and speaker together. Keep notifications, private titles, other people and conversations out of frame. Android screen recording may omit output or affect playback, so record what you actually hear. Do not record while driving.
+3. Start the original app cold (Android Settings → Apps → YoungLion Music Player → Force stop, then reopen). Choose X as a fresh queue entry at zero, not a restored offset. Start the recording before selection. If selection already starts playback, do not tap Play again. Otherwise press Play once. Wait 10 seconds without touching the slider. Record the counter, sound and play/pause icon separately.
+4. If frozen, pause for 3 seconds, resume once, and wait another 10 seconds. Note whether audio and time both stay at zero. Only after recording the stall, try one small forward seek and note whether sound starts. Label the run **diagnostic seek**, never a pass. Start the next trial from a new zero-position entry.
+5. If X is unavailable, identify a file that reproduces this same sequence on the original build. If neither reproduces, record the attempted cases and number of trials. Do not substitute an unrelated successful tone.
+6. If sharing is permitted, send the smallest reproducible MP3 privately here. Otherwise keep it on the phone and supply the original and candidate evidence for the same file. For an optional local fingerprint run `python3 mp01.py hash "/path/to/X.mp3"`. Keep filenames and unredacted logs private. Do not post the song on GitHub.
+
+## 2. Install the prebuilt diagnostic APK
+
+Both APKs are private, debug-signed ARM64 builds. Only diag.apk includes diagnostic.patch. Keep each APK beside mp01.py on your computer. The private prebuilt kit includes build records and a blank results.csv. Extract into a new folder so you preserve any existing results.
+
+**Phone only** — After section 1, use a spare compatible phone without YoungLion Music Player installed. Download diag.apk and open it from Downloads. If Android asks, allow this source to install apps only for the installation and revoke that permission afterward. Keep Play Protect enabled. Record a fresh start of X using the steps in section 1, then repeat on clean.apk by opening it and choosing Update. Save the clips and note which build each used. This gives useful initial evidence. The trace and local fixture tests below need a computer.
+
+**Computer-assisted run** — Install Python 3.9+ and Google's standalone [Platform Tools](https://developer.android.com/tools/releases/platform-tools). Put the extracted platform-tools directory on PATH. Open two terminals in the extracted MP01 folder. On Windows use py -3 in place of python3. No Qt, Android Studio, SDK build tools or compilation is needed.
+
+On the phone tap Settings → About phone → Build number seven times, then enable USB debugging in Developer options. Connect one phone by data cable and authorize your trusted computer. Run
+
+```bash
+adb devices
+adb shell getprop ro.product.cpu.abilist
+adb shell pm path xyz.younglion.musicplayer
+```
+
+Check for one authorized device and arm64-v8a in the list. If the last command shows a package, stop unless it is the test installation from this kit. Preserve the existing app and data. Use a spare phone if the signing keys differ. Keep serials private.
+
+```bash
+adb install diag.apk
+python3 mp01.py tones
+```
+
+Wait for Success. If an installation error appears, stop and send the error. On Android the three 12-second synthetic MP3s are in Music/MP01. A is 440 Hz, B is 660 Hz, C is 880 Hz. They start with sound. Allow Android to index them. If missing in the library, check Files, wait or reboot and scan again. Keep X separate. Copy X to Music using Files if required. Keep its contents unchanged.
+
+## 3. Confirm evidence capture before the long run
+
+Use two terminals. In terminal 1 run:
+
+```bash
+python3 mp01.py capture smoke diag.apk
+```
+
+Wait for “Capturing”. In terminal 2 run:
+
+```bash
+python3 mp01.py cold
+```
+
+This force-stops only the test app and launches its main activity. It does not clear app storage. On the phone set Settings → Audio transitions → Off — instant, Shuffle off, Repeat off. Use Add music → Add files to queue… → system Files → Music → MP01 → A. Open Queue and tap A once. Listen for five seconds, pause for three, resume. In terminal 1 check for lines with `play`, `focus-request`, `focus-result`, `first-pcm` and `first-position`. Press Ctrl+C in terminal 1. Verify `evidence/smoke/device.txt` and `trace.txt`. If you hear audio but get zero events, check the diagnostic APK and ADB connection. Send the error or empty trace and stop the long run until capture works. If the app stalls, missing PCM or position events are important evidence.
+
+Every test gets a unique ID. Start terminal 1 before launching or selecting, for example `python3 mp01.py capture SAF-X-01 diag.apk`. Ctrl+C ends that capture. The helper checks the installed APK hash where supported and retains only matching event patterns. It never clears logcat. Mark manual actions in terminal 2 with `python3 mp01.py mark SAF-X-01 before-play` or record them in the CSV. If phone and computer clocks differ, use the video or trace event order. Do not invent exact times.
+
+Use one CSV row per trial. Include the case ID, build, entry order with duplicates, route, provider, visualizer, transition settings, actions, observed position and sound, pause/resume, unexpected repeats, any seek, final selection and PASS / FAIL / BLOCKED / NOT RUN. Enter unknown if unmeasured. In traces, ms is relative to Player creation, positions are milliseconds and entry indices start at 0. Intent 0 is stopped, 1 is paused, 2 is Play requested. Compare the generation, deck, focus token, grant, status, first frames and position to what you heard. Route true indicates a resolved output device. PCM and advancing time alone cannot establish audible output.
+
+## 4. Required starts, recovery and restore
+
+Use a disposable test queue. Only clear the queue in the test install. On each fresh trial pause, use Queue → Clear queue and wait for the empty state. For a cold trial run `python3 mp01.py cold` before selecting. For a warm trial keep the process alive and select a new entry. Never prepare a zero start by dragging the slider.
+
+| ID | Source steps |
+|---|---|
+| MS | Add music → Find music on this device… → grant Music and audio → Library → track menu → Add to queue. Select the entry in Queue. Check for MediaStore in the trace. |
+| SAF | Add music → Add files to queue… → Android system picker → internal storage → Music → select X. Tap the queued entry. Use a document provider and look for document in the trace. |
+| OPEN | In Android Files, select X → Open with → YoungLion Music Player → Just once. The app starts it automatically. For cold Open With, force-stop without relaunching using `adb shell am force-stop xyz.younglion.musicplayer` first. |
+
+Record both the action and actual provider. The picker may return MediaStore. If both paths show MediaStore, try the system picker's internal storage document tree instead of Recents. Report any unresolved overlap. Open With can also resolve to either kind.
+
+- For X run each source cold and warm. Compare speaker and Bluetooth, normal visualization and Settings → Visualizers → Low-power mode. Repeat the failing configuration three times, counting successes. Run A as a control for each provider. Start at 0, wait five seconds, pause three seconds, resume and verify progress for five more seconds. Require an audible intact opening, a moving counter, silence during pause, no duplicate start and no corrective seek. Use section 1's stall procedure if it fails.
+- For MS and SAF separately, use A. Pause at about 5 s, note the exact position and queue index, press Home, wait 3 s, then run `python3 mp01.py cold`. Verify the same selection and offset with no autoplay. Press Play. Confirm it continues from the saved position. Repeat and immediately choose another entry during load. No old offset should move the replacement. An automatic restore seek is expected here only.
+- For permission recovery, use disposable media only. Pause, revoke the test app's Music and audio permission in Android Settings, reopen and try that same MediaStore entry. Record the result. Restore permission and press Play on that entry once. For SAF, if an individual document grant can be withdrawn and restored, repeat. Otherwise report it untested. A provider may retain access or assign a new URI. Do not infer a failed-access test from a revocation that still plays. Do not clear app data. Section 6 gives a deterministic missing-file retry.
+- For focus, start A with Bluetooth connected, then disconnect during playback. Verify immediate pause and silence on the speaker. Press Next and Previous without Play. Stay silent. Reconnect and explicitly play. Test an interruption by another audio app or a timer with a safe volume. Record whether focus was lost, ducked, or retained. After manual pause, closing the other app must not restart playback. Try Play then immediate Pause/Stop during loading. No late grant should restart it. If the system denies focus, save the trace and try an explicit Play after access returns. Record denial as untested if it never occurs.
+
+## 5. Manual controls and natural end
+
+Add A, B, C separately in that order using Add files to queue. Keep shuffle and repeat off initially. Run separately with in-app controls and notification/headset controls, including the locked screen. Do not use a media key when an unrelated app owns the active session. Optional ADB keys for a controlled test are `adb shell input keyevent 87` (Next), 88 (Previous), 126 (Play), 127 (Pause) and 86 (Stop).
+
+1. Pause A. Next should select B silently. Previous should select A silently. Play should begin A. During playback, Next should advance once. Previous on B before 3 s should return to A. After 3 s on a seekable B it should restart B. Check labels and enabled controls against the selected entry.
+2. Test rapid Next → Next and Next → Previous immediately, then roughly 80 and 600 ms apart where practical. Use trace timestamps for actual spacing. Expect C and A respectively from A. Stop during a pending skip. No stale activation should follow.
+3. Add A twice as distinct queue rows, then B. While dragging the slider on the first A, press remote Next. Release. The second A must start near zero. Repeat A → B and a long → short change. A normal drag on an unchanged track should seek once.
+4. Start A and let it finish **without pressing Next**. Verify exactly one advance, the intended next entry, no duplicate opening and continuous focus/service through handoff. Let the last item finish. No restart with Repeat off. Previous after the end should select the previous item silently. Repeat with a one-item queue, Repeat all for wrap, and Repeat one for automatic replay. Test manual Next separately while Repeat one is on.
+5. If you have a trusted live HTTPS audio stream, append it after A using Add music → Add a stream… . Confirm the seek bar is disabled. Press Previous before and after 3 s in separate runs. Both should return to A. Never send credentials or stream URLs. Mark unavailable if the stream fails to load or is seekable.
+
+## 6. Local transitions, interrupted fades and failures
+
+This revision only blends two seekable **file** URLs. MediaStore and SAF content URIs should switch directly even with transitions enabled. Repeat a provider handoff with blending enabled and record the fallback. Do not count it as a two-deck pass.
+
+The diagnostic build alone can seed local file entries with Android's debug-only run-as. First clear the disposable queue in the app and press Home. Then in terminal 2 run:
+
+```bash
+python3 mp01.py seed normal
+python3 mp01.py cold
+```
+
+Start a capture before cold. Expect A, B, C in Queue and `file` in the trace. If the queue is populated already the fixture will not replace it. If run-as is denied, check that diag.apk is installed. Do not root the phone. Repeat the clear, Home, seed, cold sequence to change presets.
+
+- Test Off, Fade out / in, Linear crossfade, Equal-power mix. Set duration 4 s when enabled. Turn on both Automatic transitions and Transitions on manual track changes. For each mode record separate A → B natural and manual handoffs. Then disable one switch at a time to check direct fallback. Re-enable both switches before testing interruptions and late appends. Look for prepare-auto or prepare-manual, handoff, deck change and one generation change. Off should switch directly. Fade should fade down then up near the end. Crossfade and Mix should overlap intentionally. Listen for missing tails, silence, duplicate starts, clicks and gain jumps. Keep master and device volume fixed.
+- In separate runs interrupt an overlap by Next, Previous, seek, Pause, Stop and disabling effects. Check for sudden boosts, stale audio or extra advances. Pause or Stop must silence immediately. After handoff, pause and press Home promptly. Relaunch within 10 s and check the persisted selection. Do not use force-stop as a substitute for a normal pause/save.
+- Run `seed append` instead of `seed normal` for late append. Only A initially appears. This fixture calls the public enqueue command once at about 9 s to add B. With 4 s automatic blending, verify one transition. Repeat with Off. Record late-append and actual handoff.
+- Run `seed missing` before any repair. The queue contains A, a missing file, C. For each mode play A to natural end. Compare the tail to Off. Failed preparation must not cut it short or get stuck retrying. Then try manual Next while A plays. The failed entry must remain selected. After a manual failure pause if needed, press Home and cold-launch to check the persisted index. For the final retry leave that failed entry selected, run `python3 mp01.py repair` in terminal 2 and tap Play once. Expect B with no queue duplication. The repair writes only the reserved missing fixture. Do not re-seed missing after repair.
+- Record speaker output externally if safe, especially for synthetic tones, transitions and failures. Include about 5 s on each side of a switch. Disable automatic level adjustment on the recorder if possible. Report any recording limitations. Avoid sharing copyrighted audio or sensitive screen contents.
+
+## 7. Metadata and device measurements
+
+Use a disposable test library. For actual device performance use real decodable files and record counts, storage type and device conditions. Do not multiply copies of one song and call them a real library. If only a smaller library is possible, state the count.
+
+1. With the app open, run `python3 android-profile.py --seconds 60 --output android-perf --phase idle --phase scan_400 --phase rescan_400 --phase scan_5000`. Prepare a matching folder before each prompt, press Enter, then immediately use Add music → Scan a folder… . For rescan use the same folder. Wait for completion. Choose a longer recording duration via --seconds if the scan runs longer. For 10,000 files reuse --phase scan_5000 in a separate invocation and explicitly label the timestamped run 10k in your results. No scan_10000 option exists.
+2. Run `python3 android-profile.py --seconds 300 --output android-perf --phase background_playback --phase low_power_playback`. During background playback lock the screen and test controls. During low-power playback use the matching setting. Run a separate `--phase search_scroll` session and label it “switches”. Switch tracks 100 times if possible, open Queue → track menu → Track information and close it repeatedly. Alternate tagged and untagged files and A → B → A. Record completed count, time, lag, crashes, wrong cover or lyrics and audio interruptions. The profiler resets frame counters and samples CPU and memory. It does not capture audible output. Repeat comparable runs three times where possible.
+3. Check that opening another selection replaces stale fields, and closing and reopening does not leak the previous song's data. A deliberately selected detail panel may stay on its chosen song when playback moves. Local .lrc access is limited to file paths. Do not expect a sibling file to be accessible through a document URI. Keep Studio absent or stopped. Verify that ordinary saved playlists and the current queue stay unchanged through scans. The separate desktop Studio tests already cover the read-only history import.
+
+## 8. Confirm the unmodified candidate and return evidence
+
+Pause and clear the test queue, then press Home. Install the supplied clean.apk over only the test installation you created here.
+
+```bash
+adb install -r clean.apk
+python3 mp01.py capture clean-MS-01 clean.apk
+```
+
+Repeat the original failing source, MS and SAF starts, pause/resume, restored position, controls and any failed or timing-sensitive case. The clean build has no forced diagnostic logging or seeding. Zero diagnostic events here are normal. Keep the APK hash, video and observations. If the clean and diagnostic builds disagree, flag that difference. The pinned Qt version is 6.8.3. If a newer compatible Qt patch is available, repeat the failing scenario separately and identify the exact version and APK hash.
+
+Review the evidence locally. Include only redacted results, trace folders, build manifests, safe clips and selected profiler runs. Keep APKs, raw logcat, device serials, private paths, listening history, keys, account details and audio you cannot share out of the upload. Put selected profiler folders under evidence/android-perf and clips under evidence/clips. On a computer with Python run:
+
+```bash
+python3 -m zipfile -c MP01-evidence.zip evidence
+```
+
+Attach MP01-evidence.zip here. Include X separately only if safe and authorized. State what was blocked. A bad result is a reason to investigate, never to mark the goal complete. Turn off USB debugging afterward if you no longer need it.

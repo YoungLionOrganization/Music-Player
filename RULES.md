@@ -9,6 +9,8 @@ Use [AGENTS.md](AGENTS.md) for engineering constraints and [GOAL.md](GOAL.md) fo
 3. On resume, reconcile the last checkpoint with actual commits, open reviews, CI and tests. Reuse verified work. If the owner changed the objective, preserve their edits and report the mismatch instead of finishing the old ID over the new one.
 4. Follow the listed order where dependencies require it. Start with the smallest reproducible failure. Check existing fixes before adding code. If a reported failure is already fixed, prove it on the intended revision with a regression check. Keep the original acceptance criteria intact.
 
+For MP-02, keep [physical acceptance](MANUAL_TESTS.md) separate from development. Preserve MP-01 evidence and continue software work while device results are pending. Only hardware-dependent observations may be deferred. Require implementation, regression tests, measurements, current architecture and roadmap, verified remote delivery and green applicable CI before reset. Preserve the manual record across reset and leave device-dependent issues open until verified.
+
 ## Repository boundaries
 
 Check transport from both UI and media controls. Record the source provider, state timeline and entry identity. Test automatic and manual paths separately. Demonstrate progress and audible output without a corrective seek.
