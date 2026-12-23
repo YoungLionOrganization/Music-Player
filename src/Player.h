@@ -134,6 +134,13 @@ public:
     void resolveAudioFocus(qint64 request, bool granted);
     void interruptAudioFocus(qint64 request);
     bool interrupted() const { return playRequested() && m_interrupted; }
+    bool playbackFailed() const {
+        return m_timedOut || m_media->mediaStatus() == QMediaPlayer::InvalidMedia;
+    }
+    bool buffering() const {
+        return playRequested() && (!playing() || !m_firstPosition ||
+               m_media->mediaStatus() == QMediaPlayer::StalledMedia);
+    }
     bool playing() const { return m_media->playbackState() == QMediaPlayer::PlayingState; }
     bool paused() const { return m_intent == Paused; }
     QUrl source() const { return m_media->source(); }
@@ -327,6 +334,8 @@ private:
     QMediaPlayer *m_media = &m_deckA;
     QAudioOutput *m_audio = &m_outputA;
     QTimer m_transitionTimer;
+    QTimer m_watchdog{this};
+    bool m_timedOut = false;
     QElapsedTimer m_transitionClock;
     QElapsedTimer m_pendingClock;
     qreal m_masterVolume = 0.7;

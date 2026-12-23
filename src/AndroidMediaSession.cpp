@@ -82,7 +82,8 @@ void AndroidMediaSession::publish(bool force)
     const auto generation = m_player.entryGeneration();
     // Publish BUFFERING during startup and between decks. Android can promote
     // the service and grant focus without claiming elapsed playback.
-    const int state = m_player.interrupted() ? 2 : request ? (m_player.playing() ? 3 : 6) : (m_player.paused() ? 2 : 1);
+    const int state = m_player.playbackFailed() ? 7 : m_player.interrupted() ? 2
+        : m_player.buffering() ? 6 : request ? 3 : m_player.paused() ? 2 : 1;
     const bool hasTrack = m_player.index() >= 0;
     const bool seekable = m_player.seekable();
     const bool previous = m_player.canGoPrevious();
@@ -96,7 +97,7 @@ void AndroidMediaSession::publish(bool force)
         source != m_lastSource || state != m_lastState || duration != m_lastDuration ||
         hasTrack != m_lastHasTrack || seekable != m_lastSeekable ||
         previous != m_lastPrevious || next != m_lastNext;
-    const bool positionChanged = qAbs(position - predicted) >= 1000;
+    const bool positionChanged = state == 3 ? qAbs(position - predicted) >= 1000 : position != m_lastPosition;
     if (!force && m_lastUpdate.isValid() && !controlsChanged && !positionChanged &&
         (state != 3 || elapsed < 5000)) return;
 

@@ -286,6 +286,22 @@ Player::Player(QObject *parent)
     m_transitionDuration = qBound(500,m_settings.value("transition/duration",5000).toInt(),12000);
     m_autoTransitions = m_settings.value("transition/automatic",true).toBool();
     m_manualTransitions = m_settings.value("transition/manual",true).toBool();
+    m_watchdog.setObjectName("playbackWatchdog");
+    m_watchdog.setSingleShot(true);
+    m_watchdog.setInterval(15000);
+    connect(&m_watchdog, &QTimer::timeout, this, [this] {
+        if (!playRequested() || (m_focusRequired && !m_focusGranted)) return;
+        tracePlayback("stall");
+        m_watchdog.stop();
+        m_timedOut = true;
+        m_intent = Stopped;
+        m_error = tr("Playback stopped responding. Press Play to retry.");
+        if (playing()) m_media->pause();
+        cancelTransition();
+        clearAnalysis();
+        emit stateChanged();
+        save();
+    });
     m_transitionTimer.setTimerType(Qt::PreciseTimer);
     m_transitionTimer.setInterval(10);
     connect(&m_transitionTimer,&QTimer::timeout,this,&Player::tickTransition);
@@ -472,9 +488,11 @@ void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
                 activateIncoming();
             return;
         }
-        if (!m_firstPosition && position() > 0) {
+        if (position() > 0 && m_watchdog.isActive()) m_watchdog.start();
+        if (!m_firstPosition && position() > 0 && playing()) {
             m_firstPosition = true;
             tracePlayback("first-position");
+            emit stateChanged();
         }
         emit positionChanged();
         maybeTransition();
@@ -513,6 +531,7 @@ void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
         }
         cancelTransition();
         m_intent = Stopped;
+        m_watchdog.stop();
         m_error=error; clearAnalysis(); emit stateChanged();
     });
     connect(media,&QMediaPlayer::mediaStatusChanged,this,[this,media](auto status) {
@@ -526,7 +545,10 @@ void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
         }
         tracePlayback("status");
         restorePosition();
-        if (status!=QMediaPlayer::EndOfMedia) return;
+        if (status!=QMediaPlayer::EndOfMedia) {
+            emit stateChanged();
+            return;
+        }
         if (m_pendingIndex>=0) return; // incoming deck owns the next entry
         if (m_fading) {
             // The incoming track ended early. Never briefly restore the
@@ -539,6 +561,7 @@ void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
         if (target >= 0) navigate(target);
         else {
             m_intent = Stopped;
+            m_watchdog.stop();
             save();
             emit stateChanged();
         }
@@ -550,6 +573,7 @@ void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
             buffer.isValid() && media->playbackState()==QMediaPlayer::PlayingState)
             activateIncoming();
         if (media==m_media) {
+            if (buffer.isValid() && m_watchdog.isActive()) m_watchdog.start();
             if (!m_firstPcm && buffer.isValid()) {
                 m_firstPcm = true;
                 tracePlayback("first-pcm", buffer.frameCount());
@@ -642,6 +666,7 @@ void Player::activateIncoming()
     m_resume=-1;
     m_error.clear();
     m_media=incoming;
+    m_watchdog.start();
     queuePlaybackMetadata();
     m_audio=output;
     m_fading=true;
@@ -808,6 +833,7 @@ void Player::setManualTransitions(bool enabled)
 
 void Player::stop()
 {
+    m_watchdog.stop();
     closeTrackDetails();
     m_intent = Stopped;
     m_media->stop();
@@ -2481,6 +2507,8 @@ void Player::refreshLibrary()
 
 void Player::select(int index, bool backward)
 {
+    m_watchdog.stop();
+    m_timedOut = false;
     cancelTransition();
     m_autoAttempted=false;
     ++m_entryGeneration;
@@ -2588,19 +2616,22 @@ void Player::play()
         emit stateChanged();
         return;
     }
-    if (m_media->mediaStatus() == QMediaPlayer::InvalidMedia) {
+    if (playbackFailed()) {
+        m_timedOut = false;
         // A retry must reopen even when the selected URL hasn't changed.
         ++m_entryGeneration;
         m_error.clear();
         m_media->setSource({});
         m_media->setSource(m_queue.at(m_index));
     }
+    m_watchdog.start();
     m_media->play();
 }
 
 void Player::interruptAudioFocus(qint64 request)
 {
     if (!request || request != focusRequest() || !m_focusGranted) return;
+    m_watchdog.stop();
     m_interrupted = true;
     m_focusGranted = false;
     tracePlayback("focus-interrupted");
@@ -2628,6 +2659,7 @@ void Player::resolveAudioFocus(qint64 request, bool granted)
 
 void Player::pause()
 {
+    m_watchdog.stop();
     m_intent = Paused;
     tracePlayback("pause");
     if (playing()) m_media->pause();

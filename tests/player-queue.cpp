@@ -184,6 +184,22 @@ bool transport(const QTemporaryDir &data, const QUrl &tone)
     ok &= check(waitFor([&] { return player.position() > position; }), "Resume stalled");
     player.stop();
 
+    player.play();
+    auto *watchdog = player.findChild<QTimer *>("playbackWatchdog");
+    if (!watchdog || !watchdog->isActive()) return check(false, "Playback stall detection not armed");
+    // Deliver the timer event deterministically, without waiting for a device stall.
+    QMetaObject::invokeMethod(watchdog, "timeout");
+    ok &= check(!player.playRequested() && !player.playing() && !player.error().isEmpty()
+                && player.source() == tone, "Timeout lost the entry or kept playing");
+    player.play();
+    ok &= check(waitFor([&] { return player.position() > 0; }) && player.error().isEmpty(),
+                "Explicit recovery after timeout failed");
+    player.pause();
+    ok &= check(!watchdog->isActive(), "Watchdog retained during pause");
+    QMetaObject::invokeMethod(watchdog, "timeout");
+    ok &= check(player.paused() && player.error().isEmpty(), "Stale timeout changed paused intent");
+    player.stop();
+
     const auto missing = QUrl::fromLocalFile(data.filePath("retry.wav"));
     player.clearQueue();
     player.enqueue(missing);
