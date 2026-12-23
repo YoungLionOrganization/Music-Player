@@ -37,6 +37,12 @@ busctl --user get-property "$service" "$object" "$interface" Metadata | grep -q 
 busctl --user call "$service" "$object" "$interface" Pause
 [[ $(busctl --user get-property "$service" "$object" "$interface" PlaybackStatus) == 's "Paused"' ]]
 
+track_id() {
+    busctl --user get-property "$service" "$object" "$interface" Metadata |
+        grep -o '/xyz/younglion/track/[[:alnum:]_]*'
+}
+first=$(track_id)
+
 # A second queue entry for the exact same URL must restart the source.
 # Seek while paused, wait for the backend to expose the new position,
 # then open the same URI and ensure playback resumes near its beginning.
@@ -61,6 +67,14 @@ for attempt in {1..25}; do
 done
 [[ "$status" == 's "Playing"' ]]
 (( position < 1500000 ))
+
+second=$(track_id)
+[[ "$second" != "$first" ]]
+busctl --user call "$service" "$object" "$interface" Pause
+busctl --user call "$service" "$object" "$interface" Previous
+[[ $(track_id) == "$first" ]]
+busctl --user call "$service" "$object" "$interface" Next
+[[ $(track_id) == "$second" ]]
 
 kill "$pid"
 wait "$pid" 2>/dev/null || true

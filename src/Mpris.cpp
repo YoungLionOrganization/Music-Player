@@ -3,7 +3,6 @@
 
 #include <QDBusConnection>
 #include <QDBusMessage>
-#include <QCryptographicHash>
 
 namespace {
 constexpr auto path = "/org/mpris/MediaPlayer2";
@@ -27,8 +26,7 @@ QDBusObjectPath MprisPlayer::trackId() const
 {
     if (!hasTrack())
         return QDBusObjectPath("/org/mpris/MediaPlayer2/TrackList/NoTrack");
-    const auto hash = QCryptographicHash::hash(m_player->source().toEncoded(), QCryptographicHash::Sha256).toHex();
-    return QDBusObjectPath(QStringLiteral("/xyz/younglion/track/t") + QString::fromLatin1(hash) + "_" + QString::number(m_player->entryGeneration()));
+    return QDBusObjectPath(QStringLiteral("/xyz/younglion/track/t") + QString::number(m_player->entryId()));
 }
 
 QVariantMap MprisPlayer::metadata() const
