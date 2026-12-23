@@ -35,3 +35,17 @@ Run device checks on low-end and recent Android hardware using real audio:
 - Compare low-power mode with each live visualizer, including background playback.
 
 Remaining priorities: incremental filesystem reconciliation (including deleted/changed tracks), metadata and artwork caching, cross-provider deduplication, asynchronous index startup/search and playback queue construction, and Android lifecycle/background playback validation. No real-device latency, memory or battery target has yet been verified.
+
+## MP-02 local folder measurements (6.1, 6.5, 19)
+
+Run `python3 tools/measure-library.py /path/to/PlayerQueueTest` on Linux. The test creates isolated empty MP3 placeholders, constructs Player, scans twice and checks both SQLite and model counts. Startup measures Player construction before the first import. The maximum interval between 10 ms GUI thread timer callbacks includes scan completion. RSS samples cover the whole process at roughly 25 ms intervals.
+
+Debian 13 cloud, four CPUs, Qt 6.8.2, FFmpeg 7.1.5, Ninja default flags, offscreen, one process per size, one run per revision. Baseline b7ac0a2 and incremental writes 8af18af used the same fixture and sampling procedure.
+
+| Tracks | Startup ms | Import ms | Unchanged rescan ms | Peak RSS KiB | Max gap import / rescan ms |
+|---:|---:|---:|---:|---:|---:|
+| 1,000 | 131 → 93 | 77 → 71 | 37 → 27 | 37,840 → 38,124 | 11 / 10 → 11 / 10 |
+| 10,000 | 171 → 108 | 914 → 806 | 382 → 299 | 49,032 → 49,084 | 12 / 11 → 11 / 12 |
+| 50,000 | 121 → 127 | 5,295 → 5,186 | 2,267 → 1,950 | 102,172 → 93,696 | 14 / 15 → 14 / 15 |
+
+The repeat scan still enumerates the root. Matching source membership, file size and modification time now bypass track, membership and fingerprint writes. The regression guard rejects even attempted inserts on an unchanged root. Small timing changes can reflect filesystem cache and scheduling. These measurements exclude decoding, rendering and Android provider costs.
