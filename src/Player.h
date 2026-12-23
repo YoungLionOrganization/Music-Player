@@ -2,6 +2,7 @@
 
 #include <QAudioBufferOutput>
 #include <QAudioOutput>
+#include <QAudioDevice>
 #include <QMediaDevices>
 #include <QElapsedTimer>
 #include <QMediaPlayer>
@@ -79,6 +80,8 @@ class Player final : public QObject
     Q_PROPERTY(bool seekable READ seekable NOTIFY stateChanged)
     Q_PROPERTY(qint64 position READ position NOTIFY positionChanged)
     Q_PROPERTY(qint64 duration READ duration NOTIFY positionChanged)
+    Q_PROPERTY(QStringList outputNames READ outputNames NOTIFY outputsChanged)
+    Q_PROPERTY(int outputIndex READ outputIndex WRITE setOutputIndex NOTIFY outputsChanged)
     Q_PROPERTY(qreal volume READ volume WRITE setVolume NOTIFY stateChanged)
     Q_PROPERTY(QVariantList waveform READ waveform NOTIFY audioChanged)
     Q_PROPERTY(QVariantMap scopeFrame READ scopeFrame NOTIFY audioChanged)
@@ -230,12 +233,16 @@ public:
     Q_INVOKABLE void next();
     Q_INVOKABLE void previous();
     Q_INVOKABLE void seek(qint64 position);
+    QStringList outputNames() const;
+    int outputIndex() const;
+    void setOutputIndex(int index);
     void setVolume(qreal volume);
     void setShuffle(bool enabled);
     void setRepeat(int mode);
     void save();
 
 signals:
+    void outputsChanged();
     void queueChanged();
     void libraryChanged();
     void libraryBusyChanged();
@@ -319,6 +326,8 @@ private:
     QMediaPlayer *otherMedia() { return m_media == &m_deckA ? &m_deckB : &m_deckA; }
     QAudioOutput *otherAudio() { return m_audio == &m_outputA ? &m_outputB : &m_outputA; }
     QMediaDevices m_mediaDevices;
+    QList<QAudioDevice> m_outputs;
+    QByteArray m_outputId;
     QAudioOutput m_outputA, m_outputB;
     QAudioBufferOutput m_tapA, m_tapB;
     QMediaPlayer m_deckA, m_deckB;

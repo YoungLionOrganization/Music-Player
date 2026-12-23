@@ -2052,6 +2052,21 @@ Item {
                                 visible: settingsPanel.category === 0
                                 Layout.fillWidth: true
                                 spacing: 8
+                                Label {
+                                    visible: outputChoice.visible
+                                    text: qsTr("Audio output")
+                                    font.pixelSize: 18
+                                    font.weight: Font.DemiBold
+                                }
+                                ThemeComboBox {
+                                    id: outputChoice
+                                    Layout.fillWidth: true
+                                    visible: Qt.platform.os !== "android" && Qt.platform.os !== "ios"
+                                    Accessible.name: qsTr("Audio output")
+                                    model: shell.player.outputNames
+                                    currentIndex: shell.player.outputIndex
+                                    onActivated: shell.player.outputIndex = currentIndex
+                                }
                                 Label { text: qsTr("Audio transitions"); font.pixelSize: 18; font.weight: Font.DemiBold }
                                 Label {
                                     Layout.fillWidth: true

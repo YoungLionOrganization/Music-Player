@@ -426,15 +426,40 @@ Player::~Player()
     m_deckB.stop();
 }
 
+QStringList Player::outputNames() const
+{
+    QStringList names{tr("System default")};
+    for (const auto &device : m_outputs) names.append(device.description());
+    return names;
+}
+
+int Player::outputIndex() const
+{
+    for (int i = 0; i < m_outputs.size(); ++i)
+        if (!m_outputId.isEmpty() && m_outputs[i].id() == m_outputId) return i + 1;
+    return 0;
+}
+
+void Player::setOutputIndex(int index)
+{
+    if (index < 0 || index > m_outputs.size()) return;
+    m_outputId = index ? m_outputs[index - 1].id() : QByteArray();
+    syncSystemAudioOutput();
+}
+
 void Player::syncSystemAudioOutput()
 {
-    const auto device = QMediaDevices::defaultAudioOutput();
-    // During unplug/reconnect there may be no output temporarily. Let the
-    // backend handle that gap; the next device event will bind both decks.
+    // A row number is valid only for the snapshot shown to the user. Track
+    // the selected ID through reorderings and fall back on disconnection.
+    m_outputs = QMediaDevices::audioOutputs();
+    const int selected = outputIndex();
+    if (!selected) m_outputId.clear();
+    const auto device = selected ? m_outputs[selected - 1] : QMediaDevices::defaultAudioOutput();
+    emit outputsChanged();
     if (device.isNull()) return;
 
     // Switch only the output route, never the media source, position, volume,
-    // active deck or queue. Both decks must follow the same system default
+    // active deck or queue. Both decks must follow the same route
     // so an incoming crossfade cannot play through the previous device.
     for (auto *output : {&m_outputA, &m_outputB}) {
         if (output->device().id() != device.id())

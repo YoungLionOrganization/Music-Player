@@ -529,6 +529,8 @@ int main(int argc, char **argv)
     auto *devices = player.findChild<QMediaDevices *>(QString(), Qt::FindDirectChildrenOnly);
     ok &= check(outputs.size() == 2 && devices, "Audio routing does not monitor both playback decks");
     const auto defaultDevice = QMediaDevices::defaultAudioOutput();
+    ok &= check(player.property("outputNames").toStringList().size() == QMediaDevices::audioOutputs().size() + 1,
+                "Missing system or explicit audio outputs");
     if (outputs.size() == 2 && devices && !defaultDevice.isNull()) {
         const auto currentSource = player.source();
         const auto currentIndex = player.index();
@@ -540,6 +542,14 @@ int main(int argc, char **argv)
             ok &= check(output->device().id() == defaultDevice.id(), "Initial audio output is not the system default");
         for (const auto &candidate : QMediaDevices::audioOutputs()) {
             if (candidate.id() == defaultDevice.id()) continue;
+            const int choice = int(QMediaDevices::audioOutputs().indexOf(candidate)) + 1;
+            ok &= check(player.setProperty("outputIndex", choice), "Cannot select an explicit audio output");
+            QMetaObject::invokeMethod(devices, "audioOutputsChanged", Qt::DirectConnection);
+            player.setProperty("outputIndex", -1);
+            for (auto *output : outputs)
+                ok &= check(output->device().id() == candidate.id(), "Explicit route lost on device event");
+            qInfo() << "Verified alternate route on two decks" << choice;
+            player.setProperty("outputIndex", 0);
             for (auto *output : outputs) output->setDevice(candidate);
             break;
         }
