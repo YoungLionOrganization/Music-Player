@@ -65,6 +65,10 @@ One C++ Player owns playback, queue and persistent state; shells and platform co
 
 **Contract / acceptance:** Separate stopped/loading/playing/paused/buffering/failed/ended, seekability and effective source; one transition owner, stale callbacks rejected.
 
+### 1.4.1 Bound startup and stalled playback
+
+Preserve the selected occurrence and user intent through asynchronous load. Start a 15-second inactivity deadline only after focus. Valid PCM or position progress refreshes it. Pause, focus interruption, stop and source replacement cancel the deadline. A timeout releases playback intent and exposes an explicit retry on the same entry. Never seek to disguise #67. Verify physical timing separately in [manual acceptance](MANUAL_TESTS.md).
+
 ### 1.5 Qualify local audio formats and backend
 
 **Contract / acceptance:** Use known real WAV/FLAC/MP3/Ogg/AAC fixtures where supported; check decoder errors, duration, sample rate, channel count and seek behavior; report unavailable codecs.
@@ -213,7 +217,7 @@ Both decks must follow one routing and master-gain policy. Fade/crossfade/mix ar
 
 ### 4.1 Verify output-device switching and hot plug
 
-**Contract / acceptance:** Current code observes QMediaDevices audioOutputsChanged and sets default output on both decks; reproduce Linux PipeWire/PulseAudio system default change during active and overlapping playback, disconnect and fallback; explicit device preference only with tested semantics.
+**Contract / acceptance:** The desktop selector uses session-local device IDs, applies one route to both decks and returns to system default after disappearance. Android follows system routing. Observe QMediaDevices audioOutputsChanged and reproduce Linux PipeWire/PulseAudio system default change during active and overlapping playback, disconnect and fallback; explicit device preference only with tested semantics.
 
 **Issue:** [#5](https://github.com/YoungLionOrganization/Music-Player/issues/5) — Manage audio output devices and hot-plug routing. Reproduce on current source before implementing; the original audit may be stale.
 
@@ -259,6 +263,8 @@ Queue is a mutable playback snapshot independent of library and saved playlist. 
 
 **Issue:** [#3](https://github.com/YoungLionOrganization/Music-Player/issues/3) — Shuffle playback: play each eligible queue entry once per cycle. Reproduce on current source before implementing; the original audit may be stale.
 
+The C++ session gives each occurrence a monotonic ID. ShuffleOrder previews without consuming speculative loads. The committed selection updates a randomized bag and a 1,024-entry history cursor. Linked group changes match URL occurrences within each group. Controls use the same capability queries. See [queue semantics](docs/playlists.md).
+
 ### 5.2 Track actual shuffle playback history
 
 **Contract / acceptance:** Bound visited entry IDs and cursor; Previous respects actual sequence and restart-current threshold; reconcile deleted entries.
@@ -300,6 +306,10 @@ Library is persistent additive collection with source membership; unavailable is
 **Contract / acceptance:** Current docs describe worker-owned SQLite connection and batched imports; verify no GUI-thread bulk write/refresh bottleneck, cancellation and shutdown while playing.
 
 **Issue:** [#12](https://github.com/YoungLionOrganization/Music-Player/issues/12) — Move bulk SQLite library writes off the GUI thread. Reproduce on current source before implementing; the original audit may be stale.
+
+### 6.1.1 Decouple transport from metadata persistence
+
+Coalesce duration and decoder tags into one lightweight worker write plus one pending refresh. Use a separate SQLite connection and report write failure without logging private paths. Test Play, Pause and Next under a held write lock. Preserve provider metadata and omit artwork from the queue. Local folder repeats validate source membership, size and modification time before writing. See [benchmarks](docs/library-performance.md).
 
 ### 6.2 Detect missing and moved tracks
 
@@ -1039,7 +1049,7 @@ Stabilize v0.3.x direction before expanded features. Future versions are proposa
 
 **Priority:** P1 (security/data-integrity prerequisites are P0 before any listener/transfer). **Ownership / inspection:** src/Player.cpp; src/Player.h; src/PlaylistStore.h; src/LibrarySources.h; MusicPlayerContent/PlayerShell.qml; docs/playlists.md; docs/resonance-integration.md; root CMake and platform integrations. New isolated native service/worker paths are proposals, not existing source.
 
-**Owner request (2026-12-15) — planned, not implemented.** Allow account-free local network discovery, one-time sharing and durable playlist links between Music Players and optionally YoungLion Resonance Studio. The same-device read-only history bridge remains unchanged. Prerequisites: 6/7/8/9 (library and playlist contracts), 18 (privacy/recovery), 19 (bounded workers) and relevant 3/13/14/20 platform gates. Phases: 23.1–23.5 contract/discovery/trust; 23.6 one-time copies; 23.7–23.9 durable subscriptions, reconciliation and authorized audio downloads; 23.10–23.13 Studio/queue/UX/lifecycle; 23.14 interoperability and safety qualification. The first useful release scope includes automatic owner→subscriber sync and explicit automatic missing-audio download per subscription; two-way edit proposals in 23.8 are later and must not delay this scope. Stabilization and existing blockers remain prioritized; no version/release authorization.
+**Owner request (2026-12-15) — partial implementation, see 24.6 and 24.13.** Allow account-free local network discovery, one-time sharing and durable playlist links between Music Players and optionally YoungLion Resonance Studio. The same-device read-only history bridge remains unchanged. Prerequisites: 6/7/8/9 (library and playlist contracts), 18 (privacy/recovery), 19 (bounded workers) and relevant 3/13/14/20 platform gates. Phases: 23.1–23.5 contract/discovery/trust; 23.6 one-time copies; 23.7–23.9 durable subscriptions, reconciliation and authorized audio downloads; 23.10–23.13 Studio/queue/UX/lifecycle; 23.14 interoperability and safety qualification. The first useful release scope includes automatic owner→subscriber sync and explicit automatic missing-audio download per subscription; two-way edit proposals in 23.8 are later and must not delay this scope. Stabilization and existing blockers remain prioritized; no version/release authorization.
 
 ### 23.1 Define Local Link scope, identities and capabilities
 
@@ -1103,7 +1113,7 @@ Stabilize v0.3.x direction before expanded features. Future versions are proposa
 
 **Priority:** P1 (storage integrity, parser security and sharing privacy are P0 prerequisites). **Ownership / inspection:** src/TrackMetadata.h; src/ArtworkCache.h; src/Player.cpp; src/Player.h; src/TrackListModel.h; src/LibrarySources.h; MusicPlayerContent/PlayerShell.qml; docs/library-performance.md; docs/resonance-integration.md; docs/playlists.md; tests/player-queue.cpp. Any new format adapter, metadata store or detail view is proposed, not existing source.
 
-**Owner request (2026-12-15) — planned, not implemented.** A consistent, unobtrusive metadata experience for ordinary files, Suno/other exported music, Resonance Studio and YoungLion Local Link. Existing metadata cache (title/artist/album/duration plus source fingerprint), artwork cache and Studio title integration are starting points, not proof of rich-field or lyrics support. Music Player owns the interoperable public metadata contract; Studio publishes a compatible projection. Local-first standalone behavior without internet/account/vendor scraping; original audio and private metadata remain protected. Prerequisites: 6/7/8/9 (identity/cache/library), 14 (UI), 18/19 (security/performance); build local model/extraction/lyrics/details (24.1–24.9, 24.11) with mandatory demand-only lifetime 24.13 from the first implementation increment, independently of network; rich peer transfer (24.10) after 23.3–23.5/23.7–23.11 transport/grants/reconciliation, and qualify 24.12/24.13 jointly. No mandatory metadata reader/writer dependency until justified; no version/release authorization.
+**Owner request (2026-12-15) — partial implementation, see 24.6 and 24.13.** A consistent, unobtrusive metadata experience for ordinary files, Suno/other exported music, Resonance Studio and YoungLion Local Link. Existing metadata cache (title/artist/album/duration plus source fingerprint), artwork cache and Studio title integration are starting points, not proof of rich-field or lyrics support. Music Player owns the interoperable public metadata contract; Studio publishes a compatible projection. Local-first standalone behavior without internet/account/vendor scraping; original audio and private metadata remain protected. Prerequisites: 6/7/8/9 (identity/cache/library), 14 (UI), 18/19 (security/performance); build local model/extraction/lyrics/details (24.1–24.9, 24.11) with mandatory demand-only lifetime 24.13 from the first implementation increment, independently of network; rich peer transfer (24.10) after 23.3–23.5/23.7–23.11 transport/grants/reconciliation, and qualify 24.12/24.13 jointly. No mandatory metadata reader/writer dependency until justified; no version/release authorization.
 
 ### 24.1 Define canonical track metadata and field visibility
 
@@ -1128,6 +1138,8 @@ Stabilize v0.3.x direction before expanded features. Future versions are proposa
 ### 24.6 Display plain and synchronized song lyrics
 
 **Contract / acceptance:** Store source text exactly including language, Unicode, line breaks and multiple verses; never translate or invent missing verses. Read known embedded plain/timed lyric tags where supported, selected Studio published lyrics, explicit sidecar/import or local user edit. Source-authored text is not proof of exactly sung words; expose actual source when relevant, especially Studio lyric text vs transcription; no automatic speech recognition, web lyrics fetch or compulsory AI. Support static text first, and timestamped lyrics (e.g. well-formed LRC or documented supported synced tag) only where valid, preserving original timing and optional offset; no fabricated sync. Parse bounded plain text/timestamps, no executable markup; reject impossible/out-of-range values or degrade to plain text with honest status. On demand Lyrics view with scroll, optional current line/highlight and tap-to-seek when trustworthy timing exists; follow media position/seek/pause/speed and selected active occurrence, no background polling/decoder interference or scroll hijack when user manually browses. Empty/instrumental tracks show clear unavailable/instrumental state only on opening lyrics; never clutter track list. Demand and release the lyric text/timed-line model only for an active consumer; when closed or replaced apply 24.13.
+
+The local details worker accepts bounded LRC and versioned private companions per [the field contract](docs/library-performance.md). The dialog follows existing position signals, renders plain text and releases timed cues on close. This is independent of any Studio history schema.
 
 ### 24.7 Receive Studio published metadata through the local integration
 
