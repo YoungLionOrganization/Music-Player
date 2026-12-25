@@ -670,6 +670,11 @@ Item {
         }
     }
     FolderDialog {
+        id: watchedFolder
+        title: qsTr("Watch a local music folder")
+        onAccepted: shell.player.watchFolder(selectedFolder)
+    }
+    FolderDialog {
         id: openFolder
         onAccepted: shell.player.scanFolder(selectedFolder)
     }
@@ -1055,6 +1060,16 @@ Item {
                     y: addMusic.height
                     ThemeMenuItem { text: qsTr("Add files to queue…"); icon.source: shell.artwork("file-audio"); onTriggered: openTracks.open() }
                     ThemeMenuItem { text: qsTr("Add files to library…"); icon.source: shell.artwork("music"); onTriggered: addLibraryFiles.open() }
+                    ThemeMenuItem {
+                        visible: Qt.platform.os !== "android" && Qt.platform.os !== "ios"
+                        enabled: !shell.player.libraryBusy
+                        text: shell.player.watchRoot ? qsTr("Stop watching folder") : qsTr("Watch a folder…")
+                        Accessible.description: shell.player.watchRoot
+                        onTriggered: {
+                            if (shell.player.watchRoot) shell.player.watchFolder("")
+                            else watchedFolder.open()
+                        }
+                    }
                     ThemeMenuItem { text: qsTr("Scan a folder…"); enabled: !shell.player.libraryBusy; icon.source: shell.artwork("folder-open"); onTriggered: openFolder.open() }
                     ThemeMenuItem {
                         text: shell.player.metadataIndexing ? qsTr("Cancel metadata indexing") : qsTr("Index local track metadata")

@@ -63,3 +63,9 @@ For a local file `Song.wav`, an optional UTF-8 `Song.wav.younglion.json` compani
 The version must be 1. Optional strings include origin, generation, composer, genre and copyright (512 characters each), plus lyrics. Disc is 1–999. Custom accepts up to 16 plain string pairs with keys up to 64 characters and values up to 512. Keep private prompts, account data and job records out of public fields. The reader ignores other keys and never infers a generator or edits audio. This local companion does not imply a Studio export format.
 
 `Song.lrc` takes precedence over companion lyrics. Both files must be regular, non-symlink siblings up to 128 KiB. LRC accepts minute and two-digit second timestamps with optional tenths, hundredths or milliseconds, up to 16 tags per line and 2,048 cues. A signed offset in milliseconds is added to each cue. Out-of-range timestamps disable synchronization. The original text remains visible. Only the selected playing source drives the current line. Content providers do not imply sibling access.
+
+## Watching one desktop folder (6.3)
+
+Choose Add music → Watch a folder to scan and remember one local music root. Stop watching folder removes the subscription and preserves library rows. The existing Scan a folder command remains a one-time import. The watcher tracks up to 256 directories including the root, waits 350 ms for bursts to settle and queues changed subtrees while another import runs. Each subtree uses its original root membership. Reconciliation ignores unrelated subtrees. An inaccessible directory does not authorize deletion.
+
+The application scans the saved root on startup when accessible. Filesystems without directory notifications, changes to file contents without a directory event, or trees exceeding the watch budget may need a manual scan. Symlink replacements are skipped. Watching is independent of Studio and does not modify audio or enqueue new files.

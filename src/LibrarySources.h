@@ -80,7 +80,7 @@ inline bool bindSource(QSqlQuery &q, const QString &url, const QString &source)
 }
 // Reconcile only provably missing files from a still-readable local root.
 // Incomplete walks, provider failures and offline media must not erase rows.
-inline bool reconcileMissingLocal(QSqlDatabase &db, const QString &source, const QSet<QString> &seen)
+inline bool reconcileMissingLocal(QSqlDatabase &db, const QString &source, const QSet<QString> &seen, const QString &changed = {})
 {
     const QUrl rootUrl(source);
     const QFileInfo root(rootUrl.toLocalFile());
@@ -89,10 +89,11 @@ inline bool reconcileMissingLocal(QSqlDatabase &db, const QString &source, const
     read.prepare("SELECT url FROM library_sources WHERE source=?");
     read.addBindValue(source);
     if (!read.exec()) return false;
+    const auto prefix = changed.isEmpty() ? QString() : QUrl::fromLocalFile(changed + '/').toString(QUrl::FullyEncoded);
     QStringList missing;
     while (read.next()) {
         const auto key = read.value(0).toString();
-        if (seen.contains(key)) continue;
+        if (seen.contains(key) || (!prefix.isEmpty() && !key.startsWith(prefix))) continue;
         const QUrl url(key);
         if (!url.isLocalFile()) continue;
         const QFileInfo file(url.toLocalFile());

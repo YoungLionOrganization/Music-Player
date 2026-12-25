@@ -34,7 +34,8 @@ struct LibraryImportControl {
     QHash<QString,QVariantMap> providerTags;
     QHash<QString,QString> resonanceTitles;
     QString collectionError;
-    QSet<QString> outputFolders;
+    QSet<QString> outputFolders, directories;
+    QString changedFolder;
     int resonanceSkipped = 0;
     int resonanceInvalid = 0;
     bool resonanceMembershipChanged = false;
@@ -63,6 +64,7 @@ class Player final : public QObject
     Q_PROPERTY(QVariantList playlistSummaries READ playlistSummaries NOTIFY playlistsChanged)
     Q_PROPERTY(bool playlistBusy READ playlistBusy NOTIFY playlistBusyChanged)
     Q_PROPERTY(QVariantList library READ library NOTIFY libraryChanged)
+    Q_PROPERTY(QString watchRoot READ watchRoot NOTIFY watchRootChanged)
     Q_PROPERTY(bool libraryBusy READ libraryBusy NOTIFY libraryBusyChanged)
     Q_PROPERTY(QString resonanceStatus READ resonanceStatus NOTIFY resonanceStatusChanged)
     Q_PROPERTY(bool metadataIndexing READ metadataIndexing NOTIFY metadataIndexingChanged)
@@ -207,6 +209,8 @@ public:
     Q_INVOKABLE void createFolderPlaylistAsync(const QString &name, const QUrl &folder, bool recursive);
     Q_INVOKABLE QString importPlaylist(const QString &name, const QUrl &file);
     Q_INVOKABLE bool exportPlaylist(const QString &name, const QUrl &file);
+    QString watchRoot() const { return m_watchRoot; }
+    Q_INVOKABLE void watchFolder(const QUrl &folder);
     Q_INVOKABLE void scanFolder(const QUrl &folder);
     QString resonanceStatus() const { return m_resonanceStatus; }
     Q_INVOKABLE void setResonanceHistory(const QUrl &file);
@@ -246,6 +250,7 @@ signals:
     void outputsChanged();
     void queueChanged();
     void libraryChanged();
+    void watchRootChanged();
     void libraryBusyChanged();
     void resonanceStatusChanged();
     void libraryImportProgressChanged();
@@ -400,6 +405,11 @@ private:
     int m_repeat = 0;
     bool m_shuffle = false;
     bool m_playlistBusy = false;
+    void scanChangedFolder();
+    QFileSystemWatcher m_folderWatcher;
+    QString m_watchRoot;
+    QSet<QString> m_changedFolders;
+    QTimer m_folderDebounce;
     bool m_libraryBusy = false;
     std::shared_ptr<LibraryImportControl> m_importControl;
     QTimer m_importProgressTimer;

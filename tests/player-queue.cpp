@@ -359,6 +359,31 @@ bool transport(const QTemporaryDir &data, const QUrl &tone)
 }
 }
 
+static bool watchedLibrary(const QTemporaryDir &data)
+{
+    Player player;
+    const auto root = data.filePath("watch");
+    const auto sub = root + "/album";
+    if (!QDir().mkpath(sub) || !writeWave(sub + "/first.wav")) return false;
+    int imports = 0;
+    QObject::connect(&player, &Player::libraryScanFinished, [&imports](bool ok) {
+        if (ok) ++imports;
+    });
+    if (!QMetaObject::invokeMethod(&player, "watchFolder", Q_ARG(QUrl, QUrl::fromLocalFile(root))))
+        return false;
+    if (!waitFor([&] { return imports == 1 && player.libraryCount() == 1; })) return false;
+    for (int i = 0; i < 10; ++i)
+        if (!writeWave(sub + QString("/track-%1.wav").arg(i))) return false;
+    if (!waitFor([&] { return player.libraryCount() == 11; })) return false;
+    if (!QFile::remove(sub + "/first.wav")) return false;
+    if (!waitFor([&] { return player.libraryCount() == 10; })) return false;
+    if (!QMetaObject::invokeMethod(&player, "watchFolder", Q_ARG(QUrl, QUrl()))) return false;
+    if (!writeWave(sub + "/ignored.wav")) return false;
+    waitFor([] { return false; }, 750);
+    return check(imports == 3 && player.libraryCount() == 10 && player.queueSize() == 2,
+                 "Watcher failed to coalesce, stop, or isolate the queue");
+}
+
 static bool lockedTransport(const QUrl &later)
 {
     Player player;
@@ -517,6 +542,7 @@ int main(int argc, char **argv)
     qputenv("YOUNGLION_RESONANCE_HISTORY", studioHistory.toUtf8());
     if (app.arguments().value(1) == "--tagged") return taggedDetails(data, app.arguments().value(2)) ? 0 : 1;
     if (app.arguments().contains("--details")) return details(data, restored, later) ? 0 : 1;
+    if (app.arguments().contains("--watch")) return watchedLibrary(data) ? 0 : 1;
     if (app.arguments().contains("--locked")) return lockedTransport(later) ? 0 : 1;
     if (app.arguments().contains("--shuffle")) return shuffleQueue(restored) ? 0 : 1;
     if (app.arguments().contains("--transport")) return transport(data, restored) ? 0 : 1;

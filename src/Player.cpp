@@ -229,11 +229,17 @@ QList<QUrl> folderTracks(const QUrl &folder, bool recursive, LibraryImportContro
     const QSet<QString> extensions{"mp3", "flac", "ogg", "oga", "opus", "wav", "wave",
                                    "m4a", "aac", "wma", "aiff", "aif", "alac", "mka", "ac3", "ape", "wv"};
     QSet<QString> seen;
-    QDirIterator files(root, QDir::Files | QDir::Readable | QDir::NoSymLinks,
+    auto filters = QDir::Files | QDir::Readable | QDir::NoSymLinks;
+    if (control && !control->changedFolder.isEmpty()) filters |= QDir::Dirs | QDir::NoDotAndDotDot;
+    QDirIterator files(root, filters,
                        recursive ? QDirIterator::Subdirectories : QDirIterator::NoIteratorFlags);
     while (files.hasNext()) {
         if (control && control->cancelled()) return {};
         const QFileInfo info(files.next());
+        if (filters.testFlag(QDir::Dirs) && info.isDir()) {
+            if (control->directories.size() < 256) control->directories.insert(info.absoluteFilePath());
+            continue;
+        }
         if (!extensions.contains(info.suffix().toLower()))
             continue;
         const QString path = info.canonicalFilePath();
@@ -412,6 +418,20 @@ Player::Player(QObject *parent)
         if (!group.playlist.isEmpty()) restoredPlaylists.insert(group.playlist);
     for (const auto &name : restoredPlaylists) syncQueuedPlaylist(name);
     initializeResonanceDiscovery();
+    m_folderDebounce.setSingleShot(true);
+    m_folderDebounce.setInterval(350);
+    connect(&m_folderWatcher, &QFileSystemWatcher::directoryChanged, this, [this](const QString &path) {
+        if (!m_folderWatcher.directories().contains(path)) return;
+        m_changedFolders.insert(path);
+        m_folderDebounce.start();
+    });
+    connect(&m_folderDebounce, &QTimer::timeout, this, &Player::scanChangedFolder);
+    connect(this, &Player::libraryBusyChanged, this, [this] {
+        if (!m_libraryBusy && !m_changedFolders.isEmpty()) m_folderDebounce.start();
+    });
+    const auto watched = m_settings.value("library/watchRoot").toString();
+    if (!watched.isEmpty() && m_libraryDb.isOpen() && QFileInfo(watched).canonicalFilePath() == watched)
+        watchFolder(QUrl::fromLocalFile(watched));
 }
 
 Player::~Player()
@@ -2009,7 +2029,7 @@ QString writeLibrary(QSqlDatabase &db, const QList<QUrl> &tracks, LibraryImportC
         !younglion::replaceResonancePlaylist(db, tracks, control->resonanceInvalid == 0, control->resonanceMembershipChanged)) {
         db.rollback(); return QStringLiteral("Unable to update the Resonance smart playlist.");
     }
-    if (source != QStringLiteral("manual") && !younglion::reconcileMissingLocal(db,source,seen)) {
+    if (source != QStringLiteral("manual") && !younglion::reconcileMissingLocal(db, source, seen, control ? control->changedFolder : QString())) {
         db.rollback(); return QStringLiteral("Library reconciliation failed.");
     }
     if (control) {
@@ -2336,6 +2356,44 @@ void Player::syncResonanceLibrary()
     }, QStringLiteral("resonance-studio"));
 }
 
+void Player::watchFolder(const QUrl &folder)
+{
+    const QString path = folder.isLocalFile() ? QFileInfo(folder.toLocalFile()).canonicalFilePath() : QString();
+    if (!folder.isEmpty() && (path.isEmpty() || QDir(path).isRoot() || !accessibleFolder(folder))) {
+        playlistError(tr("Choose an accessible local music directory."));
+        return;
+    }
+    m_folderDebounce.stop();
+    m_changedFolders.clear();
+    const auto paths = m_folderWatcher.directories();
+    if (!paths.isEmpty()) m_folderWatcher.removePaths(paths);
+    m_watchRoot = path;
+    m_settings.setValue("library/watchRoot", path);
+    emit watchRootChanged();
+    if (path.isEmpty()) return;
+    m_folderWatcher.addPath(path);
+    m_changedFolders.insert(path);
+    scanChangedFolder();
+}
+
+void Player::scanChangedFolder()
+{
+    if (m_libraryBusy || m_changedFolders.isEmpty()) return;
+    const QString path = *m_changedFolders.cbegin();
+    m_changedFolders.remove(path);
+    // An event can outlive its directory. Never follow a replacement symlink.
+    if (QFileInfo(path).canonicalFilePath() != path || !QFileInfo(path).isDir()) {
+        if (!m_changedFolders.isEmpty()) m_folderDebounce.start();
+        return;
+    }
+    const auto source = QUrl::fromLocalFile(m_watchRoot).toString(QUrl::FullyEncoded);
+    startLibraryImport([path](LibraryImportControl *control) {
+        control->changedFolder = path;
+        control->directories.insert(path);
+        return folderTracks(QUrl::fromLocalFile(path), true, control);
+    }, source);
+}
+
 void Player::scanFolder(const QUrl &folder)
 {
     if (m_libraryBusy)
@@ -2431,6 +2489,16 @@ void Player::startLibraryImport(std::function<QList<QUrl>(LibraryImportControl *
         watcher->deleteLater();
         const bool success = result.error.isEmpty();
         if (success) {
+            if (!control->changedFolder.isEmpty() && QUrl(source).toLocalFile() == m_watchRoot) {
+                const auto existing = m_folderWatcher.directories();
+                int count = int(existing.size());
+                for (const auto &path : control->directories) {
+                    if (count >= 256) break;
+                    if (!existing.contains(path) && m_folderWatcher.addPath(path)) ++count;
+                }
+                if (count >= 256 || !m_folderWatcher.directories().contains(m_watchRoot))
+                    qWarning("Directory watch coverage limited. Use manual scan to refresh.");
+            }
             m_libraryCount = result.count;
             refreshLibraryModel();
             m_error.clear();
