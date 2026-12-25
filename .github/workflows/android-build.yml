@@ -40,6 +40,8 @@ jobs:
         run: |
           javac -d "$RUNNER_TEMP" integrations/android/src/xyz/younglion/musicplayer/GrantQueue.java tests/android/GrantQueueTest.java
           java -cp "$RUNNER_TEMP" xyz.younglion.musicplayer.GrantQueueTest
+          javac -d "$RUNNER_TEMP" integrations/android/src/xyz/younglion/musicplayer/AudioType.java tests/android/AudioTypeTest.java
+          java -cp "$RUNNER_TEMP" xyz.younglion.musicplayer.AudioTypeTest
       - uses: jurplel/install-qt-action@v4
         with:
           version: '6.8.3'

@@ -7,7 +7,14 @@ import android.content.pm.PackageManager;
 import android.os.Build;
 import android.net.Uri;
 import android.os.Bundle;
+import android.database.Cursor;
+import android.provider.OpenableColumns;
+import android.widget.Toast;
 import java.util.ArrayDeque;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import org.qtproject.qt.android.bindings.QtActivity;
 
 public class MusicPlayerActivity extends QtActivity {
@@ -67,6 +74,15 @@ public class MusicPlayerActivity extends QtActivity {
         receiveAudio(intent);
     }
 
+    // Keep slow provider queries off the activity thread and preserve intent order.
+    private static final ThreadPoolExecutor opens = new ThreadPoolExecutor(
+        0, 1, 10, TimeUnit.SECONDS, new ArrayBlockingQueue<>(32));
+
+    private void rejectedAudio() {
+        runOnUiThread(() -> Toast.makeText(getApplicationContext(),
+            "Unable to open this audio file", Toast.LENGTH_SHORT).show());
+    }
+
     private void receiveAudio(Intent intent) {
         if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction()))
             return;
@@ -74,15 +90,32 @@ public class MusicPlayerActivity extends QtActivity {
         if (uri == null || !"content".equals(uri.getScheme()) || uri.getAuthority() == null)
             return;
 
-        String type = intent.getType();
         try {
-            if (type == null)
-                type = getContentResolver().getType(uri);
-        } catch (SecurityException ignored) {
-            return;
+            opens.execute(() -> {
+                try {
+                    resolveAudio(intent, uri);
+                } catch (RuntimeException unavailable) {
+                    rejectedAudio();
+                }
+            });
+        } catch (RejectedExecutionException busy) {
+            rejectedAudio();
         }
-        if (type == null || !type.startsWith("audio/"))
-            return;
+    }
+
+    private void resolveAudio(Intent intent, Uri uri) {
+        String supplied = intent.getType();
+        String resolved = getContentResolver().getType(uri);
+        if (!AudioType.accepts(supplied, resolved, null)) {
+            try (Cursor cursor = getContentResolver().query(uri,
+                    new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+                if (cursor == null || !cursor.moveToFirst() ||
+                        !AudioType.accepts(supplied, resolved, cursor.getString(0))) {
+                    rejectedAudio();
+                    return;
+                }
+            }
+        }
 
         int readGrant = Intent.FLAG_GRANT_READ_URI_PERMISSION;
         int persistableGrant = Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION;
@@ -93,7 +126,7 @@ public class MusicPlayerActivity extends QtActivity {
                 // The provider may still grant enough access for this playback session.
             }
         }
-        enqueueAudio(uri.toString());
+        runOnUiThread(() -> enqueueAudio(uri.toString()));
     }
 
     private static synchronized void enqueueAudio(String uri) {

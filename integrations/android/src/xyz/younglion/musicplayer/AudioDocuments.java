@@ -14,22 +14,11 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 import java.util.ArrayDeque;
 import java.util.HashSet;
-import java.util.Locale;
 import java.util.Set;
-import java.util.Arrays;
 
 /** Enumerate a user-selected SAF tree with one projected query per directory. */
 public final class AudioDocuments {
-    private static final Set<String> EXTENSIONS = new HashSet<>(Arrays.asList(
-        "mp3", "flac", "ogg", "oga", "opus", "wav", "wave", "m4a", "aac", "wma",
-        "aiff", "aif", "alac", "mka", "ac3", "ape", "wv"));
     private AudioDocuments() {}
-
-    private static boolean isAudio(String name, String mime) {
-        if (mime != null && mime.startsWith("audio/")) return true;
-        int dot = name.lastIndexOf('.');
-        return dot >= 0 && EXTENSIONS.contains(name.substring(dot + 1).toLowerCase(Locale.ROOT));
-    }
 
     private static GrantQueue grants;
 
@@ -163,7 +152,7 @@ public final class AudioDocuments {
                         if (id == null || name == null) continue;
                         if (Document.MIME_TYPE_DIR.equals(mime)) {
                             if (recursive && !visited.contains(id)) pending.addLast(id);
-                        } else if (isAudio(name, mime) && files.add(id)) {
+                        } else if (AudioType.accepts(null, mime, name) && files.add(id)) {
                             Uri uri = DocumentsContract.buildDocumentUriUsingTree(tree, id);
                             JSONObject row = new JSONObject();
                             row.put("url", uri.toString());
