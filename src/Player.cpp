@@ -925,6 +925,7 @@ void Player::writePlaybackMetadata()
     connect(watcher, &QFutureWatcher<bool>::finished, this, [this, watcher] {
         m_metadataWriteActive = false;
         if (!watcher->result()) qWarning("Could not cache playback metadata");
+        else if (m_libraryField) refreshLibraryModel();
         watcher->deleteLater();
         if (m_metadataWriteScheduled) writePlaybackMetadata();
     });
@@ -1051,6 +1052,7 @@ void Player::nextMetadataProbe()
     }
     if (!q.next()) {
         m_metadataIndexing = false;
+        if (m_libraryField) refreshLibraryModel();
         emit metadataIndexingChanged();
         return;
     }
@@ -1132,6 +1134,14 @@ void Player::finishMetadataProbe(bool success)
     } else {
         deliverDetails(url, tags);
     }
+}
+
+void Player::setLibraryField(int field)
+{
+    if (field < 0 || field > 2 || field == m_libraryField) return;
+    m_libraryField = field;
+    refreshLibraryModel();
+    emit libraryFieldChanged();
 }
 
 void Player::setLibraryFilter(const QString &query)
@@ -2583,6 +2593,39 @@ void Player::refreshLibraryModel()
 {
     if (!m_libraryDb.isOpen()) return;
     const auto filter = m_libraryFilter;
+    if (m_libraryField) {
+        // Only cached summary fields participate. Exclude stale local tags
+        // after a rescan and never request a decoder from a page callback.
+        const auto field = m_libraryField == 1 ? QStringLiteral("m.artist") : QStringLiteral("m.album");
+        auto from = QStringLiteral(" FROM track_metadata m JOIN tracks t ON t.url=m.url "
+            "LEFT JOIN library_fingerprints f ON f.url=m.url WHERE %1 IS NOT NULL AND %1<>'' "
+            "AND (f.url IS NULL OR (f.size=m.size AND f.modified=m.modified))").arg(field);
+        if (!filter.isEmpty()) from += QStringLiteral(" AND instr(lower(%1),lower(?))>0").arg(field);
+        QSqlQuery count(m_libraryDb);
+        count.prepare(QStringLiteral("SELECT count(*)") + from);
+        if (!filter.isEmpty()) count.addBindValue(filter);
+        if (!count.exec() || !count.next()) {
+            playlistError(tr("Library search failed."));
+            return;
+        }
+        const auto sql = QStringLiteral("SELECT t.url,t.title,%1").arg(field) + from +
+            QStringLiteral(" ORDER BY %1 COLLATE NOCASE,t.url LIMIT ? OFFSET ?").arg(field);
+        m_libraryModel.setSource(count.value(0).toInt(), [this, sql, filter](int first, int limit) {
+            QSqlQuery page(m_libraryDb);
+            page.prepare(sql);
+            if (!filter.isEmpty()) page.addBindValue(filter);
+            page.addBindValue(limit);
+            page.addBindValue(first);
+            QVariantList rows;
+            if (!page.exec()) return rows;
+            while (page.next()) {
+                const auto label = page.value(2).toString() + QStringLiteral(" — ") + page.value(1).toString();
+                rows.append(QVariantMap{{"url", QUrl(page.value(0).toString())}, {"title", label}});
+            }
+            return rows;
+        });
+        return;
+    }
     int count = m_libraryCount;
     bool indexed = m_librarySearchIndexed;
     if (!filter.isEmpty()) {

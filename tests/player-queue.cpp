@@ -938,6 +938,22 @@ int main(int argc, char **argv)
     ok &= check(player.libraryCount() == librarySize &&
                 player.libraryModel()->data(player.libraryModel()->index(librarySize-1,0), TrackListModel::UrlRole).toUrl().isValid(),
                 "Lazy library model count or final page failed");
+    const auto taggedUrl = largeSelection.last().toUrl();
+    QMediaMetaData summary;
+    summary.insert(QMediaMetaData::ContributingArtist, QStringList{"Artist 50%"});
+    summary.insert(QMediaMetaData::AlbumTitle, "Record_2");
+    ok &= check(younglion::storeMetadata(QSqlDatabase::database("music-library"), taggedUrl, summary, 800),
+                "Cannot seed library browse fixture");
+    for (int field : {1, 2}) {
+        player.setProperty("libraryField", field);
+        player.setLibraryFilter(field == 1 ? "artist 50%" : "record_");
+        auto *model = player.libraryModel();
+        ok &= check(model->rowCount() == 1 &&
+                    model->data(model->index(0,0), TrackListModel::UrlRole).toUrl() == taggedUrl &&
+                    model->data(model->index(0,0), TrackListModel::TitleRole).toString().contains(
+                        field == 1 ? "Artist 50%" : "Record_2"), "Cached artist/album browse lost track identity");
+    }
+    player.setProperty("libraryField", 0);
     // Test the fallback regardless of the SQLite build's optional FTS module.
     ok &= check(younglion::librarySearchWhere("abc", false).contains("instr") &&
                 younglion::librarySearchWhere("ab", true).contains("instr"), "Search fallback failed");

@@ -11,7 +11,9 @@ namespace younglion {
 inline bool installMetadata(QSqlDatabase &db)
 {
     QSqlQuery q(db);
-    return q.exec("CREATE TABLE IF NOT EXISTS track_metadata(url TEXT PRIMARY KEY, size INTEGER NOT NULL, modified INTEGER NOT NULL, title TEXT, artist TEXT, album TEXT, duration INTEGER)");
+    return q.exec("CREATE TABLE IF NOT EXISTS track_metadata(url TEXT PRIMARY KEY, size INTEGER NOT NULL, modified INTEGER NOT NULL, title TEXT, artist TEXT, album TEXT, duration INTEGER)") &&
+        q.exec("CREATE INDEX IF NOT EXISTS metadata_artist ON track_metadata(artist COLLATE NOCASE,url)") &&
+        q.exec("CREATE INDEX IF NOT EXISTS metadata_album ON track_metadata(album COLLATE NOCASE,url)");
 }
 inline bool metadataCurrent(const QSqlDatabase &db, const QUrl &url)
 {

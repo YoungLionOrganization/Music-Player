@@ -65,6 +65,7 @@ class Player final : public QObject
     Q_PROPERTY(bool playlistBusy READ playlistBusy NOTIFY playlistBusyChanged)
     Q_PROPERTY(QVariantList library READ library NOTIFY libraryChanged)
     Q_PROPERTY(QString watchRoot READ watchRoot NOTIFY watchRootChanged)
+    Q_PROPERTY(int libraryField READ libraryField WRITE setLibraryField NOTIFY libraryFieldChanged)
     Q_PROPERTY(bool libraryBusy READ libraryBusy NOTIFY libraryBusyChanged)
     Q_PROPERTY(QString resonanceStatus READ resonanceStatus NOTIFY resonanceStatusChanged)
     Q_PROPERTY(bool metadataIndexing READ metadataIndexing NOTIFY metadataIndexingChanged)
@@ -118,6 +119,8 @@ public:
     QAbstractItemModel *selectedPlaylistModel() { return &m_playlistModel; }
     int libraryCount() const { return m_libraryCount; }
     int selectedPlaylistCount() const { return m_playlistModel.rowCount(); }
+    int libraryField() const { return m_libraryField; }
+    void setLibraryField(int field);
     Q_INVOKABLE void setLibraryFilter(const QString &query);
     Q_INVOKABLE void selectPlaylistModel(const QString &name);
     QStringList playlists() const;
@@ -250,6 +253,7 @@ signals:
     void outputsChanged();
     void queueChanged();
     void libraryChanged();
+    void libraryFieldChanged();
     void watchRootChanged();
     void libraryBusyChanged();
     void resonanceStatusChanged();
@@ -368,6 +372,7 @@ private:
     PlaylistStore m_playlistStore;
     QueueTrackModel m_queueModel;
     PagedTrackModel m_playlistModel, m_libraryModel;
+    int m_libraryField = 0;
     QString m_libraryFilter;
     int m_libraryCount = 0;
     bool m_librarySearchIndexed = false;

@@ -69,3 +69,7 @@ The version must be 1. Optional strings include origin, generation, composer, ge
 Choose Add music → Watch a folder to scan and remember one local music root. Stop watching folder removes the subscription and preserves library rows. The existing Scan a folder command remains a one-time import. The watcher tracks up to 256 directories including the root, waits 350 ms for bursts to settle and queues changed subtrees while another import runs. Each subtree uses its original root membership. Reconciliation ignores unrelated subtrees. An inaccessible directory does not authorize deletion.
 
 The application scans the saved root on startup when accessible. Filesystems without directory notifications, changes to file contents without a directory event, or trees exceeding the watch budget may need a manual scan. Symlink replacements are skipped. Watching is independent of Studio and does not modify audio or enqueue new files.
+
+## Library browsing
+
+Tracks searches the original library titles. Artists and Albums browse indexed local or provider summaries in label order and retain each track's URL. Searches in these views treat percent and underscore literally. Play a file or explicitly index local metadata to fill absent summaries. Browsing never requests artwork, lyrics or a decoder. Use the platform Find shortcut to focus library search.

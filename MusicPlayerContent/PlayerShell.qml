@@ -1001,6 +1001,15 @@ Item {
         enabled: shell.expanded && !shell.scenePopupOpen
         onActivated: shell.toggleVisualization()
     }
+    Shortcut {
+        sequences: [StandardKey.Find]
+        enabled: !shell.scenePopupOpen && !shell.expanded
+        onActivated: {
+            shell.switchSection(2)
+            search.forceActiveFocus(Qt.ShortcutFocusReason)
+            search.selectAll()
+        }
+    }
     Shortcut { sequences: [StandardKey.Open]; onActivated: openTracks.open() }
     Shortcut {
         sequence: "Ctrl+Space"
@@ -1479,6 +1488,14 @@ Item {
                         }
                     }
 
+                    TabBar {
+                        visible: shell.browserSection === 2 && !shell.settingsOpen
+                        Layout.fillWidth: true
+                        currentIndex: shell.player.libraryField
+                        TabButton { text: qsTr("Tracks"); onClicked: shell.player.libraryField = 0 }
+                        TabButton { text: qsTr("Artists"); onClicked: shell.player.libraryField = 1 }
+                        TabButton { text: qsTr("Albums"); onClicked: shell.player.libraryField = 2 }
+                    }
                     RowLayout {
                         visible: shell.browserSection === 2 && !shell.settingsOpen
                         Layout.fillWidth: true
@@ -1493,7 +1510,8 @@ Item {
                             }
                             KeyNavigation.up: desktopNav.visible ? libraryTab : addMusic
                             Layout.fillWidth: true
-                            placeholderText: qsTr("Search tracks")
+                            placeholderText: shell.player.libraryField === 1 ? qsTr("Search artists")
+                                : shell.player.libraryField === 2 ? qsTr("Search albums") : qsTr("Search tracks")
                             Accessible.name: qsTr("Search library")
                         }
                         ArtworkButton {
@@ -1760,7 +1778,9 @@ Item {
                                 horizontalAlignment: Text.AlignHCenter
                                 text: shell.browserSection === 1 ? (shell.player.queueGroups.length ? qsTr("Waiting for tracks in linked playlists") : qsTr("Your queue is empty"))
                                     : shell.player.libraryBusy ? qsTr("Scanning music library…")
-                                    : search.text.trim() ? qsTr("No matching tracks") : qsTr("Your library is empty")
+                                    : search.text.trim() ? qsTr("No matching tracks")
+                                    : shell.player.libraryField ? qsTr("No cached tags yet. Play a track or index local metadata.")
+                                    : qsTr("Your library is empty")
                                 font.weight: Font.DemiBold
                                 wrapMode: Text.WordWrap
                             }
