@@ -575,6 +575,27 @@ void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
             });
             return;
         }
+        if (media->source().scheme() == "content" && m_index >= 0 && m_libraryDb.isOpen()) {
+            const auto failed = media->source();
+            if (m_failedSources.contains(failed)) return;
+            m_failedSources.insert(failed);
+            const auto alternate = younglion::alternateSource(m_libraryDb, source(), m_failedSources);
+            if (!alternate.isEmpty()) {
+                // Unwind the decoder error signal before opening another provider.
+                QTimer::singleShot(0, this, [this, failed, alternate, generation=m_entryGeneration] {
+                    if (generation != m_entryGeneration || m_media->source() != failed) return;
+                    ++m_entryGeneration;
+                    m_firstPcm = m_firstPosition = false;
+                    m_media->setSource(alternate);
+                    if (playRequested() && (!m_focusRequired || m_focusGranted)) {
+                        m_watchdog.start();
+                        m_media->play();
+                    }
+                    emit stateChanged();
+                });
+                return;
+            }
+        }
         cancelTransition();
         m_intent = Stopped;
         m_watchdog.stop();
@@ -1940,7 +1961,7 @@ QString writeLibrary(QSqlDatabase &db, const QList<QUrl> &tracks, LibraryImportC
 {
     if (!db.transaction())
         return db.lastError().text();
-    QSqlQuery insert(db), membership(db), fingerprint(db), identityRead(db), identityWrite(db), tags(db);
+    QSqlQuery insert(db), membership(db), fingerprint(db), identityRead(db), identityWrite(db), alias(db), tags(db);
     QSet<QString> seen;
     // Skip writes only for a known local root. Other roots still need their
     // own membership, and Studio and provider titles can change independently.
@@ -1960,6 +1981,7 @@ QString writeLibrary(QSqlDatabase &db, const QList<QUrl> &tracks, LibraryImportC
                       "ON CONFLICT(url) DO UPDATE SET size=excluded.size,modified=excluded.modified,title=excluded.title,artist=excluded.artist,album=excluded.album,duration=excluded.duration "
                       "WHERE size<>excluded.size OR modified<>excluded.modified") ||
         !identityRead.prepare("SELECT i.url FROM library_identities i JOIN tracks t ON t.url=i.url WHERE i.identity=?") ||
+        !alias.prepare("INSERT OR REPLACE INTO library_aliases(uri,identity) VALUES(?,?)") ||
         !identityWrite.prepare("INSERT OR IGNORE INTO library_identities(identity,url) VALUES(?,?)") ||
         !membership.prepare("INSERT OR IGNORE INTO library_sources(url,source) VALUES(?,?)") ||
         !fingerprint.prepare("INSERT INTO library_fingerprints(url,size,modified) VALUES(?,?,?) ON CONFLICT(url) DO UPDATE SET size=excluded.size, modified=excluded.modified WHERE size<>excluded.size OR modified<>excluded.modified") ||
@@ -2010,6 +2032,9 @@ QString writeLibrary(QSqlDatabase &db, const QList<QUrl> &tracks, LibraryImportC
         if (!identity.isEmpty()) {
             identityWrite.bindValue(0,identity);
             identityWrite.bindValue(1,key);
+            alias.bindValue(0, original);
+            alias.bindValue(1, identity);
+            if (!alias.exec()) { db.rollback(); return alias.lastError().text(); }
             if (!identityWrite.exec()) { db.rollback(); return identityWrite.lastError().text(); }
         }
         if (!younglion::bindSource(membership,key,source)) {
@@ -2043,6 +2068,7 @@ QString writeLibrary(QSqlDatabase &db, const QList<QUrl> &tracks, LibraryImportC
     fingerprint.finish();
     identityRead.finish();
     identityWrite.finish();
+    alias.finish();
     if (source == QStringLiteral("resonance-studio") && control &&
         !younglion::replaceResonancePlaylist(db, tracks, control->resonanceInvalid == 0, control->resonanceMembershipChanged)) {
         db.rollback(); return QStringLiteral("Unable to update the Resonance smart playlist.");
@@ -2680,6 +2706,7 @@ void Player::select(int index, bool backward)
     m_firstPcm = m_firstPosition = false;
     if (index < 0) m_intent = Stopped;
     m_index = index;
+    m_failedSources.clear();
     if (m_shuffle) m_order.select(m_ids, entryId(), backward);
     m_resume = -1;
     m_error.clear();
@@ -2786,6 +2813,7 @@ void Player::play()
         // A retry must reopen even when the selected URL hasn't changed.
         ++m_entryGeneration;
         m_error.clear();
+        m_failedSources.clear();
         m_media->setSource({});
         m_media->setSource(m_queue.at(m_index));
     }

@@ -154,7 +154,11 @@ public:
     }
     bool playing() const { return m_media->playbackState() == QMediaPlayer::PlayingState; }
     bool paused() const { return m_intent == Paused; }
-    QUrl source() const { return m_media->source(); }
+    QUrl source() const {
+        // A provider retry changes the decoder URI but retains the logical queue URL.
+        return !m_failedSources.isEmpty() && m_index >= 0 && m_index < m_queue.size()
+            ? m_queue.at(m_index) : m_media->source();
+    }
     int queueSize() const { return int(m_queue.size()); }
     quint64 entryId() const { return m_ids.value(m_index); }
     bool canGoNext() const {
@@ -326,6 +330,7 @@ private:
     Intent m_intent = Stopped;
     bool m_focusRequired = false, m_focusGranted = false, m_interrupted = false;
     qint64 m_focusSerial = 0;
+    QSet<QUrl> m_failedSources;
     int m_entryGeneration = 0;
     bool m_automatic = false;
     bool beginTransition(int index, bool automatic, bool backward = false);

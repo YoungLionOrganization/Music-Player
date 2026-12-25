@@ -8,6 +8,20 @@
 #include <QStringList>
 
 namespace younglion {
+inline QUrl alternateSource(QSqlDatabase db, const QUrl &source, const QSet<QUrl> &tried)
+{
+    QSqlQuery query(db);
+    query.prepare("SELECT uri FROM library_aliases WHERE identity="
+                  "(SELECT identity FROM library_aliases WHERE uri=?) ORDER BY uri");
+    query.addBindValue(source.toString(QUrl::FullyEncoded));
+    if (query.exec()) while (query.next()) {
+        const QUrl candidate(query.value(0).toString(), QUrl::StrictMode);
+        if (candidate.isValid() && candidate.scheme() == "content" && !candidate.authority().isEmpty()
+            && !tried.contains(candidate)) return candidate;
+    }
+    return {};
+}
+
 // Existing entries have unknown provenance; pin them rather than deleting
 // data imported by an older release.
 inline bool installLibrarySources(QSqlDatabase &db)
@@ -19,6 +33,11 @@ inline bool installLibrarySources(QSqlDatabase &db)
         q.exec("CREATE TABLE IF NOT EXISTS library_fingerprints(url TEXT PRIMARY KEY, size INTEGER NOT NULL, modified INTEGER NOT NULL)") &&
         q.exec("CREATE TABLE IF NOT EXISTS library_schema(key TEXT PRIMARY KEY)") &&
         q.exec("CREATE TABLE IF NOT EXISTS library_identities(identity TEXT PRIMARY KEY, url TEXT NOT NULL)") &&
+        q.exec("CREATE TABLE IF NOT EXISTS library_aliases(uri TEXT PRIMARY KEY, identity TEXT NOT NULL)") &&
+        q.exec("CREATE INDEX IF NOT EXISTS aliases_by_identity ON library_aliases(identity,uri)") &&
+        q.exec("INSERT OR IGNORE INTO library_aliases SELECT url,identity FROM library_identities "
+               "WHERE NOT EXISTS (SELECT 1 FROM library_schema WHERE key='aliases-v1')") &&
+        q.exec("INSERT OR IGNORE INTO library_schema VALUES('aliases-v1')") &&
         q.exec("SELECT key FROM library_schema WHERE key='sources-v1'");
     if (ok) {
         const bool migrated = q.next();

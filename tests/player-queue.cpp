@@ -1,5 +1,6 @@
 #include "Player.h"
 #include "LibrarySearch.h"
+#include "LibrarySources.h"
 #include "TrackMetadata.h"
 #include "ArtworkCache.h"
 #include "SessionMetadata.h"
@@ -186,6 +187,20 @@ bool transport(const QTemporaryDir &data, const QUrl &tone)
     Player player;
     bool ok = check(waitFor([&] { return player.position() == 420; }) && !player.playing(),
                     "Restored offset lost while loading");
+    auto db = QSqlDatabase::database("music-library");
+    const QUrl media("content://media/external/audio/media/87");
+    const QUrl document("content://documents/song%3A87");
+    const QUrl unrelated("content://documents/other%3A87");
+    QSqlQuery alias(db);
+    ok &= check(alias.exec("INSERT INTO library_aliases(uri, identity) VALUES "
+                           "('content://media/external/audio/media/87','87'),"
+                           "('content://documents/song%3A87','87'),"
+                           "('content://documents/other%3A87','88')") &&
+                younglion::alternateSource(db, media, {media}) == document &&
+                younglion::alternateSource(db, document, {document}) == media &&
+                younglion::alternateSource(db, media, {media, document}).isEmpty() &&
+                younglion::alternateSource(db, unrelated, {unrelated}).isEmpty(),
+                "Missing, looping or unrelated Android provider fallback");
     player.play();
     ok &= check(waitFor([&] { return player.position() > 500; }), "No playback progress");
     player.pause();
