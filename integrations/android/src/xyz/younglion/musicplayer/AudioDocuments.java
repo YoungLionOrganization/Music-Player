@@ -31,6 +31,26 @@ public final class AudioDocuments {
         return dot >= 0 && EXTENSIONS.contains(name.substring(dot + 1).toLowerCase(Locale.ROOT));
     }
 
+    private static GrantQueue grants;
+
+    public static synchronized void queueRead(Context context, String address) {
+        if (context == null) return;
+        if (grants == null) {
+            final Context app = context.getApplicationContext();
+            grants = new GrantQueue(key -> persistRead(app, key));
+        }
+        try {
+            Uri uri = Uri.parse(address);
+            if (DocumentsContract.isTreeUri(uri))
+                uri = DocumentsContract.buildTreeDocumentUri(uri.getAuthority(),
+                    DocumentsContract.getTreeDocumentId(uri));
+            if (!grants.submit(uri.toString()))
+                Log.w("YoungLion", "Grant queue full. Access may be temporary.");
+        } catch (IllegalArgumentException ignored) {
+            // A malformed permission key must not prevent temporary playback.
+        }
+    }
+
     public static void persistRead(Context context, String address) {
         if (context == null) return;
         try {

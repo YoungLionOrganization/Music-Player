@@ -84,3 +84,7 @@ Open the file through MPRIS with `QT_LOGGING_RULES=younglion.playback.info=true`
 set on the player, pause and resume. On a PulseAudio virtual output, deck A
 returned 47 frames 32 ms after Play and reported position 52 ms at +66 ms.
 The monitor contained nonzero PCM. This control did not reproduce #67.
+
+## MP-02 grant latency (#75)
+
+Run GrantQueueTest with the JDK 17 commands in the Android workflow. It holds the first callback, submits 400 distinct keys twice and verifies insertion order and in-flight deduplication. This measures scheduling behavior only. On hardware compare 1, 100 and 400 SAF selections, shared tree grants and temporary-only access. Check first sound and Pause latency while the provider is busy, verify intentional queue duplicates and retry after restart. The single worker holds at most 512 permission keys. A full queue can leave access temporary and logs a warning without the URI.

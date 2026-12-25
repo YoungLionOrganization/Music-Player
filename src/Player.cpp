@@ -81,7 +81,7 @@ void persistDocument(const QUrl &url)
     const auto context = QNativeInterface::QAndroidApplication::context();
     if (context.isValid())
         QJniObject::callStaticMethod<void>("xyz/younglion/musicplayer/AudioDocuments",
-            "persistRead", "(Landroid/content/Context;Ljava/lang/String;)V",
+            "queueRead", "(Landroid/content/Context;Ljava/lang/String;)V",
             context.object(), QJniObject::fromString(documentKey(url)).object<jstring>());
 }
 
