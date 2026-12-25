@@ -2211,6 +2211,10 @@ void Player::initializeResonanceDiscovery()
             }
         m_resonanceDebounce.start();
     });
+    connect(&m_outputWatcher, &QFileSystemWatcher::directoryChanged, this, [this] {
+        m_resonanceDirty = true;
+        m_resonanceDebounce.start();
+    });
     connect(&m_resonanceWatcher, &QFileSystemWatcher::fileChanged, this, [this] {
         m_resonanceDirty = true;
         m_resonanceDebounce.start();
@@ -2256,6 +2260,8 @@ void Player::syncResonanceLibrary()
         if (!oldPaths.contains(path) && !m_resonanceWatcher.addPath(path))
             qDebug() << "Unable to watch Resonance path:" << path;
     if (manifests.isEmpty()) {
+        const auto folders = m_outputWatcher.directories();
+        if (!folders.isEmpty()) m_outputWatcher.removePaths(folders);
         m_resonanceFingerprints.clear();
         m_resonanceDirty = false;
         setResonanceStatus(tr("Resonance Studio history not found or inaccessible."));
@@ -2276,6 +2282,7 @@ void Player::syncResonanceLibrary()
             QJsonParseError error;
             constexpr qint64 maxHistoryBytes = 16 * 1024 * 1024;
             const auto bytes = file.open(QIODevice::ReadOnly) ? file.read(maxHistoryBytes + 1) : QByteArray();
+            file.close(); // Release the Windows rename lock before parsing records.
             const auto document = bytes.size() <= maxHistoryBytes
                 ? QJsonDocument::fromJson(bytes, &error) : QJsonDocument();
             if (!document.isArray()) {
@@ -2301,7 +2308,15 @@ void Player::syncResonanceLibrary()
                 if (path.isEmpty()) { ++control->resonanceSkipped; continue; }
                 const QFileInfo audio(base.absoluteFilePath(path));
                 static const QSet<QString> extensions{"wav","mp3","flac","ogg","opus","m4a","aac","aiff","aif","wma","alac","mp4"};
-                if (!audio.isFile() || !audio.isReadable() || !extensions.contains(audio.suffix().toLower())) {
+                if (!extensions.contains(audio.suffix().toLower())) {
+                    ++control->resonanceSkipped;
+                    continue;
+                }
+                // Watch published output directories only, never a recursive scan.
+                if (control->outputFolders.size() < 64 && !audio.absoluteDir().isRoot()
+                    && audio.absolutePath() != base.absolutePath() && audio.absoluteDir().exists())
+                    control->outputFolders.insert(audio.absolutePath());
+                if (!audio.isFile() || !audio.isReadable()) {
                     ++control->resonanceSkipped;
                     continue;
                 }
@@ -2421,6 +2436,12 @@ void Player::startLibraryImport(std::function<QList<QUrl>(LibraryImportControl *
             m_error.clear();
             emit libraryChanged();
             if (source == QStringLiteral("resonance-studio")) {
+                const auto old = m_outputWatcher.directories();
+                for (const auto &path : old)
+                    if (!control->outputFolders.contains(path)) m_outputWatcher.removePath(path);
+                for (const auto &path : control->outputFolders)
+                    if (!old.contains(path) && m_outputWatcher.addPath(path))
+                        m_resonanceDirty = true; // Cover changes between enumeration and registration.
                 if (control->resonanceMembershipChanged) syncQueuedPlaylist(m_resonancePlaylistName);
                 if (control->resonanceTitlesChanged) m_queueModel.refreshLabels();
                 if (control->resonanceMembershipChanged || control->resonanceTitlesChanged) emit playlistsChanged();

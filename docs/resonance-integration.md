@@ -54,3 +54,5 @@ a manifest does not grant access to every file referenced by it.
 
 Library playback now queries only the requested track: it selects an existing
 queue entry or appends that single track. It never expands the whole library.
+
+For completed records the reader also watches up to 64 existing output directories outside the manifest folder. An atomic file arrival or removal triggers the same debounced history refresh. A newly registered watch requests one catch-up pass. Only supported files named by eligible records enter the smart playlist. Ordinary playlists remain independent. If a watch is unavailable, use Refresh Studio history after the output becomes accessible.

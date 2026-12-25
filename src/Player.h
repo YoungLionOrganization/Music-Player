@@ -34,6 +34,7 @@ struct LibraryImportControl {
     QHash<QString,QVariantMap> providerTags;
     QHash<QString,QString> resonanceTitles;
     QString collectionError;
+    QSet<QString> outputFolders;
     int resonanceSkipped = 0;
     int resonanceInvalid = 0;
     bool resonanceMembershipChanged = false;
@@ -402,7 +403,7 @@ private:
     bool m_libraryBusy = false;
     std::shared_ptr<LibraryImportControl> m_importControl;
     QTimer m_importProgressTimer;
-    QFileSystemWatcher m_resonanceWatcher;
+    QFileSystemWatcher m_resonanceWatcher, m_outputWatcher;
     QTimer m_resonanceDebounce;
     QStringList m_resonanceCandidates;
     QHash<QString,QPair<qint64,qint64>> m_resonanceFingerprints;

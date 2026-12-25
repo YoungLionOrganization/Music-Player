@@ -954,11 +954,13 @@ int main(int argc, char **argv)
     const auto studioSecond = data.filePath("studio/second.wav");
     if (!writeWave(studioSong) || !writeWave(studioSecond)) return 1;
     auto publish = [&](const QJsonArray &records) {
-        QSaveFile file(studioHistory);
         const auto bytes = QJsonDocument(records).toJson();
-        if (file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.commit()) return true;
-        std::fprintf(stderr, "Cannot publish Studio fixture: %s\n", qPrintable(file.errorString()));
-        return false;
+        // Windows may transiently deny replacement while a reader has the
+        // previous snapshot open. Retry only the atomic publication.
+        return ::waitFor([&] {
+            QSaveFile file(studioHistory);
+            return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.commit();
+        }, 1500);
     };
     const QJsonObject one{{"title","Studio title"},{"path",studioSong}};
     const QJsonObject two{{"title","Second generated song"},{"path",studioSecond}};
@@ -991,6 +993,27 @@ int main(int argc, char **argv)
     manifestCheck.close();
     ok &= check(player.playlistTracks("Studio control") == savedControl,
                 "Studio import modified saved playlist");
+    // A completed publication may precede the atomic move into a separate output folder.
+    const auto output = data.filePath("generated-output");
+    if (!QDir().mkpath(output)) return 1;
+    const auto delayed = output + "/late.wav";
+    const QJsonObject late{{"path",delayed},{"status","completed"},{"title","Delayed title"}};
+    ok &= check(publish(QJsonArray{late,one,two}) && waitFor([&] {
+        return !player.libraryBusy() && player.playlistTracks(smart).value(0).toMap().value("url").toUrl() == studioUrl;
+    }), "Completed history was not processed before output appeared");
+    if (!writeWave(delayed)) return 1;
+    ok &= check(::waitFor([&] {
+        return !player.libraryBusy() && player.playlistTracks(smart).size() == 3;
+    }), "Studio output appeared without a history edit but was not discovered");
+    if (!QFile::remove(delayed)) return 1;
+    ok &= check(::waitFor([&] {
+        return !player.libraryBusy() && player.playlistTracks(smart).size() == 2;
+    }) && player.queue() == snapshot && player.playlistTracks("Studio control") == savedControl,
+                "Disappearing output changed the ordinary queue or playlist");
+    if (!publish(QJsonArray{two,unfinished,one,one})) return 1;
+    ok &= check(waitFor([&] {
+        return !player.libraryBusy() && player.playlistTracks(smart).value(0).toMap().value("url").toUrl() == secondUrl;
+    }), "Studio order did not recover");
     player.clearQueue();
     player.playLibraryTrack(studioUrl);
     ok &= check(player.queueSize() == 1 && player.index() == 0 &&
