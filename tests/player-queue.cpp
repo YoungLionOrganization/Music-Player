@@ -516,7 +516,8 @@ int main(int argc, char **argv)
     qputenv("XDG_DATA_HOME", data.filePath("data").toUtf8());
     QGuiApplication app(argc, argv);
     app.setOrganizationName("YoungLionTest");
-    app.setApplicationName("MusicPlayerQueueTest");
+    // Qt test mode ignores XDG_DATA_HOME. Each invocation needs its own SQLite files.
+    app.setApplicationName("MusicPlayerQueueTest-" + QFileInfo(data.path()).fileName());
     QStandardPaths::setTestModeEnabled(true);
     QSettings::setDefaultFormat(QSettings::IniFormat);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, data.path());
