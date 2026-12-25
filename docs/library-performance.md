@@ -13,14 +13,14 @@ The application preserves existing plugin-facing queue/library snapshots on expl
 
 ## Android discovery and low-power mode
 
-- Add music > Find music on this device asks for audio permission on Android 13+ or legacy read storage permission on older supported Android versions, then queries MediaStore by storage volume on a worker. Permission denial leaves folder and file selection available. MediaStore discovers indexed audio, not every hidden/unindexed file. URI deduplication does not yet identify the same physical file selected via different providers (SAF versus MediaStore).
+- Add music > Find music on this device asks for audio permission on Android 13+ or legacy read storage permission on older supported Android versions, then queries MediaStore by storage volume on a worker. Permission denial leaves folder and file selection available. MediaStore discovers indexed audio, not every hidden/unindexed file. Cross-provider matching uses only an official MediaStore mapping where available. Distinct URIs without such a mapping remain separate. On decoder errors the player tries other stored URIs for that identity once each, retaining the original queue URL. An explicit retry starts a new attempt.
 - Settings > Visualizers > Low-power mode is opt-in and persistent. It unloads live visualizers, displays static artwork, and suspends the player's visual analysis without changing audio output quality.
 
 ## Track information
 
 The queue's Track information action opens one explicit selection. The dialog can stay on that selection while playback moves on. Opening another selection invalidates the previous request. Closing the dialog, stopping, clearing the queue or suspending the app releases the selection. A late result must match both the request generation and local media fingerprint. Provider URLs lack a reliable file fingerprint.
 
-Only an explicit details request reads a matching UTF-8 `.lrc` beside a local audio file (128 KiB maximum, no symlinks). Lyrics display as plain text with any original timestamps. Genre and composer come from Qt when available. The details worker writes a bounded cover to the existing disk cache. The dialog disables the QML image cache and clears its text and image source on dismissal. One worker may finish after cancellation, with only the latest replacement URL waiting. Qt's decoder can retain its own buffers independently.
+Only an explicit details request reads a matching UTF-8 `.lrc` beside a local audio file (128 KiB maximum, no symlinks). The dialog retains the plain lyrics and can follow bounded timed cues for the active selection. Genre and composer come from Qt when available. The details worker writes a bounded cover to the existing disk cache. The dialog disables the QML image cache and clears its text and image source on dismissal. One worker may finish after cancellation, with only the latest replacement URL waiting. Qt's decoder can retain its own buffers independently.
 
 ## Validation
 
@@ -34,7 +34,7 @@ Run device checks on low-end and recent Android hardware using real audio:
 - Cancel a scan before commit and verify preexisting tracks remain unchanged.
 - Compare low-power mode with each live visualizer, including background playback.
 
-Remaining priorities: incremental filesystem reconciliation (including deleted/changed tracks), metadata and artwork caching, cross-provider deduplication, asynchronous index startup/search and playback queue construction, and Android lifecycle/background playback validation. No real-device latency, memory or battery target has yet been verified.
+Hardware latency, memory and battery measurements remain pending. See MANUAL_TESTS.md for the device procedure.
 
 ## MP-02 local folder measurements (6.1, 6.5, 19)
 

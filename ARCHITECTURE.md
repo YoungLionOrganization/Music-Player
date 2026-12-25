@@ -163,6 +163,8 @@ Android media session controls the same Qt engine; foreground service is lifecyc
 
 ### 3.1 Compare provider metadata and system controls
 
+**MP-02 implementation.** The Android session publishes artist, album and a maximum 256 px cover from the current deck. One worker coalesces metadata changes. C++ and Java check the entry generation before publishing. The stored display title is available after a cold start.
+
 **Contract / acceptance:** Real phone/tablet test of content URI title, artist, artwork, duration and lock screen/notification transport, matching active entry.
 
 ### 3.2 Cancel scan while audio decodes
@@ -188,6 +190,8 @@ Android media session controls the same Qt engine; foreground service is lifecyc
 **Issue:** [#46](https://github.com/YoungLionOrganization/Music-Player/issues/46) — Handle Android foreground playback service startup failures. Reproduce on current source before implementing; the original audit may be stale.
 
 ### 3.6 Recover persisted URI grants
+
+**MP-02 implementation.** Persistable grant requests share one bounded worker. Duplicate outstanding keys coalesce. Document providers can limit retained grants independently. See 6.7 for error recovery.
 
 **Contract / acceptance:** Detect revoked/inaccessible URI, offer reselect/relink, preserve playlist identity and report permission denial without retry loop.
 
@@ -230,6 +234,8 @@ Both decks must follow one routing and master-gain policy. Fade/crossfade/mix ar
 **Contract / acceptance:** Test smooth endpoints, attenuation-before-raise order, master volume/headroom for correlated material, cancel/seek/stop and exact final gains; actual waveform capture required for audible claim.
 
 ### 4.4 Implement compatible true gapless playback
+
+**MP-02 implementation.** The Qt 6.8 QMediaPlayer API in this application has no next-source sample scheduling or reliable encoder padding contract. The two decks have independent output clocks. The analysis tap runs after decode and cannot splice the rendered stream. No selected backend exposes a verified sample-exact mode through this interface. With overlap off, use ordinary end-of-media advancement. With overlap on, retain the local dual-deck transition and single-source fallback. A shared PCM sink would need a separate timing, focus, routing and codec qualification before advertising seamless output.
 
 **Contract / acceptance:** Evaluate native gapless support or shared PCM pipeline for compatible local tracks, encoder delay/padding and exact sample boundary; retain fallback and distinguish crossfade.
 
@@ -319,6 +325,8 @@ Coalesce duration and decoder tags into one lightweight worker write plus one pe
 
 ### 6.3 Monitor registered roots incrementally
 
+**MP-02 implementation.** The user may subscribe to one desktop root. Watch at most 256 directories, debounce bursts for 350 ms and reconcile changed subtrees only against the registered source. Preserve membership outside the subtree and on cancelled or inaccessible scans.
+
 **Contract / acceptance:** Persist authorized local roots and debounce changes; bounded watcher/poll fallback where needed, inaccessible subtree retained, no recursive polling by default.
 
 **Issue:** [#14](https://github.com/YoungLionOrganization/Music-Player/issues/14) — Monitor registered music folders for incremental changes. Reproduce on current source before implementing; the original audit may be stale.
@@ -335,9 +343,13 @@ Coalesce duration and decoder tags into one lightweight worker write plus one pe
 
 ### 6.6 Qualify MediaStore and SAF import
 
+**MP-02 implementation.** Explicit Android content opens consult resolver MIME and display name on a bounded serial worker. The same audio type and extension rules apply to tree scans. Only audio/* and application/ogg are advertised for VIEW.
+
 **Contract / acceptance:** Use worker query by volume and explicit SAF roots, permission denial fallback, nested SD-card folders, indexed vs hidden files; no claim of all-device scan.
 
 ### 6.7 Improve cross-provider deduplication
+
+**MP-02 implementation.** SQLite retains the original logical URL and verified URI alternatives by exact provider identity. Decoder failure queues another untried alternative after unwinding the signal. A generation and source guard prevents a late retry from changing another selection.
 
 **Contract / acceptance:** Exact official MediaStore identity only where available; avoid fuzzy title/filename dedup, migrate existing duplicates with review, retain permission failover.
 
@@ -364,6 +376,8 @@ Versioned SQLite metadata, bounded extraction and caches. Missing metadata uses 
 **Issue:** [#11](https://github.com/YoungLionOrganization/Music-Player/issues/11) — Extract and persist rich music library metadata. Reproduce on current source before implementing; the original audit may be stale.
 
 ### 7.2 Qualify paged library model
+
+**MP-02 implementation.** Tracks search uses title. Artist and album views page through cached summaries. Browsing requests neither decoding nor rich fields. The platform Find shortcut targets the library filter.
 
 **Contract / acceptance:** Current 128-row pages and 16-page cache in docs; test 100k synthetic rows, stable selection/search/order, deep offset/count latency and no unbounded built-in snapshots.
 
@@ -459,6 +473,8 @@ Independent apps share a read-only local completed history contract. No Studio p
 
 ### 9.4 Qualify watcher and import coalescing
 
+**MP-02 implementation.** In addition to the history watch, observe up to 64 distinct existing external output directories named by completed records. Recheck after registration to catch concurrent publication. Rebuild smart membership from valid history, preserving the separate user queue and ordinary playlists.
+
 **Contract / acceptance:** Atomic file replacement re-arms watch, nearest parent discovery, concurrent import deferred, activation/explicit refresh and no polling loop.
 
 ### 9.5 Preserve smart playlist identity and membership
@@ -496,6 +512,8 @@ Analysis consumes decoded PCM, not fake motion or post-volume loudness. Playback
 **Issue:** [#20](https://github.com/YoungLionOrganization/Music-Player/issues/20) — Suspend unnecessary audio analysis when visualizers are inactive. Reproduce on current source before implementing; the original audit may be stale.
 
 ### 10.3 Reuse per-buffer allocations
+
+**MP-02 implementation.** Reuse PCM conversion scratch across active callbacks and clear it when inactive. Display publication backs off after three expensive frames and recovers after thirty cheap frames. See docs/visualizer-first-ux.md for thresholds. Sampling continues independently of the display cadence.
 
 **Contract / acceptance:** Bound scratch/ring buffers and cached windows, avoid per-buffer QVariant conversions; publish only selected frame, retain legacy API compatibility.
 
@@ -1142,6 +1160,8 @@ Stabilize v0.3.x direction before expanded features. Future versions are proposa
 The local details worker accepts bounded LRC and versioned private companions per [the field contract](docs/library-performance.md). The dialog follows existing position signals, renders plain text and releases timed cues on close. This is independent of any Studio history schema.
 
 ### 24.7 Receive Studio published metadata through the local integration
+
+**MP-02 implementation.** Current Studio history supplies completed paths, provenance and titles. Read public generation credits and lyrics from explicit local companions on demand. Do not interpret private draft or inference fields as published metadata. See docs/resonance-integration.md for the compatibility boundary.
 
 **Contract / acceptance:** Match [Studio metadata architecture 24](https://github.com/YoungLionOrganization/Resonance-Studio/blob/main/ARCHITECTURE.md#240-published-track-metadata-and-lyrics). Keep same-device watcher, local path read-only history and smart playlist behavior (9.1–9.8). Read optional versioned public/published metadata projection after successful atomic commit; older records keep title and native file probe fallback. Only explicit completed-track projection, no wholesale project/archive import. Map approved title, artist/album/genre, BPM/key/signature, published lyric text, cover and optional technical/attribution fields; distinguish generated/request-derived info from confirmed audio facts, no arbitrary exposure of snapshot prompt, raw lyrics input, seed, model settings, private paths or diagnostics. Read-only ingestion neither launches Studio nor copies source audio; validate local art/sidecar grants and resolve missing data gracefully. Same-device changes to published metadata alone update selected track/detail and any authorized Local Link subscriber via 24.10; invalid or missing history must not clear previously valid information.
 
