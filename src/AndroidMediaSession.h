@@ -17,6 +17,8 @@ public:
 private:
     void publish(bool force = false);
     void schedulePublish();
+    void refreshDetails();
+    bool m_detailsDirty = true, m_loadingDetails = false;
 
     Player &m_player;
     QElapsedTimer m_lastUpdate;

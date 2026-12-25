@@ -563,6 +563,7 @@ void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
     connect(media,&QMediaPlayer::metaDataChanged,this,[this,media] {
         if (media==m_media && !m_transitionGuard) {
             if (playing()) queuePlaybackMetadata();
+            emit activeTagsChanged();
             emit stateChanged();
         }
     });
@@ -895,7 +896,14 @@ QString Player::title() const
     const auto studioTitle = resonanceTitle(m_media->source());
     if (!studioTitle.isEmpty()) return studioTitle;
     const auto metadata = m_media->metaData().stringValue(QMediaMetaData::Title);
-    return metadata.isEmpty() ? labelFor(m_media->source()) : metadata;
+    if (!metadata.isEmpty()) return metadata;
+    if (source().scheme() == "content" && m_libraryDb.isOpen()) {
+        QSqlQuery q(m_libraryDb);
+        q.prepare("SELECT title FROM tracks WHERE url=?");
+        q.addBindValue(source().toString(QUrl::FullyEncoded));
+        if (q.exec() && q.next() && !q.value(0).toString().isEmpty()) return q.value(0).toString();
+    }
+    return labelFor(source());
 }
 
 void Player::queuePlaybackMetadata()

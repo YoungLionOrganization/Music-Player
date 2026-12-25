@@ -2,6 +2,7 @@
 #include "LibrarySearch.h"
 #include "TrackMetadata.h"
 #include "ArtworkCache.h"
+#include "SessionMetadata.h"
 
 #include <QCoreApplication>
 #include <QAudioDevice>
@@ -92,6 +93,15 @@ bool taggedDetails(const QTemporaryDir &data, const QString &ffmpeg)
     player.requestTrackMetadata(url);
     if (!waitFor([&] { return !fields.isEmpty(); })) return false;
     const auto artwork = player.trackArtwork(url);
+    QMediaMetaData tags;
+    tags.insert(QMediaMetaData::ContributingArtist, QStringList{"Performer"});
+    tags.insert(QMediaMetaData::ThumbnailImage, QImage(artwork.toLocalFile()));
+    const auto session = younglion::sessionMetadata(tags, {{"album","Collection"}});
+    const auto empty = younglion::sessionMetadata({}, {});
+    if (!check(session.artist == "Performer" && session.album == "Collection" &&
+               !session.artwork.isNull() && session.artwork.width() <= 256 &&
+               session.artwork.format() == QImage::Format_ARGB32 && empty.artwork.isNull() &&
+               empty.artist.isEmpty() && empty.album.isEmpty(), "Missing or stale session metadata")) return false;
     const QImage image(artwork.toLocalFile());
     player.closeTrackDetails();
     if (fields.value("trackNumber").toInt() != 3 || fields.value("codec").toString().isEmpty())

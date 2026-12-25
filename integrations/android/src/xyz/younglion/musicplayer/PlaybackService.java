@@ -19,6 +19,7 @@ import android.media.session.PlaybackState;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
+import android.graphics.Bitmap;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
@@ -60,6 +61,20 @@ public final class PlaybackService extends Service {
         MAIN.post(() -> {
             if (controller != null)
                 controller.update(title, state, position, duration, hasTrack, seekable, previous, next, request, generation);
+        });
+    }
+
+    public static void updateDetails(int generation, String artist, String album, int[] pixels,
+                                     int width, int height) {
+        MAIN.post(() -> {
+            Controller target = controller;
+            if (target == null || !target.present || target.entryGeneration != generation) return;
+            target.artist = artist;
+            target.album = album;
+            target.cover = pixels == null ? null :
+                Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888);
+            target.publishMetadata();
+            if (!target.startPending) target.updateNotification();
         });
     }
 
@@ -162,7 +177,8 @@ public final class PlaybackService extends Service {
         boolean present;
         boolean startPending;
         boolean startAttempted;
-        String title = "";
+        String title = "", artist = "", album = "";
+        Bitmap cover;
         long duration;
         int state = PlaybackState.STATE_STOPPED;
         boolean previous;
@@ -207,6 +223,11 @@ public final class PlaybackService extends Service {
                     boolean seekable, boolean previous, boolean next, long request, int generation) {
             if (this.request != request) abandonAudioFocus();
             this.request = request;
+            boolean changedEntry = entryGeneration != generation;
+            if (changedEntry) {
+                artist = album = "";
+                cover = null;
+            }
             entryGeneration = generation;
             if (!hasTrack) {
                 if (present)
@@ -218,7 +239,7 @@ public final class PlaybackService extends Service {
             if (!playing && !present)
                 return;
 
-            boolean metadataChanged = !present || !this.title.equals(title) || this.duration != duration;
+            boolean metadataChanged = changedEntry || !present || !this.title.equals(title) || this.duration != duration;
             boolean notificationChanged = metadataChanged || this.state != state
                 || this.previous != previous || this.next != next;
             this.title = title;
@@ -228,14 +249,7 @@ public final class PlaybackService extends Service {
             this.next = next;
             present = true;
 
-            if (metadataChanged) {
-                MediaMetadata.Builder metadata = new MediaMetadata.Builder()
-                    .putString(MediaMetadata.METADATA_KEY_TITLE, title)
-                    .putString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE, title);
-                if (duration > 0)
-                    metadata.putLong(MediaMetadata.METADATA_KEY_DURATION, duration);
-                session.setMetadata(metadata.build());
-            }
+            if (metadataChanged) publishMetadata();
 
             long actions = PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE
                 | PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_STOP;
@@ -258,6 +272,17 @@ public final class PlaybackService extends Service {
                 updateNotification();
             updateAudioFocus();
             updatePlaybackResources();
+        }
+
+        void publishMetadata() {
+            MediaMetadata.Builder metadata = new MediaMetadata.Builder()
+                .putString(MediaMetadata.METADATA_KEY_TITLE, title)
+                .putString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE, title)
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
+                .putString(MediaMetadata.METADATA_KEY_ALBUM, album);
+            if (duration > 0) metadata.putLong(MediaMetadata.METADATA_KEY_DURATION, duration);
+            if (cover != null) metadata.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, cover);
+            session.setMetadata(metadata.build());
         }
 
         private void updatePlaybackResources() {
@@ -387,6 +412,8 @@ public final class PlaybackService extends Service {
             boolean playing = request != 0;
             builder.setSmallIcon(R.drawable.ic_music_player)
                 .setContentTitle(title)
+                .setContentText(artist)
+                .setLargeIcon(cover)
                 .setContentIntent(openPlayer)
                 .setCategory(Notification.CATEGORY_TRANSPORT)
                 .setOngoing(playing)
@@ -420,6 +447,9 @@ public final class PlaybackService extends Service {
             startAttempted = false;
             abandonAudioFocus();
             session.setActive(false);
+            session.setMetadata(null);
+            cover = null;
+            artist = album = "";
             if (instance != null) {
                 if (instance.foreground)
                     instance.leaveForeground(true);

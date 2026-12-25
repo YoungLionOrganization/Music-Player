@@ -6,6 +6,7 @@
 #include <QMediaDevices>
 #include <QElapsedTimer>
 #include <QMediaPlayer>
+#include <QMediaMetaData>
 #include <QSettings>
 #include <QTimer>
 #include <QFileSystemWatcher>
@@ -135,6 +136,7 @@ public:
     bool libraryImportCancelable() const;
     Q_INVOKABLE void cancelLibraryImport();
     QString title() const;
+    QMediaMetaData activeTags() const { return m_media->metaData(); }
     QString error() const { return m_error; }
     int index() const { return m_index; }
     bool playRequested() const { return m_intent == Playing; }
@@ -250,6 +252,7 @@ public:
     void save();
 
 signals:
+    void activeTagsChanged();
     void outputsChanged();
     void queueChanged();
     void libraryChanged();
