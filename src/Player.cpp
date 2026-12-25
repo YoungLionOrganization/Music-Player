@@ -2895,8 +2895,13 @@ void Player::setVisualizationActive(bool active)
     if (m_visualizationActive == active)
         return;
     m_visualizationActive = active;
-    if (!active)
+    if (!active) {
+        m_monoScratch = {};
+        m_analysisScratch = {};
+        m_rightScratch = {};
+        m_displayBudget = {};
         clearAnalysis();
+    }
     emit visualizationActiveChanged();
 }
 
@@ -2948,17 +2953,14 @@ void Player::analyze(const QAudioBuffer &buffer)
     const int channels = format.channelCount();
     const int bytes = format.bytesPerSample();
     const auto *samples = buffer.constData<char>();
-    QVector<float> mono(frames);
+    auto &mono = m_monoScratch;
+    mono.resize(frames);
     for (int frame = 0; frame < frames; ++frame) {
         float sum = 0;
         for (int channel = 0; channel < channels; ++channel)
             sum += format.normalizedSampleValue(samples + (qsizetype(frame) * channels + channel) * bytes);
         mono[frame] = sum / channels;
     }
-
-    m_waveform.clear();
-    for (int i = 0; i < 96; ++i)
-        m_waveform.append(mono.at(i * (frames - 1) / 95));
 
     // Keep collecting PCM at decoder cadence, but avoid a temporary
     // downmix buffer and duplicate decoding of the first spectrum samples.
@@ -2995,8 +2997,8 @@ void Player::analyze(const QAudioBuffer &buffer)
             m_spectrogramSequence = 0;
             ++m_analysisGeneration;
         }
-        QVector<float> analysisMono(m_liveAnalysisMode == 1 ? analysisCount : 0);
-        QVector<float> left(m_liveAnalysisMode == 2 ? analysisCount : 0), right(left.size());
+        m_analysisScratch.resize(analysisCount);
+        if (m_liveAnalysisMode == 2) m_rightScratch.resize(analysisCount);
         int leftIndex = format.channelOffset(QAudioFormat::FrontLeft);
         int rightIndex = format.channelOffset(QAudioFormat::FrontRight);
         if (leftIndex < 0 || rightIndex < 0 || leftIndex >= channels || rightIndex >= channels) {
@@ -3010,15 +3012,15 @@ void Player::analyze(const QAudioBuffer &buffer)
                 float sum = 0;
                 for (int channel = 0; channel < channels; ++channel)
                     sum += format.normalizedSampleValue(frame + qsizetype(channel) * bytes);
-                analysisMono[i] = sum / channels;
+                m_analysisScratch[i] = sum / channels;
             } else {
-                left[i] = format.normalizedSampleValue(frame + qsizetype(leftIndex) * bytes);
-                right[i] = format.normalizedSampleValue(frame + qsizetype(rightIndex) * bytes);
+                m_analysisScratch[i] = format.normalizedSampleValue(frame + qsizetype(leftIndex) * bytes);
+                m_rightScratch[i] = format.normalizedSampleValue(frame + qsizetype(rightIndex) * bytes);
             }
         }
         if (m_liveAnalysisMode == 1) {
             QVariantList rows;
-            m_spectrogram.append(analysisMono.constData(), analysisCount, rate, [&](const younglion::Spectrogram::Row &row) {
+            m_spectrogram.append(m_analysisScratch.constData(), analysisCount, rate, [&](const younglion::Spectrogram::Row &row) {
                 QVariantList values;
                 values.reserve(younglion::Spectrogram::bandCount);
                 for (float db : row)
@@ -3030,8 +3032,8 @@ void Player::analyze(const QAudioBuffer &buffer)
                                  {"maximumHz", m_spectrogram.maxFrequency()}, {"interval", m_spectrogram.interval()}};
         } else {
             const int stereoCount = qMin(analysisCount, qMax(2, rate / 25));
-            const auto stereo = younglion::StereoScope::from(left.constData() + analysisCount - stereoCount,
-                right.constData() + analysisCount - stereoCount, stereoCount);
+            const auto stereo = younglion::StereoScope::from(m_analysisScratch.constData() + analysisCount - stereoCount,
+                m_rightScratch.constData() + analysisCount - stereoCount, stereoCount);
             QVariantList sides, mids;
             sides.reserve(qsizetype(stereo.points.size()));
             mids.reserve(qsizetype(stereo.points.size()));
@@ -3054,8 +3056,14 @@ void Player::analyze(const QAudioBuffer &buffer)
 #else
     constexpr int publishInterval = 33;
 #endif
-    const bool publishFrame = !m_scopePublishClock.isValid() || m_scopePublishClock.elapsed() >= publishInterval;
+    const bool publishFrame = !m_scopePublishClock.isValid() || m_scopePublishClock.elapsed() >= m_displayBudget.interval(publishInterval);
+    QElapsedTimer cost;
     if (publishFrame) {
+        cost.start();
+        m_waveform.clear();
+        m_waveform.reserve(96);
+        for (int i = 0; i < 96; ++i)
+            m_waveform.append(mono.at(i * (frames - 1) / 95));
         m_scope.frame(m_scopeScratch);
         const auto &scope = m_scopeScratch;
         QVariantList lower, upper, trace;
@@ -3109,5 +3117,6 @@ void Player::analyze(const QAudioBuffer &buffer)
         const double power = previous * previous + older * older - coefficient * previous * older;
         m_spectrum.append(qBound(0.0, std::sqrt(qMax(0.0, power)) * 8 / frames, 1.0));
     }
+    m_displayBudget.observe(cost.nsecsElapsed() / 1000);
     emit audioChanged();
 }

@@ -8,6 +8,28 @@
 
 namespace younglion {
 
+// Adapt only display publication. PCM collection and spectrogram timing
+// are independent of rendering load. Recover more slowly than we back off.
+class DisplayBudget {
+public:
+    void observe(long long microseconds)
+    {
+        expensive = microseconds >= 4000 ? expensive + 1 : 0;
+        cheap = microseconds < 2000 ? cheap + 1 : 0;
+        if (expensive >= 3) {
+            factor = std::min(3, factor + 1);
+            expensive = 0;
+        } else if (cheap >= 30) {
+            factor = std::max(1, factor - 1);
+            cheap = 0;
+        }
+    }
+    int interval(int base) const { return base * factor; }
+
+private:
+    int factor = 1, expensive = 0, cheap = 0;
+};
+
 // Independent analysis for the spectrogram and stereo phase display.
 // Keep existing plugin waveform/spectrum contracts intact.
 class Spectrogram

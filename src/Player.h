@@ -385,6 +385,8 @@ private:
     younglion::WaveformScope m_scope;
     younglion::WaveformScope::Frame m_scopeScratch;
     QElapsedTimer m_scopePublishClock;
+    younglion::DisplayBudget m_displayBudget;
+    QVector<float> m_monoScratch, m_analysisScratch, m_rightScratch;
     qint64 m_scopeSequence = 0;
     int m_scopeChannels = 0, m_scopeRate = 0;
     int m_spectrumWindowSize = 0, m_spectrumRate = 0;

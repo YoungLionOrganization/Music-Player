@@ -12,6 +12,14 @@ int main()
         if (!result) { std::cerr << message << '\n'; ok = false; }
     };
     constexpr double pi = 3.14159265358979323846;
+    younglion::DisplayBudget budget;
+    budget.observe(9000);
+    check(budget.interval(33) == 33, "One expensive frame reduced quality");
+    for (int i = 0; i < 12; ++i) budget.observe(9000);
+    check(budget.interval(33) == 99 && budget.interval(50) == 150,
+          "Sustained overload did not bound visual publication");
+    for (int i = 0; i < 65; ++i) budget.observe(500);
+    check(budget.interval(33) == 33, "Visual publication did not recover");
     Spectrogram fft;
     for (int rate : {22050, 44100, 48000, 96000}) {
         fft.reset();

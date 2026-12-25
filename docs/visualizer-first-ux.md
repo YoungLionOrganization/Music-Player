@@ -30,3 +30,7 @@ The integrating engineer owns shell integration and focused commits. The theme a
 - Linux desktop with Qt: checked both themes, focus versus selection, Escape and Enter, the queue toggle, settings return, repeat launch, bundled radial visualization, removed and broken effect fallback, and the six target dimensions. Tested TV-style directional and Select input with synthetic keys. The final desktop build passed both repository tests.
 - Android phone emulator: installed the x86_64 debug APK. Opened an untagged WAV with the native picker, confirmed playback and its provider filename, switched to Waveform, and checked the two-step Back behavior in full screen. Switched to the queue, rotated into landscape, and confirmed the selected section and track remained visible. Confirmed the compact track button returns to the stage.
 - Physical phone, tablet and TV testing remains open. The emulator and synthetic remote input cover the interaction paths described above.
+
+## Decoded display workload
+
+Player keeps collecting the scope and waterfall from decoded PCM. Waveform and spectrum publication share a 33 ms desktop or 50 ms Android base interval. Three consecutive publications costing at least 4 ms increase the interval by one step, up to three times the base. Thirty consecutive publications under 2 ms restore a step. This measures CPU preparation only. It does not estimate GPU frame time. Low-power or inactive analysis clears scratch storage and resets the budget.
