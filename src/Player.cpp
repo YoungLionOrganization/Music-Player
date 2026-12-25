@@ -980,7 +980,10 @@ QVariantMap Player::trackMetadata(const QUrl &url) const
 {
     auto metadata = younglion::cachedMetadata(m_libraryDb,url);
     const auto studioTitle = resonanceTitle(url);
-    if (!studioTitle.isEmpty()) metadata.insert("title", studioTitle);
+    if (!studioTitle.isEmpty()) {
+        metadata.insert("title", studioTitle);
+        metadata.insert("origin", QStringLiteral("YoungLion Resonance Studio"));
+    }
     return metadata;
 }
 

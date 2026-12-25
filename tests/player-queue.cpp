@@ -1030,7 +1030,8 @@ int main(int argc, char **argv)
             return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.commit();
         }, 1500);
     };
-    const QJsonObject one{{"title","Studio title"},{"path",studioSong}};
+    const QJsonObject one{{"title","Studio title"},{"path",studioSong},
+                          {"project",QJsonObject{{"prompt","private draft"}}}};
     const QJsonObject two{{"title","Second generated song"},{"path",studioSecond}};
     const auto studioUrl = QUrl::fromLocalFile(QFileInfo(studioSong).canonicalFilePath());
     const auto secondUrl = QUrl::fromLocalFile(QFileInfo(studioSecond).canonicalFilePath());
@@ -1043,6 +1044,10 @@ int main(int argc, char **argv)
     ok &= check(publish(QJsonArray{one}) && waitFor([&] {
         return !player.libraryBusy() && player.trackMetadata(studioUrl).value("title").toString() == "Studio title";
     }), "First Studio history was not discovered");
+    const auto published = player.trackMetadata(studioUrl);
+    ok &= check(published.value("origin").toString() == "YoungLion Resonance Studio" &&
+                !QJsonDocument::fromVariant(published).toJson().contains("private draft") &&
+                !player.trackMetadata(later).contains("origin"), "Incorrect Studio provenance or private snapshot leakage");
     ok &= check(publish(QJsonArray{two,unfinished,one,one}) && waitFor([&] {
         return !player.libraryBusy() && player.trackMetadata(secondUrl).value("title").toString() == "Second generated song";
     }), "Atomic Studio history replacement was not detected");
