@@ -2310,7 +2310,7 @@ Item {
                                     CheckBox {
                                         id: includeAudio
                                         visible: linkPanel.chosen.length > 0
-                                        text: qsTr("Include untagged WAV audio")
+                                        text: qsTr("Include audio as tag-free WAV")
                                     }
                                     Flow {
                                         Layout.fillWidth: true

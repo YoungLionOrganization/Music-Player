@@ -81,7 +81,7 @@ endif()
 if(NOT IOS)
     target_sources(MusicPlayerApp PRIVATE
         LinkController.cpp LinkController.h LinkDiscovery.cpp LinkSession.cpp LinkSession.h
-        LinkIdentity.cpp LinkMedia.cpp LinkExchange.cpp LinkExchange.h)
+        LinkIdentity.cpp LinkMedia.cpp LinkExport.cpp LinkExchange.cpp LinkExchange.h)
     target_compile_definitions(MusicPlayerApp PRIVATE MUSICPLAYER_LINK)
     if(WIN32)
         target_link_libraries(MusicPlayerApp PRIVATE crypt32)

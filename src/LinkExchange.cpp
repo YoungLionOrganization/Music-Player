@@ -1,4 +1,5 @@
 #include "LinkExchange.h"
+#include "LinkExport.h"
 #include "PlaylistStore.h"
 #include "LibrarySources.h"
 #include <QJsonDocument>
@@ -243,6 +244,7 @@ void LinkExchange::prepare(const QString &name,const QVariantList &tracks,bool a
         if (!approvedFiles->isValid()) return reject(tr("No private staging space"));
     }
     QJsonArray entries;
+    QHash<QString,MediaId> prepared;
     qint64 total = 0;
     for (const auto &row : tracks) {
         const auto item = row.toMap();
@@ -254,6 +256,13 @@ void LinkExchange::prepare(const QString &name,const QVariantList &tracks,bool a
         const auto occurrence = old[key].isEmpty() ? uuid() : old[key].takeFirst();
         QJsonObject entry{{"title",title},{"occurrence",occurrence}};
         if (audio) {
+            if (prepared.contains(key)) {
+                const auto media = prepared.value(key);
+                entry.insert("hash",media.hash);
+                entry.insert("size",media.size);
+                entries.append(entry);
+                continue;
+            }
             auto path = url.toLocalFile();
 #ifdef Q_OS_ANDROID
             // Qt's content file engine uses the app's current SAF/MediaStore
@@ -277,17 +286,25 @@ void LinkExchange::prepare(const QString &name,const QVariantList &tracks,bool a
                 staged.close();
             }
 #endif
-            const auto media = describe(path);
-            if (!media.valid()) return reject(tr("Only verified untagged PCM WAV audio can be shared"));
+            auto media = describe(path);
+            const auto clean = approvedFiles->filePath(uuid()+".wav");
+            if (!media.valid()) {
+                if (!exportWave(path,clean,budget-total)) return reject(tr("Cannot create a safe audio-only copy"));
+                path=clean;
+                media=describe(path);
+                if (!media.valid()) return reject(tr("Audio export verification failed"));
+            }
+            prepared.insert(key,media);
             if (!sources.contains(media.hash)) {
                 total += media.size;
                 // Never reopen a user-selected path on a peer request. Verify the
                 // private snapshot independently before publishing its digest.
                 const auto snapshot = approvedFiles->filePath(media.hash);
-                if (total > budget || !QFile::copy(path,snapshot) || describe(snapshot).hash != media.hash)
+                if (total > budget || !(path==clean ? QFile::rename(path,snapshot) : QFile::copy(path,snapshot))
+                    || describe(snapshot).hash != media.hash)
                     return reject(tr("Audio changed or exceeds the staging limit"));
                 sources.insert(media.hash,snapshot);
-            }
+            } else if (path==clean) QFile::remove(clean);
             entry.insert("hash",media.hash);
             entry.insert("size",media.size);
         }
