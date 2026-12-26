@@ -14,6 +14,7 @@ public:
     ~LinkExchange() override;
     bool open();
     void share(const QString &name, const QVariantList &tracks, bool audio);
+    void publishStudio(const QString &name, bool audio);
     void publishPlaylist(const QString &name, bool audio);
     void refresh();
     QVariantList links() const;

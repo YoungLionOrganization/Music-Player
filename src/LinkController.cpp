@@ -224,7 +224,8 @@ public:
                 exchange.approve(audio);
             } else if (action=="link") {
                 status(tr("Publishing playlist"));
-                exchange.publishPlaylist(name,audio);
+                if (args.value("studio").toBool()) exchange.publishStudio(name,audio);
+                else exchange.publishPlaylist(name,audio);
             } else if (action=="copy") {
                 status(tr("Preparing copy"));
                 exchange.share(name,args.value("tracks").toList(),audio);

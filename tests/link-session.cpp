@@ -15,6 +15,7 @@ using namespace younglion::link;
 int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
+    const bool studio = app.arguments().contains("--studio");
     if (app.arguments().value(1) == "--offline") {
         PlaylistStore store;
         if (!store.open(app.arguments().at(2)+"/playlists.sqlite", {}, {}, {})) return 11;
@@ -22,8 +23,8 @@ int main(int argc, char **argv)
         const bool linked = app.arguments().contains("--link");
         if (linked && (store.rename("Offline test","Changed") ||
                        store.removeTrack("Offline test",0) || store.remove("Offline test"))) return 27;
-        if (rows.size()!=(linked ? 3 : 1)) return 12;
-        if (linked && (rows.first().toMap().value("url")!=rows.last().toMap().value("url") ||
+        if (rows.size()!=(studio ? 2 : linked ? 3 : 1)) return 12;
+        if (linked && !studio && (rows.first().toMap().value("url")!=rows.last().toMap().value("url") ||
             rows.at(1).toMap().value("url")==rows.first().toMap().value("url"))) return 20;
         const auto url = rows.first().toMap().value("url").toUrl();
         if (describe(url.toLocalFile()).hash != app.arguments().at(3)) return 13;
@@ -65,6 +66,24 @@ int main(int argc, char **argv)
     LinkExchange exchange(session, temp.path());
     if (!exchange.open()) return 15;
     exchange.allowReceiving(!client);
+    auto complete = [&](const QString &path) {
+        auto db=QSqlDatabase::database("studio-fixture",false);
+        if (!db.isValid()) {
+            db=QSqlDatabase::addDatabase("QSQLITE","studio-fixture");
+            db.setDatabaseName(temp.filePath("library.sqlite"));
+            if (!db.open()) return false;
+        }
+        if (!db.transaction()) return false;
+        QSqlQuery q(db);
+        const auto url=QUrl::fromLocalFile(path).toString(QUrl::FullyEncoded);
+        q.prepare("INSERT INTO tracks VALUES(?,?)");
+        q.addBindValue(url);
+        q.addBindValue("Published recording");
+        if (!q.exec()) return false;
+        q.prepare("INSERT INTO resonance_playlist(url) VALUES(?)");
+        q.addBindValue(url);
+        return q.exec() && db.commit();
+    };
     QString expected;
     QObject::connect(&exchange,&LinkExchange::offer,&app,[&](const QJsonObject &manifest) {
         if (++approvals != 1) return app.exit(21);
@@ -93,7 +112,9 @@ int main(int argc, char **argv)
             if (!changed.open(QIODevice::ReadWrite) || !changed.seek(128) || changed.write("x")!=1)
                 return app.exit(23);
             changed.close();
-            if (!owner.append("Offline test",{QUrl::fromLocalFile(b),QUrl::fromLocalFile(a)},
+            if (studio) {
+                if (!complete(b)) return app.exit(31);
+            } else if (!owner.append("Offline test",{QUrl::fromLocalFile(b),QUrl::fromLocalFile(a)},
                               [](const QUrl &url){return url.fileName();})) return app.exit(24);
             exchange.refresh();
             if (!exchange.manage(key,"resume")) return app.exit(30);
@@ -123,6 +144,11 @@ int main(int argc, char **argv)
         for (int i=0;i<160000;++i) out << qint16(5000*std::sin(i*0.125));
         file.close();
         if (linked) {
+            if (studio) {
+                if (!complete(source)) return app.exit(32);
+                exchange.publishStudio("Offline test",true);
+                return;
+            }
             if (!owner.open(temp.filePath("playlists.sqlite"),{},{},{}) ||
                 !owner.store("Offline test",{QUrl::fromLocalFile(source)},false,
                     [](const QUrl &url){return url.fileName();})) return app.exit(26);
@@ -147,11 +173,11 @@ int main(int argc, char **argv)
         if (!session.listen(QHostAddress::LocalHost, 0, true)) return 9;
         other.setProcessChannelMode(QProcess::ForwardedChannels);
         QObject::connect(&other, &QProcess::finished, &app, [&](int code) { app.exit(code); });
-        other.start(app.applicationFilePath(), {QString::number(session.port()), identity.pin(),linked ? "--link" : "--copy", reconnect ? "--reconnect" : "--stay"});
+        other.start(app.applicationFilePath(), {QString::number(session.port()), identity.pin(),linked ? "--link" : "--copy", reconnect ? "--reconnect" : "--stay",studio ? "--studio" : "--player"});
     }
     const int result = app.exec();
     if (result || client) return result;
     session.stop();
     if (expected.isEmpty()) return 18;
-    return QProcess::execute(app.applicationFilePath(), {"--offline", temp.path(), expected, linked ? "--link" : "--copy"});
+    return QProcess::execute(app.applicationFilePath(), {"--offline", temp.path(), expected, linked ? "--link" : "--copy",studio ? "--studio" : "--player"});
 }

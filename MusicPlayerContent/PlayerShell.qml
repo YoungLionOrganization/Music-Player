@@ -2324,7 +2324,7 @@ Item {
                                         ThemeButton {
                                             enabled: !!linkPanel.info.peer && linkPanel.playlist.length > 0
                                             text: qsTr("Link updates")
-                                            onClicked: linkPanel.run("link", {peer: linkPanel.info.peer, name: linkPanel.playlist, audio: includeAudio.checked})
+                                            onClicked: linkPanel.run("link", {peer: linkPanel.info.peer, name: linkPanel.playlist, studio: linkPanel.playlist === shell.player.resonancePlaylistName, audio: includeAudio.checked})
                                         }
                                         ThemeButton { text: qsTr("Cancel transfer"); onClicked: linkPanel.run("cancel") }
                                         ThemeButton { text: qsTr("Retry"); onClicked: linkPanel.run("refresh") }

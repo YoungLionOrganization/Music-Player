@@ -75,6 +75,8 @@ bool LinkExchange::open()
                "playlist INTEGER REFERENCES playlists(id) ON DELETE SET NULL,audio INTEGER,"
                "revision INTEGER DEFAULT 0,acked INTEGER DEFAULT 0,last BLOB,positions BLOB,"
                "paused INTEGER DEFAULT 0,UNIQUE(peer,playlist))") &&
+        q.exec("CREATE TABLE IF NOT EXISTS link_studio(collection TEXT PRIMARY KEY REFERENCES link_publish(collection) "
+               "ON DELETE CASCADE,peer TEXT UNIQUE,name TEXT NOT NULL)") &&
         q.exec("CREATE TABLE IF NOT EXISTS link_subscriptions(peer TEXT,collection TEXT,policy INTEGER,"
                "paused INTEGER DEFAULT 0,updated INTEGER,PRIMARY KEY(peer,collection))");
 }
@@ -188,26 +190,47 @@ void LinkExchange::publishPlaylist(const QString &name, bool audio)
     refresh();
 }
 
+void LinkExchange::publishStudio(const QString &name, bool audio)
+{
+    if (!session.authorized() || !session.supports("link-v1") || !safeLabel(name) ||
+        !db.transaction()) return emit failure(tr("Studio link unavailable"));
+    const auto collection = uuid();
+    QSqlQuery q(db);
+    if (!run(q,"INSERT INTO link_publish(peer,collection,audio) VALUES(?,?,?)",
+             {session.peer(),collection,audio}) ||
+        !run(q,"INSERT INTO link_studio VALUES(?,?,?)",{collection,session.peer(),name}) ||
+        !db.commit()) {
+        db.rollback();
+        return emit failure(tr("Studio is already linked or storage is unavailable"));
+    }
+    refresh();
+}
+
 void LinkExchange::refresh()
 {
     if (!session.authorized() || !session.supports("link-v1") || !outgoing.isEmpty() || !incoming.isEmpty()) return;
     QSqlQuery lists(db);
-    if (!run(lists,"SELECT p.collection,p.audio,l.name,p.playlist,p.last,l.track_count "
+    if (!run(lists,"SELECT p.collection,p.audio,l.name,p.playlist,p.last,l.track_count,s.name "
                    "FROM link_publish p LEFT JOIN playlists l ON p.playlist=l.id "
-                   "WHERE p.peer=? AND p.paused=0 ORDER BY p.acked,p.collection",{session.peer()})) return;
+                   "LEFT JOIN link_studio s ON s.collection=p.collection WHERE p.peer=? AND p.paused=0 ORDER BY p.acked,p.collection",{session.peer()})) return;
     while (lists.next()) {
         const auto collection = lists.value(0).toString();
-        const bool deleted = lists.value(3).isNull();
-        const auto name = deleted ? QJsonDocument::fromJson(lists.value(4).toByteArray()).object()
+        const bool studio = !lists.value(6).isNull();
+        const bool deleted = !studio && lists.value(3).isNull();
+        const auto name = studio ? lists.value(6).toString() : deleted ? QJsonDocument::fromJson(lists.value(4).toByteArray()).object()
             .value("name").toString() : lists.value(2).toString();
         QVariantList tracks;
         if (!deleted) {
             QSqlQuery rows(db);
-            if (!run(rows,"SELECT url,title FROM playlist_tracks WHERE playlist_id=? ORDER BY position LIMIT 257",
+            if (studio) {
+                // Only the committed smart projection is public, never history or private jobs.
+                if (!rows.exec("SELECT p.url,t.title FROM music.resonance_playlist p "
+                               "LEFT JOIN music.tracks t ON p.url=t.url ORDER BY p.position LIMIT 257")) return;
+            } else if (!run(rows,"SELECT url,title FROM playlist_tracks WHERE playlist_id=? ORDER BY position LIMIT 257",
                      {lists.value(3)})) return;
             while (rows.next()) tracks.append(QVariantMap{{"url",QUrl(rows.value(0).toString())},
                                                          {"title",rows.value(1)}});
-            if (rows.lastError().isValid() || tracks.size()!=lists.value(5).toInt()) return;
+            if (rows.lastError().isValid() || (!studio && tracks.size()!=lists.value(5).toInt())) return;
         }
         prepare(name,tracks,lists.value(1).toBool(),collection,deleted);
         if (!outgoing.isEmpty()) return;
