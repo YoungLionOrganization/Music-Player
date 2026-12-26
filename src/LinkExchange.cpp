@@ -256,7 +256,7 @@ void LinkExchange::receive(const QJsonObject &packet)
     const auto type = packet.value("type").toString();
     const auto id = packet.value("collection");
     if (type=="deny") { reset(); emit failure(tr("Transfer declined")); return; }
-    if (type=="offer" && incoming.isEmpty() && outgoing.isEmpty() && validOffer(packet)) {
+    if (type=="offer" && receiving && incoming.isEmpty() && outgoing.isEmpty() && validOffer(packet)) {
         QSqlQuery q(db);
         const bool linked = packet.value("mode")=="link";
         if (!session.supports(linked ? "link-v1" : "copy-v1") ||

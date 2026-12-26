@@ -63,6 +63,7 @@ int main(int argc, char **argv)
     });
     LinkExchange exchange(session, temp.path());
     if (!exchange.open()) return 15;
+    exchange.allowReceiving(!client);
     QString expected;
     QObject::connect(&exchange,&LinkExchange::offer,&app,[&](const QJsonObject &manifest) {
         if (++approvals != 1) return app.exit(21);

@@ -1,3 +1,6 @@
+#ifdef MUSICPLAYER_LINK
+#include "LinkController.h"
+#endif
 #include "Player.h"
 #include "Plugins.h"
 
@@ -130,6 +133,10 @@ int main(int argc, char **argv)
     QQuickStyle::setStyle("Material");
 
     Player player;
+#ifdef MUSICPLAYER_LINK
+    younglion::link::LinkController localLink(player);
+    player.localLink = &localLink;
+#endif
 #ifdef Q_OS_ANDROID
     AndroidMediaSession mediaSession(player);
 #endif
@@ -200,6 +207,9 @@ int main(int argc, char **argv)
     if (verifyTheme) {
         auto *window = engine.rootObjects().constFirst();
         auto *scene = window->findChild<QObject *>("visualSceneSurface");
+        auto *linkPanel = window->findChild<QObject *>("localLinkSettings");
+        if (!linkPanel || !player.property("localLink").value<QObject *>() ||
+            player.property("localLink").value<QObject *>()->property("enabled").toBool()) return 1;
         auto *theme = engine.singletonInstance<QObject *>(QStringLiteral("MusicPlayer"), QStringLiteral("Constants"));
         if (!theme || !scene)
             return 1;
@@ -284,6 +294,17 @@ int main(int argc, char **argv)
                 settle(10);
             return predicate();
         };
+        auto *master = window->findChild<QObject *>("localLinkSwitch");
+        if (!master || !QMetaObject::invokeMethod(linkPanel,"select",Q_ARG(QVariant,QVariant(QString())),
+                                                  Q_ARG(QVariant,QVariant(QVariantList{})))) return 1;
+        if (!waitUntil([&]{return linkPanel->property("visible").toBool();},1000)) return 1;
+        auto *service = player.localLink;
+        if (!QMetaObject::invokeMethod(master,"click") ||
+            !waitUntil([&]{return service->property("enabled").toBool() &&
+                !service->property("state").toMap().value("status").toString().isEmpty();},3000)) return 1;
+        if (!QMetaObject::invokeMethod(master,"click") || service->property("enabled").toBool()) return 1;
+        shell->setProperty("settingsOpen", false);
+        settle(200);
         theme->setProperty("reduceMotion", true);
         shell->setProperty("section", 2);
         settle(40);

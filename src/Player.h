@@ -59,6 +59,7 @@ class Player final : public QObject
     Q_PROPERTY(QVariantList queueGroups READ queueGroups NOTIFY queueChanged)
     Q_PROPERTY(int libraryCount READ libraryCount NOTIFY libraryChanged)
     Q_PROPERTY(int selectedPlaylistCount READ selectedPlaylistCount NOTIFY selectedPlaylistCountChanged)
+    Q_PROPERTY(QObject *localLink MEMBER localLink CONSTANT)
     Q_PROPERTY(QStringList playlists READ playlists NOTIFY playlistsChanged)
     Q_PROPERTY(QStringList editablePlaylists READ editablePlaylists NOTIFY playlistsChanged)
     Q_PROPERTY(QString resonancePlaylistName READ resonancePlaylistName CONSTANT)
@@ -108,6 +109,13 @@ class Player final : public QObject
 public:
     explicit Player(QObject *parent = nullptr);
     ~Player() override;
+    QObject *localLink = nullptr;
+    void linkImported(const QString &name) {
+        refreshLibrary();
+        syncQueuedPlaylist(name);
+        emit playlistsChanged();
+        emit stateChanged();
+    }
     QVariantList queue() const;
     QVariantList queueGroups() const;
     Q_INVOKABLE void removeQueueGroup(int group);

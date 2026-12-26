@@ -18,6 +18,7 @@ public:
     void refresh();
     void approve(bool audio);
     void cancel();
+    void allowReceiving(bool allow) { receiving = allow; }
     void setBudget(qint64 bytes) { budget = qMax<qint64>(0,bytes); }
 signals:
     void offer(const QJsonObject &manifest);
@@ -47,6 +48,6 @@ private:
     MediaId current;
     int cursor = 0, expected = 0;
     qint64 budget = 1024LL*1024*1024, remaining = 0;
-    bool accepting = false, download = false;
+    bool receiving = false, accepting = false, download = false;
 };
 }

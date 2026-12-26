@@ -79,7 +79,13 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 
 if(NOT ANDROID AND NOT IOS)
-    target_sources(MusicPlayerApp PRIVATE Catalog.cpp Catalog.h)
+    target_sources(MusicPlayerApp PRIVATE Catalog.cpp Catalog.h
+        LinkController.cpp LinkController.h LinkSession.cpp LinkSession.h
+        LinkIdentity.cpp LinkMedia.cpp LinkExchange.cpp LinkExchange.h)
+    target_compile_definitions(MusicPlayerApp PRIVATE MUSICPLAYER_LINK)
+    if(WIN32)
+        target_link_libraries(MusicPlayerApp PRIVATE crypt32)
+    endif()
     target_link_libraries(MusicPlayerApp PRIVATE Qt6::Network OpenSSL::Crypto LibArchive::LibArchive)
     target_compile_definitions(MusicPlayerApp PRIVATE MUSICPLAYER_CATALOG)
 endif()

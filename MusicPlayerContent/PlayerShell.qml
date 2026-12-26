@@ -1719,6 +1719,11 @@ Item {
                                             id: libraryTrackMenu
                                             x: addTrackAction.width - width
                                             y: addTrackAction.height
+                                            ThemeMenuItem {
+                                                text: qsTr("Select for Local Link…")
+                                                onTriggered: linkPanel.select("", (linkPanel.playlist ? [] : linkPanel.chosen).concat(
+                                                    [{url: track.trackData.url, title: track.trackData.title}]))
+                                            }
                                             ThemeMenuItem { text: qsTr("Add to queue"); onTriggered: shell.enqueueFromLibrary(track.trackData.url) }
                                             ThemeMenuItem { text: qsTr("Track information…"); onTriggered: trackInfo.inspect(track.trackData.url) }
                                             ThemeMenuItem {
@@ -1738,6 +1743,11 @@ Item {
                                             id: trackMenu
                                             x: queueTrackAction.width - width
                                             y: queueTrackAction.height
+                                            ThemeMenuItem {
+                                                text: qsTr("Select for Local Link…")
+                                                onTriggered: linkPanel.select("", (linkPanel.playlist ? [] : linkPanel.chosen).concat(
+                                                    [{url: track.trackData.url, title: track.trackData.title}]))
+                                            }
                                             ThemeMenuItem {
                                                 text: qsTr("Move up")
                                                 enabled: { const groups = shell.player.queueGroups; return shell.player.canMoveQueueTrack(track.index, track.index - 1) }
@@ -1941,6 +1951,11 @@ Item {
                                                 id: playlistActions
                                                 x: playlistHeaderAction.width - width
                                                 y: playlistHeaderAction.height
+                                                ThemeMenuItem {
+                                                    text: qsTr("Share via Local Link…")
+                                                    enabled: shell.player.selectedPlaylistCount <= 256
+                                                    onTriggered: linkPanel.select(shell.selectedPlaylist, shell.player.playlistTracks(shell.selectedPlaylist))
+                                                }
                                                 ThemeMenuItem { text: qsTr("Rename…"); enabled: !shell.player.readOnlyPlaylist(shell.selectedPlaylist); onTriggered: { renamePlaylistDialog.targetName = shell.selectedPlaylist; renamePlaylistDialog.open() } }
                                                 ThemeMenuItem { text: qsTr("Append live playlist to queue"); onTriggered: shell.playlistResult(shell.player.appendPlaylist(shell.selectedPlaylist), qsTr("Tracks appended")) }
                                                 ThemeMenuItem { text: qsTr("Export…"); enabled: shell.player.selectedPlaylistCount > 0; onTriggered: { exportPlaylistDialog.targetName = shell.selectedPlaylist; exportPlaylistDialog.open() } }
@@ -2066,7 +2081,7 @@ Item {
                                 spacing: 6
                                 Repeater {
                                     id: settingsCategories
-                                    model: [qsTr("Playback"),qsTr("Appearance"),qsTr("Visualizers"),qsTr("Extensions")]
+                                    model: [qsTr("Playback"),qsTr("Appearance"),qsTr("Visualizers"),qsTr("Extensions"),qsTr("Local Link")]
                                     delegate: ThemeButton {
                                         required property string modelData
                                         required property int index
@@ -2082,6 +2097,172 @@ Item {
                                 }
                             }
                             Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Constants.divider }
+
+                            ColumnLayout {
+                                id: linkPanel
+                                objectName: "localLinkSettings"
+                                visible: settingsPanel.category === 4
+                                Layout.fillWidth: true
+                                spacing: 8
+                                readonly property var service: shell.player.localLink
+                                readonly property var info: service ? service.state : ({})
+                                readonly property var pending: info.offer || ({})
+                                property var chosen: []
+                                property string playlist: ""
+                                function run(action, args) { if (service) service.command(action, args || {}) }
+                                function select(name, rows) {
+                                    playlist = name
+                                    chosen = rows
+                                    shell.settingsOpen = true
+                                    settingsPanel.category = 4
+                                    settingsPanel.contentItem.contentY = 0
+                                    linkSwitch.forceActiveFocus()
+                                }
+                                function network(action) {
+                                    run(action, {local: localInterface.currentText, peer: remoteHost.text.trim(),
+                                                 port: Number(linkPort.text), pair: enroll.checked})
+                                }
+
+                                Switch {
+                                    id: linkSwitch
+                                    objectName: "localLinkSwitch"
+                                    text: qsTr("Local Link")
+                                    enabled: !!linkPanel.service
+                                    checked: !!linkPanel.service && linkPanel.service.enabled
+                                    onClicked: linkPanel.service.enabled = checked
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WrapAnywhere
+                                    textFormat: Text.PlainText
+                                    text: linkPanel.info.status || qsTr("Share only selected music on a trusted local network.")
+                                }
+                                ColumnLayout {
+                                    visible: linkSwitch.checked
+                                    Layout.fillWidth: true
+                                    CheckBox {
+                                        text: qsTr("Receive offers and updates")
+                                        checked: !!linkPanel.info.receive
+                                        onClicked: linkPanel.run("receive", {allow: checked})
+                                    }
+                                    ThemeComboBox {
+                                        id: localInterface
+                                        Layout.fillWidth: true
+                                        model: linkPanel.info.interfaces || []
+                                        Accessible.name: qsTr("Local network address")
+                                    }
+                                    ThemeButton {
+                                        text: qsTr("Refresh interfaces")
+                                        onClicked: linkPanel.run("interfaces")
+                                    }
+                                    ThemeTextField {
+                                        id: linkPort
+                                        Layout.fillWidth: true
+                                        text: "46238"
+                                        Accessible.name: qsTr("Port")
+                                        placeholderText: qsTr("Port")
+                                        validator: IntValidator { bottom: 1; top: 65535 }
+                                        inputMethodHints: Qt.ImhDigitsOnly
+                                    }
+                                    CheckBox { id: enroll; text: qsTr("Pair a new device") }
+                                    ThemeButton { text: qsTr("Listen here"); onClicked: linkPanel.network("listen") }
+                                    ThemeTextField {
+                                        id: remoteHost
+                                        Layout.fillWidth: true
+                                        placeholderText: qsTr("Other device IP address")
+                                        Accessible.name: placeholderText
+                                    }
+                                    Flow {
+                                        Layout.fillWidth: true
+                                        spacing: 6
+                                        ThemeButton { text: qsTr("Connect"); onClicked: linkPanel.network("connect") }
+                                        ThemeButton { text: qsTr("Disconnect"); onClicked: linkPanel.run("disconnect") }
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        wrapMode: Text.WrapAnywhere
+                                        textFormat: Text.PlainText
+                                        text: linkPanel.info.compare || linkPanel.info.peer || ""
+                                        visible: text.length > 0
+                                    }
+                                    ThemeButton {
+                                        visible: !!linkPanel.info.compare
+                                        text: qsTr("Both fingerprints match")
+                                        onClicked: linkPanel.run("confirm",{pins: linkPanel.info.compare})
+                                    }
+                                    Repeater {
+                                        model: linkPanel.info.peers || []
+                                        delegate: RowLayout {
+                                            required property string modelData
+                                            Layout.fillWidth: true
+                                            Label { Layout.fillWidth: true; text: modelData; wrapMode: Text.WrapAnywhere }
+                                            ThemeButton {
+                                                text: qsTr("Forget")
+                                                onClicked: linkPanel.run("forget", {id: modelData})
+                                            }
+                                        }
+                                    }
+                                    Label {
+                                        visible: !!linkPanel.pending.collection
+                                        Layout.fillWidth: true
+                                        wrapMode: Text.WrapAnywhere
+                                        textFormat: Text.PlainText
+                                        text: visible ? qsTr("%1 · %2 tracks · %3 bytes").arg(linkPanel.pending.name)
+                                                .arg(linkPanel.pending.entries.length).arg(linkPanel.pending.bytes) : ""
+                                    }
+                                    Flow {
+                                        visible: !!linkPanel.pending.collection
+                                        Layout.fillWidth: true
+                                        spacing: 6
+                                        ThemeButton {
+                                            text: qsTr("Metadata only")
+                                            onClicked: linkPanel.run("approve",{peer: linkPanel.info.peer, id: linkPanel.pending.collection, audio: false})
+                                        }
+                                        ThemeButton {
+                                            visible: !!linkPanel.pending.audio
+                                            text: linkPanel.pending.mode === "link" ? qsTr("Auto-download missing audio") : qsTr("Receive audio")
+                                            onClicked: linkPanel.run("approve",{peer: linkPanel.info.peer, id: linkPanel.pending.collection, audio: true})
+                                        }
+                                        ThemeButton { text: qsTr("Reject"); onClicked: linkPanel.run("cancel") }
+                                    }
+                                    ProgressBar {
+                                        Layout.fillWidth: true
+                                        visible: linkPanel.info.progress !== undefined
+                                        value: linkPanel.info.progress || 0
+                                        Accessible.name: qsTr("Audio transfer")
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        textFormat: Text.PlainText
+                                        wrapMode: Text.WrapAnywhere
+                                        text: linkPanel.chosen.length ? qsTr("%1 · %2 tracks").arg(linkPanel.playlist || qsTr("Selection")).arg(linkPanel.chosen.length)
+                                              : qsTr("Select tracks or a playlist from its actions menu.")
+                                    }
+                                    CheckBox {
+                                        id: includeAudio
+                                        visible: linkPanel.chosen.length > 0
+                                        text: qsTr("Include untagged WAV audio")
+                                    }
+                                    Flow {
+                                        Layout.fillWidth: true
+                                        spacing: 6
+                                        ThemeButton {
+                                            enabled: !!linkPanel.info.peer && linkPanel.chosen.length > 0
+                                            text: qsTr("Send a copy")
+                                            onClicked: linkPanel.run("copy", {peer: linkPanel.info.peer, name: linkPanel.playlist || qsTr("Received tracks"),
+                                                tracks: linkPanel.chosen, audio: includeAudio.checked})
+                                        }
+                                        ThemeButton {
+                                            enabled: !!linkPanel.info.peer && linkPanel.playlist.length > 0
+                                            text: qsTr("Link updates")
+                                            onClicked: linkPanel.run("link", {peer: linkPanel.info.peer, name: linkPanel.playlist, audio: includeAudio.checked})
+                                        }
+                                        ThemeButton { text: qsTr("Cancel transfer"); onClicked: linkPanel.run("cancel") }
+                                        ThemeButton { text: qsTr("Retry"); onClicked: linkPanel.run("refresh") }
+                                        ThemeButton { text: qsTr("Clear selection"); onClicked: { linkPanel.chosen = []; linkPanel.playlist = "" } }
+                                    }
+                                }
+                            }
 
                             ColumnLayout {
                                 visible: settingsPanel.category === 0

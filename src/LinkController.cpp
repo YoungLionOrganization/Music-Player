@@ -1,0 +1,250 @@
+#include "LinkController.h"
+#include "LinkExchange.h"
+#include "Player.h"
+#include <QNetworkInterface>
+#include <QStandardPaths>
+#include <QCoreApplication>
+
+namespace younglion::link {
+class Worker final : public QObject {
+    Q_OBJECT
+public:
+    Worker() : session(identity), exchange(session, QStandardPaths::writableLocation(QStandardPaths::AppDataLocation))
+    {
+        retry.setSingleShot(true);
+        retry.setInterval(3000);
+        connect(&retry,&QTimer::timeout,this,[this] { connectSaved(); });
+        connect(&session,&LinkSession::compare,this,[this](const QString &pins) {
+            view["compare"] = pins;
+            status(tr("Compare both fingerprints on both devices"));
+        });
+        connect(&session,&LinkSession::connected,this,[this] {
+            retry.stop();
+            retry.setInterval(3000);
+            view.remove("compare");
+            view["peer"] = session.peer();
+            view["peers"] = identity.peers();
+            status(tr("Connected"));
+        });
+        connect(&session,&LinkSession::disconnected,this,[this] {
+            clearSession();
+            if (running && outbound) {
+                retry.start();
+                retry.setInterval(qMin(60000,retry.interval()*2));
+            }
+            status(tr("Disconnected"));
+        });
+        connect(&session,&LinkSession::failure,this,&Worker::status);
+        connect(&exchange,&LinkExchange::failure,this,[this](const QString &message) {
+            view.remove("offer");
+            status(message);
+        });
+        connect(&exchange,&LinkExchange::offer,this,[this](const QJsonObject &offer) {
+            if (!receiving) { exchange.cancel(); return; }
+            view["offer"] = offer.toVariantMap();
+            status(tr("Incoming collection"));
+        });
+        connect(&exchange,&LinkExchange::progress,this,[this](qint64 bytes,qint64 total) {
+            if (bytes<total && progress.isValid() && progress.elapsed()<150) return;
+            progress.start();
+            view["progress"] = double(bytes)/double(total);
+            status(tr("Transferring audio"));
+        });
+        connect(&exchange,&LinkExchange::committed,this,[this](const QString &name) {
+            emit imported(name);
+            view.remove("progress");
+            status(tr("Saved locally"));
+        });
+        connect(&exchange,&LinkExchange::acknowledged,this,[this] {
+            view.remove("progress");
+            status(tr("Receiver confirmed"));
+        });
+    }
+
+    void perform(const QString &action,const QVariantMap &args)
+    {
+        if (action=="off") {
+            running = outbound = false;
+            retry.stop();
+            session.stop();
+            view.clear();
+            return;
+        }
+        if (action=="on") {
+            const auto root = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+            if (!ready) ready = identity.open(root+"/LinkKeys") && exchange.open();
+            if (!ready || !QSslSocket::supportsSsl()) return status(tr("Protected identity or TLS unavailable"));
+            running = true;
+            view["id"] = identity.id;
+            view["peers"] = identity.peers();
+            addresses();
+            receiving = QSettings().value("link/receive",false).toBool();
+            exchange.allowReceiving(receiving);
+            view["receive"] = receiving;
+            status(tr("Select a local interface"));
+            return;
+        }
+        if (!running) return;
+        if (action=="interfaces") {
+            addresses();
+            emit updated(view);
+        } else if (action=="receive") {
+            receiving = args.value("allow").toBool();
+            exchange.allowReceiving(receiving);
+            view["receive"] = receiving;
+            QSettings().setValue("link/receive",receiving);
+            if (!receiving) {
+                exchange.cancel();
+                view.remove("offer");
+            }
+            emit updated(view);
+        } else if (action=="listen" || action=="connect") {
+            retry.stop();
+            outbound = false;
+            session.stop();
+            local = QHostAddress(args.value("local").toString());
+            peer = QHostAddress(args.value("peer").toString());
+            const int requested = args.value("port").toInt();
+            if (requested<1 || requested>65535 || !view.value("interfaces").toStringList().contains(local.toString()))
+                return status(tr("Select an interface and a valid port"));
+            number = quint16(requested);
+            const bool pairing = args.value("pair").toBool();
+            if (action=="listen") {
+                if (!session.listen(local,number,pairing)) return status(tr("Could not listen on this interface"));
+                status(tr("Listening on %1 port %2").arg(local.toString()).arg(number));
+            } else {
+                status(tr("Connecting"));
+                session.dial(local,peer,number,pairing);
+                outbound = true;
+            }
+        } else if (action=="confirm" && view.value("compare")==args.value("pins")) {
+            session.confirm();
+        } else if (action=="disconnect") {
+            outbound = false;
+            retry.stop();
+            session.stop();
+        } else if (action=="forget") {
+            const auto id = args.value("id").toString();
+            if (session.peer()==id) {
+                outbound = false;
+                retry.stop();
+                session.stop();
+            }
+            if (!identity.forget(id)) return status(tr("Could not forget peer"));
+            view["peers"] = identity.peers();
+            status(tr("Peer forgotten"));
+        } else if (action=="refresh") {
+            exchange.refresh();
+        } else if (action=="cancel") {
+            exchange.cancel();
+            view.remove("offer");
+            view.remove("progress");
+            status(tr("Cancelled"));
+        } else if (session.authorized() && args.value("peer").toString()==session.peer()) {
+            const auto name = args.value("name").toString();
+            const bool audio = args.value("audio").toBool();
+            if (action=="approve" && receiving &&
+                args.value("id")==view.value("offer").toMap().value("collection")) {
+                view.remove("offer");
+                status(tr("Receiving"));
+                exchange.approve(audio);
+            } else if (action=="link") {
+                status(tr("Publishing playlist"));
+                exchange.publishPlaylist(name,audio);
+            } else if (action=="copy") {
+                status(tr("Preparing copy"));
+                exchange.share(name,args.value("tracks").toList(),audio);
+            }
+        }
+    }
+signals:
+    void updated(const QVariantMap &state);
+    void imported(const QString &name);
+private:
+    void addresses()
+    {
+        QStringList choices;
+        for (const auto &address : QNetworkInterface::allAddresses())
+            if (!address.isLoopback() && LinkSession::onLink(address,address)) choices.append(address.toString());
+        view["interfaces"] = choices;
+    }
+    void clearSession()
+    {
+        for (auto key : {"peer","progress","compare","offer"}) view.remove(key);
+    }
+    void status(const QString &text)
+    {
+        view["status"] = text;
+        emit updated(view);
+    }
+    void connectSaved()
+    {
+        if (!outbound || !running || session.authorized()) return;
+        outbound = false;
+        session.dial(local,peer,number,false);
+        outbound = true;
+    }
+    Identity identity;
+    LinkSession session;
+    LinkExchange exchange;
+    QTimer retry;
+    QElapsedTimer progress;
+    QVariantMap view;
+    QHostAddress local, peer;
+    quint16 number = 0;
+    bool ready = false, running = false, outbound = false, receiving = false;
+};
+
+LinkController::LinkController(Player &player) : host(player)
+{
+    auto *coalesce = new QTimer(this);
+    coalesce->setSingleShot(true);
+    coalesce->setInterval(350);
+    connect(&host,&Player::playlistsChanged,this,[this,coalesce] {
+        if (active) coalesce->start();
+    });
+    connect(coalesce,&QTimer::timeout,this,[this]{ command("refresh",{}); });
+    if (QSettings().value("link/enabled",false).toBool()) setEnabled(true);
+}
+
+void LinkController::start()
+{
+    auto *context = new QObject;
+    context->moveToThread(&thread);
+    connect(&thread,&QThread::finished,context,&QObject::deleteLater);
+    connect(&thread,&QThread::started,context,[this,context] {
+        auto *worker = new Worker;
+        worker->setParent(context);
+        connect(this,&LinkController::dispatch,worker,&Worker::perform);
+        connect(worker,&Worker::updated,this,[this](const QVariantMap &state) {
+            if (active) { view = state; emit changed(); }
+        });
+        connect(worker,&Worker::imported,&host,&Player::linkImported);
+        QMetaObject::invokeMethod(this,[this] { if (active) emit dispatch("on",{}); });
+    });
+    thread.start();
+}
+
+LinkController::~LinkController()
+{
+    thread.quit();
+    thread.wait();
+}
+
+void LinkController::setEnabled(bool enabled)
+{
+    if (active==enabled) return;
+    active = enabled;
+    QSettings().setValue("link/enabled",enabled);
+    if (!active) view.clear();
+    if (enabled && !thread.isRunning()) start();
+    else emit dispatch(enabled ? "on" : "off",{});
+    emit changed();
+}
+
+void LinkController::command(const QString &action,const QVariantMap &args)
+{
+    if (active && action!="on" && action!="off") emit dispatch(action,args);
+}
+}
+#include "LinkController.moc"
