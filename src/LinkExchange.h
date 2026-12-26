@@ -1,0 +1,46 @@
+#pragma once
+#include "LinkSession.h"
+#include "LinkMedia.h"
+#include <QJsonArray>
+#include <QSqlDatabase>
+
+namespace younglion::link {
+// Construct and use exclusively on the Local Link worker thread.
+class LinkExchange : public QObject {
+    Q_OBJECT
+public:
+    LinkExchange(LinkSession &socket, const QString &directory);
+    ~LinkExchange() override;
+    bool open();
+    void share(const QString &name, const QVariantList &tracks, bool audio);
+    void approve(bool audio);
+    void cancel();
+    void setBudget(qint64 bytes) { budget = qMax<qint64>(0,bytes); }
+signals:
+    void offer(const QJsonObject &manifest);
+    void failure(const QString &message);
+    void progress(qint64 done, qint64 total);
+    void committed(const QString &name);
+    void acknowledged();
+private:
+    void reset();
+    void receive(const QJsonObject &packet);
+    void receiveBytes(const QByteArray &data);
+    void next();
+    void request();
+    void serve(const QJsonObject &packet);
+    void publish();
+    void reject(const QString &reason);
+    bool store(const QString &name);
+    LinkSession &session;
+    QString root, connection;
+    QSqlDatabase db;
+    MediaStage stage;
+    QJsonObject outgoing, incoming;
+    QHash<QString,QString> sources, received;
+    MediaId current;
+    int cursor = 0, expected = 0;
+    qint64 budget = 1024LL*1024*1024, remaining = 0;
+    bool accepting = false, download = false;
+};
+}
