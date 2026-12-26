@@ -3,7 +3,10 @@
 #include "Player.h"
 #include <QNetworkInterface>
 #include <QStandardPaths>
-#include <QCoreApplication>
+#include <QGuiApplication>
+#ifdef Q_OS_ANDROID
+#include <QJniObject>
+#endif
 
 namespace younglion::link {
 class Worker final : public QObject {
@@ -72,7 +75,13 @@ public:
         }
         if (action=="on") {
             const auto root = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
-            if (!ready) ready = identity.open(root+"/LinkKeys") && exchange.open();
+            QString keys = root;
+#ifdef Q_OS_ANDROID
+            const auto context = QNativeInterface::QAndroidApplication::context();
+            const auto privateFiles = context.callObjectMethod("getNoBackupFilesDir","()Ljava/io/File;");
+            keys = privateFiles.callObjectMethod("getAbsolutePath","()Ljava/lang/String;").toString();
+#endif
+            if (!ready) ready = !keys.isEmpty() && identity.open(keys+"/LinkKeys") && exchange.open();
             if (!ready || !QSslSocket::supportsSsl()) return status(tr("Protected identity or TLS unavailable"));
             running = true;
             view["id"] = identity.id;
@@ -204,6 +213,11 @@ LinkController::LinkController(Player &player) : host(player)
         if (active) coalesce->start();
     });
     connect(coalesce,&QTimer::timeout,this,[this]{ command("refresh",{}); });
+    connect(qGuiApp,&QGuiApplication::applicationStateChanged,this,[this](Qt::ApplicationState state) {
+        if (!active) return;
+        if (state == Qt::ApplicationSuspended) emit dispatch("off",{});
+        else if (state == Qt::ApplicationActive) emit dispatch("on",{});
+    });
     if (QSettings().value("link/enabled",false).toBool()) setEnabled(true);
 }
 

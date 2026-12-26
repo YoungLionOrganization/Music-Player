@@ -4,6 +4,7 @@
 #include <QJsonDocument>
 #include <QSqlQuery>
 #include <QTimer>
+#include <QTemporaryFile>
 #include <QUuid>
 
 namespace younglion::link {
@@ -184,7 +185,29 @@ void LinkExchange::prepare(const QString &name,const QVariantList &tracks,bool a
         const auto occurrence = old[key].isEmpty() ? uuid() : old[key].takeFirst();
         QJsonObject entry{{"title",title},{"occurrence",occurrence}};
         if (audio) {
-            const auto path = url.toLocalFile();
+            auto path = url.toLocalFile();
+#ifdef Q_OS_ANDROID
+            // Qt's content file engine uses the app's current SAF/MediaStore
+            // permission. A provider URI never enters the transmitted manifest.
+            QTemporaryFile staged(approvedFiles->filePath("document-XXXXXX"));
+            if (url.scheme()=="content") {
+                QFile document(url.toString(QUrl::FullyEncoded));
+                if (!document.open(QIODevice::ReadOnly) || !staged.open())
+                    return reject(tr("Document permission unavailable"));
+                qint64 available = qMin<qint64>(budget,1024LL*1024*1024);
+                while (true) {
+                    const auto block = document.read(262144);
+                    if (block.isEmpty()) break;
+                    available -= block.size();
+                    if (available < 0 || staged.write(block)!=block.size())
+                        return reject(tr("Document exceeds staging limit"));
+                }
+                if (document.error()!=QFile::NoError || !staged.flush())
+                    return reject(tr("Could not read document"));
+                path = staged.fileName();
+                staged.close();
+            }
+#endif
             const auto media = describe(path);
             if (!media.valid()) return reject(tr("Only verified untagged PCM WAV audio can be shared"));
             if (!sources.contains(media.hash)) {
