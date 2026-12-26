@@ -74,6 +74,7 @@ void LinkExchange::reset()
     stage.close();
     outgoing = {};
     incoming = {};
+    approvedFiles.reset();
     sources.clear();
     received.clear();
     cursor = expected = 0;
@@ -98,6 +99,10 @@ void LinkExchange::share(const QString &name, const QVariantList &tracks, bool a
         (audio && !session.supports("audio-v1")) || !outgoing.isEmpty() || !incoming.isEmpty() ||
         tracks.isEmpty() || tracks.size()>256 || !safeLabel(name))
         return emit failure(tr("Cannot start transfer"));
+    if (audio) {
+        approvedFiles = std::make_unique<QTemporaryDir>(root + "/outgoing-XXXXXX");
+        if (!approvedFiles->isValid()) return reject(tr("No private staging space"));
+    }
     QJsonArray entries;
     qint64 total = 0;
     for (const auto &row : tracks) {
@@ -110,8 +115,15 @@ void LinkExchange::share(const QString &name, const QVariantList &tracks, bool a
             const auto path = url.toLocalFile();
             const auto media = describe(path);
             if (!media.valid()) return reject(tr("Only verified untagged PCM WAV audio can be shared"));
-            if (!sources.contains(media.hash)) total += media.size;
-            sources.insert(media.hash,path);
+            if (!sources.contains(media.hash)) {
+                total += media.size;
+                // Never reopen a user-selected path on a peer request. Verify the
+                // private snapshot independently before publishing its digest.
+                const auto snapshot = approvedFiles->filePath(media.hash);
+                if (total > budget || !QFile::copy(path,snapshot) || describe(snapshot).hash != media.hash)
+                    return reject(tr("Audio changed or exceeds the staging limit"));
+                sources.insert(media.hash,snapshot);
+            }
             entry.insert("hash",media.hash);
             entry.insert("size",media.size);
         }

@@ -82,6 +82,10 @@ int main(int argc, char **argv)
         for (int i=0;i<160000;++i) out << qint16(5000*std::sin(i*0.125));
         file.close();
         exchange.share("Offline test", {QVariantMap{{"url",QUrl::fromLocalFile(source)},{"title","Generated tone"}}}, true);
+        // Replace the source between preview and the first remote read.
+        if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) return app.exit(19);
+        file.write("private replacement");
+        file.close();
     });
     QObject::connect(&session, &LinkSession::failure, &app, [&](const QString &reason) {
         qWarning() << reason;

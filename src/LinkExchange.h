@@ -2,6 +2,7 @@
 #include "LinkSession.h"
 #include "LinkMedia.h"
 #include <QJsonArray>
+#include <QTemporaryDir>
 #include <QSqlDatabase>
 
 namespace younglion::link {
@@ -36,6 +37,7 @@ private:
     QString root, connection;
     QSqlDatabase db;
     MediaStage stage;
+    std::unique_ptr<QTemporaryDir> approvedFiles;
     QJsonObject outgoing, incoming;
     QHash<QString,QString> sources, received;
     MediaId current;
