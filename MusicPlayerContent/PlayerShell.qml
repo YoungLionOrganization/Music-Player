@@ -2248,6 +2248,11 @@ Item {
                                             onClicked: linkPanel.run("approve",{peer: linkPanel.info.peer, id: linkPanel.pending.collection, audio: false})
                                         }
                                         ThemeButton {
+                                            visible: !!linkPanel.pending.audio && linkPanel.pending.mode === "link"
+                                            text: qsTr("Download on demand")
+                                            onClicked: linkPanel.run("approve",{peer: linkPanel.info.peer, id: linkPanel.pending.collection, demand: true})
+                                        }
+                                        ThemeButton {
                                             visible: !!linkPanel.pending.audio
                                             text: linkPanel.pending.mode === "link" ? qsTr("Auto-download missing audio") : qsTr("Receive audio")
                                             onClicked: linkPanel.run("approve",{peer: linkPanel.info.peer, id: linkPanel.pending.collection, audio: true})
@@ -2279,9 +2284,22 @@ Item {
                                                 wrapMode: Text.WordWrap
                                                 text: qsTr("Last update %1").arg(new Date(Number(savedLink.modelData.updated) * 1000).toLocaleString())
                                             }
+                                            Label {
+                                                visible: savedLink.modelData.missing > 0
+                                                Layout.fillWidth: true
+                                                textFormat: Text.PlainText
+                                                wrapMode: Text.WrapAnywhere
+                                                text: qsTr("%1 unavailable · %2").arg(savedLink.modelData.missing).arg(savedLink.modelData.preview)
+                                            }
                                             Flow {
                                                 Layout.fillWidth: true
                                                 spacing: 6
+                                                ThemeButton {
+                                                    visible: savedLink.modelData.policy === 1 && savedLink.modelData.missing > 0
+                                                    enabled: !savedLink.modelData.paused && linkPanel.info.peer === savedLink.modelData.peer
+                                                    text: qsTr("Download missing")
+                                                    onClicked: savedLink.manage("download")
+                                                }
                                                 ThemeButton {
                                                     visible: !savedLink.modelData.deleted
                                                     text: savedLink.modelData.paused ? qsTr("Resume") : qsTr("Pause")

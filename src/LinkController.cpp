@@ -221,7 +221,8 @@ public:
                 args.value("id")==view.value("offer").toMap().value("collection")) {
                 view.remove("offer");
                 status(tr("Receiving"));
-                exchange.approve(audio);
+                if (args.value("demand").toBool()) exchange.approveDemand();
+                else exchange.approve(audio);
             } else if (action=="link") {
                 status(tr("Publishing playlist"));
                 if (args.value("studio").toBool()) exchange.publishStudio(name,audio);

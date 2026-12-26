@@ -15,6 +15,7 @@ using namespace younglion::link;
 int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
+    const bool demand = app.arguments().contains("--demand");
     const bool studio = app.arguments().contains("--studio");
     if (app.arguments().value(1) == "--offline") {
         PlaylistStore store;
@@ -23,8 +24,8 @@ int main(int argc, char **argv)
         const bool linked = app.arguments().contains("--link");
         if (linked && (store.rename("Offline test","Changed") ||
                        store.removeTrack("Offline test",0) || store.remove("Offline test"))) return 27;
-        if (rows.size()!=(studio ? 2 : linked ? 3 : 1)) return 12;
-        if (linked && !studio && (rows.first().toMap().value("url")!=rows.last().toMap().value("url") ||
+        if (rows.size()!=(demand ? 1 : studio ? 2 : linked ? 3 : 1)) return 12;
+        if (linked && !studio && !demand && (rows.first().toMap().value("url")!=rows.last().toMap().value("url") ||
             rows.at(1).toMap().value("url")==rows.first().toMap().value("url"))) return 20;
         const auto url = rows.first().toMap().value("url").toUrl();
         if (describe(url.toLocalFile()).hash != app.arguments().at(3)) return 13;
@@ -88,7 +89,17 @@ int main(int argc, char **argv)
     QObject::connect(&exchange,&LinkExchange::offer,&app,[&](const QJsonObject &manifest) {
         if (++approvals != 1) return app.exit(21);
         expected = manifest.value("entries").toArray().first().toObject().value("hash").toString();
-        exchange.approve(true);
+        if (demand) exchange.approveDemand();
+        else exchange.approve(true);
+    });
+    int commits = 0;
+    QObject::connect(&exchange,&LinkExchange::committed,&app,[&] {
+        if (!demand || ++commits!=1) return;
+        const auto state = exchange.links();
+        if (state.isEmpty() || state.first().toMap().value("missing").toInt()!=1 || transferred)
+            return app.exit(33);
+        if (!exchange.manage(state.first().toMap().value("collection").toString(),"download"))
+            return app.exit(34);
     });
     QObject::connect(&exchange,&LinkExchange::failure,&app,[&](const QString &error) {
         qWarning() << error;
@@ -98,6 +109,13 @@ int main(int argc, char **argv)
         if (offset == total) transferred += total;
     });
     QObject::connect(&exchange,&LinkExchange::acknowledged,&app,[&] {
+        if (demand) {
+            if (++acks == 1) {
+                if (transferred) app.exit(35);
+                return;
+            }
+            return app.exit(transferred == 320044 ? 0 : 36);
+        }
         if (linked && ++acks == 1) {
             const auto links = exchange.links();
             if (links.size()!=1) return app.exit(28);
@@ -173,11 +191,11 @@ int main(int argc, char **argv)
         if (!session.listen(QHostAddress::LocalHost, 0, true)) return 9;
         other.setProcessChannelMode(QProcess::ForwardedChannels);
         QObject::connect(&other, &QProcess::finished, &app, [&](int code) { app.exit(code); });
-        other.start(app.applicationFilePath(), {QString::number(session.port()), identity.pin(),linked ? "--link" : "--copy", reconnect ? "--reconnect" : "--stay",studio ? "--studio" : "--player"});
+        other.start(app.applicationFilePath(), {QString::number(session.port()), identity.pin(),linked ? "--link" : "--copy", reconnect ? "--reconnect" : "--stay",studio ? "--studio" : "--player", demand ? "--demand" : "--normal"});
     }
     const int result = app.exec();
     if (result || client) return result;
     session.stop();
     if (expected.isEmpty()) return 18;
-    return QProcess::execute(app.applicationFilePath(), {"--offline", temp.path(), expected, linked ? "--link" : "--copy",studio ? "--studio" : "--player"});
+    return QProcess::execute(app.applicationFilePath(), {"--offline", temp.path(), expected, linked ? "--link" : "--copy",studio ? "--studio" : "--player", demand ? "--demand" : "--normal"});
 }

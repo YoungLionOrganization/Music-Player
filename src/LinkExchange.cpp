@@ -85,14 +85,21 @@ QVariantList LinkExchange::links() const
 {
     QVariantList result;
     QSqlQuery q(db);
-    if (!q.exec("SELECT collection,peer,paused,last,1,acked,revision,0,0 FROM link_publish "
+    if (!q.exec("SELECT collection,peer,paused,last,1,acked,revision,0,0,0 FROM link_publish "
                 "UNION ALL SELECT s.collection,s.peer,s.paused,r.manifest,0,r.revision,r.revision,"
-                "s.updated,s.policy FROM link_subscriptions s JOIN link_receipts r USING(peer,collection) "
+                "s.updated,s.policy,l.track_count FROM link_subscriptions s JOIN link_receipts r USING(peer,collection) "
+                "JOIN playlists l ON r.playlist=l.id "
                 "WHERE s.policy>=0 LIMIT 128")) return result;
     while (q.next()) {
         const auto packet = QJsonDocument::fromJson(q.value(3).toByteArray()).object();
         const auto count = packet.value("entries").toArray().size();
-        result.append(QVariantMap{{"collection",q.value(0)},{"peer",q.value(1)},{"paused",q.value(2).toBool()},
+        QStringList unavailable;
+        if (!q.value(4).toBool() && count>q.value(9).toInt()) {
+            for (const auto &item : packet.value("entries").toArray())
+                if (unavailable.size()<8) unavailable.append(item.toObject().value("title").toString());
+        }
+        result.append(QVariantMap{{"missing",q.value(4).toBool()?0:count-q.value(9).toInt()},
+            {"preview",unavailable.join(", ")},{"collection",q.value(0)},{"peer",q.value(1)},{"paused",q.value(2).toBool()},
             {"name",packet.value("name").toString()},{"owner",q.value(4).toBool()},
             {"ack",q.value(5)},{"revision",q.value(6)},{"updated",q.value(7)},{"policy",q.value(8)},
             {"deleted",packet.value("deleted").toBool()},{"count",count}});
@@ -102,6 +109,14 @@ QVariantList LinkExchange::links() const
 
 bool LinkExchange::manage(const QString &id,const QString &action)
 {
+    if (action=="download") {
+        QSqlQuery q(db);
+        if (!receiving || !session.authorized() || !incoming.isEmpty() || !outgoing.isEmpty() ||
+            !run(q,"SELECT 1 FROM link_subscriptions WHERE peer=? AND collection=? AND policy=1 AND paused=0",
+                 {session.peer(),id}) || !q.next()) return false;
+        requested=id;
+        return session.send({{"type","reconcile"},{"collection",id},{"download",true}});
+    }
     if (action!="resume" && action!="pause" && action!="unlink") return false;
     if (incoming.value("collection")==id || outgoing.value("collection")==id) cancel();
     QSqlQuery q(db);
@@ -158,6 +173,8 @@ void LinkExchange::reset()
     approvedFiles.reset();
     sources.clear();
     received.clear();
+    requested.clear();
+    policy=0;
     cursor = expected = 0;
     accepting = download = false;
 }
@@ -393,7 +410,12 @@ void LinkExchange::receive(const QJsonObject &packet)
                  {session.peer(),id.toString()}) || !q.next()) return reject(tr("Unknown link"));
         q.finish();
         if (type=="unsubscribe") manage(id.toString(),"unlink");
-        else refresh();
+        else {
+            if (packet.value("download").toBool() &&
+                !run(q,"UPDATE link_publish SET acked=0 WHERE peer=? AND collection=? AND audio=1 AND paused=0",
+                     {session.peer(),id.toString()})) return reject(tr("Download unavailable"));
+            refresh();
+        }
         return;
     }
     if (type=="deny") { reset(); emit failure(tr("Transfer declined")); return; }
@@ -411,17 +433,22 @@ void LinkExchange::receive(const QJsonObject &packet)
             const auto last = q.value(0).toLongLong();
             if (linked != !q.value(1).isNull() || revision<last || q.value(2).toBool())
                 return reject(tr("Inactive link or outdated revision"));
+            policy = q.value(1).toInt();
+            const bool once = policy==1 && requested==id.toString();
             if (revision==last) {
                 auto before = QJsonDocument::fromJson(q.value(3).toByteArray()).object();
                 auto retry = packet;
                 before.remove("id");
                 retry.remove("id");
                 if (before!=retry) return reject(tr("Conflicting revision"));
-                session.send({{"type","ack"},{"collection",id},{"revision",packet.value("revision")}});
-                return;
+                if (!once) {
+                    session.send({{"type","ack"},{"collection",id},{"revision",packet.value("revision")}});
+                    policy=0;
+                    return;
+                }
             }
             if (!linked) return reject(tr("Copy cannot be updated"));
-            const bool autoAudio = q.value(1).toInt()==2;
+            const bool autoAudio = policy==2 || once;
             q.finish();
             incoming = packet;
             return approve(autoAudio);
@@ -459,6 +486,7 @@ void LinkExchange::approve(bool audio)
     if (incoming.isEmpty() || accepting || !session.authorized()) return;
     accepting = true;
     download = audio && incoming.value("audio").toBool();
+    if (policy!=1) policy=download ? 2 : 0;
     remaining = budget;
     next();
 }
@@ -466,10 +494,15 @@ void LinkExchange::approve(bool audio)
 void LinkExchange::next()
 {
     const auto entries = incoming.value("entries").toArray();
-    while (download && cursor < entries.size()) {
+    while ((download || policy==1) && cursor < entries.size()) {
         const auto row = entries.at(cursor++).toObject();
         current = {row.value("hash").toString(),row.value("size").toInteger()};
         if (received.contains(current.hash)) continue;
+        if (!download) {
+            const auto local = root+"/LinkMedia/"+current.hash+".wav";
+            if (current.valid() && describe(local).hash==current.hash) received.insert(current.hash,local);
+            continue;
+        }
         if (!stage.begin(current,remaining)) return reject(tr("Insufficient space or unsafe destination"));
         if (stage.offset()!=current.size) {
             remaining -= current.size;
@@ -553,7 +586,7 @@ bool LinkExchange::store(const QString &name)
     if (linked && !run(q,"INSERT INTO link_subscriptions(peer,collection,policy,updated) "
                          "VALUES(?,?,?,strftime('%s','now')) ON CONFLICT(peer,collection) DO UPDATE SET "
                          "updated=excluded.updated,paused=?",
-                         {peer,origin,download ? 2 : 0,incoming.value("deleted").toBool()})) return false;
+                         {peer,origin,policy,incoming.value("deleted").toBool()})) return false;
     int position = 0;
     const auto entries = incoming.value("entries").toArray();
     for (const auto &value : entries) {

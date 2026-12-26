@@ -21,6 +21,7 @@ public:
     bool manage(const QString &id,const QString &action);
     bool revoke(const QString &peer);
     void approve(bool audio);
+    void approveDemand() { policy=1; approve(false); }
     void cancel();
     void allowReceiving(bool allow) { receiving = allow; }
     void setBudget(qint64 bytes) { budget = qMax<qint64>(0,bytes); }
@@ -50,6 +51,8 @@ private:
     QJsonObject outgoing, incoming;
     QHash<QString,QString> sources, received;
     MediaId current;
+    QString requested;
+    int policy=0;
     int cursor = 0, expected = 0;
     qint64 budget = 1024LL*1024*1024, remaining = 0;
     bool receiving = false, accepting = false, download = false;
