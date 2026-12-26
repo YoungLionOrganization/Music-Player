@@ -78,6 +78,75 @@ bool LinkExchange::open()
                "paused INTEGER DEFAULT 0,updated INTEGER,PRIMARY KEY(peer,collection))");
 }
 
+QVariantList LinkExchange::links() const
+{
+    QVariantList result;
+    QSqlQuery q(db);
+    if (!q.exec("SELECT collection,peer,paused,last,1,acked,revision,0,0 FROM link_publish "
+                "UNION ALL SELECT s.collection,s.peer,s.paused,r.manifest,0,r.revision,r.revision,"
+                "s.updated,s.policy FROM link_subscriptions s JOIN link_receipts r USING(peer,collection) "
+                "WHERE s.policy>=0 LIMIT 128")) return result;
+    while (q.next()) {
+        const auto packet = QJsonDocument::fromJson(q.value(3).toByteArray()).object();
+        const auto count = packet.value("entries").toArray().size();
+        result.append(QVariantMap{{"collection",q.value(0)},{"peer",q.value(1)},{"paused",q.value(2).toBool()},
+            {"name",packet.value("name").toString()},{"owner",q.value(4).toBool()},
+            {"ack",q.value(5)},{"revision",q.value(6)},{"updated",q.value(7)},{"policy",q.value(8)},
+            {"deleted",packet.value("deleted").toBool()},{"count",count}});
+    }
+    return result;
+}
+
+bool LinkExchange::manage(const QString &id,const QString &action)
+{
+    if (action!="resume" && action!="pause" && action!="unlink") return false;
+    if (incoming.value("collection")==id || outgoing.value("collection")==id) cancel();
+    QSqlQuery q(db);
+    const bool unlink = action=="unlink";
+    const bool paused = action=="pause";
+    if (!run(q,"SELECT peer FROM link_publish WHERE collection=?",{id})) return false;
+    if (q.next()) {
+        q.finish();
+        if (unlink) {
+            if (!run(q,"DELETE FROM link_publish WHERE collection=?",{id})) return false;
+        } else if (!run(q,"UPDATE link_publish SET paused=? WHERE collection=?",{paused,id})) return false;
+    } else {
+        if (!run(q,"SELECT r.peer,r.playlist FROM link_receipts r JOIN link_subscriptions s USING(peer,collection) "
+                   "WHERE r.collection=? AND s.policy>=0",{id}) || !q.next()) return false;
+        const auto peer = q.value(0).toString();
+        const auto playlist = q.value(1);
+        if (q.next()) return false;
+        q.finish();
+        if (unlink) {
+            if (!db.transaction()) return false;
+            if (!run(q,"UPDATE link_subscriptions SET policy=-1,paused=1 WHERE collection=? AND peer=?",{id,peer}) ||
+                !run(q,"DELETE FROM link_mirrors WHERE playlist=?",{playlist}) || !db.commit()) {
+                db.rollback();
+                return false;
+            }
+        } else if (!run(q,"UPDATE link_subscriptions SET paused=? WHERE collection=? AND peer=?",
+                        {paused,id,peer})) return false;
+        if (session.peer()==peer && !paused)
+            session.send({{"type",unlink ? "unsubscribe" : "reconcile"},{"collection",id}});
+    }
+    if (!paused && !unlink) refresh();
+    return true;
+}
+
+bool LinkExchange::revoke(const QString &peer)
+{
+    if (!db.transaction()) return false;
+    QSqlQuery q(db);
+    if (!run(q,"DELETE FROM link_publish WHERE peer=?",{peer}) ||
+        !run(q,"DELETE FROM link_mirrors WHERE playlist IN (SELECT playlist FROM link_receipts WHERE peer=?)",{peer}) ||
+        !run(q,"UPDATE link_subscriptions SET paused=1,policy=-1 WHERE peer=?",{peer}) ||
+        !db.commit()) {
+        db.rollback();
+        return false;
+    }
+    return true;
+}
+
 void LinkExchange::reset()
 {
     stage.close();
@@ -278,6 +347,15 @@ void LinkExchange::receive(const QJsonObject &packet)
 {
     const auto type = packet.value("type").toString();
     const auto id = packet.value("collection");
+    if (type=="unsubscribe" || type=="reconcile") {
+        QSqlQuery q(db);
+        if (!run(q,"SELECT 1 FROM link_publish WHERE peer=? AND collection=?",
+                 {session.peer(),id.toString()}) || !q.next()) return reject(tr("Unknown link"));
+        q.finish();
+        if (type=="unsubscribe") manage(id.toString(),"unlink");
+        else refresh();
+        return;
+    }
     if (type=="deny") { reset(); emit failure(tr("Transfer declined")); return; }
     if (type=="offer" && receiving && incoming.isEmpty() && outgoing.isEmpty() && validOffer(packet)) {
         QSqlQuery q(db);
@@ -309,6 +387,9 @@ void LinkExchange::receive(const QJsonObject &packet)
             return approve(autoAudio);
         }
         if (packet.value("deleted").toBool()) return reject(tr("Unknown collection"));
+        if (!run(q,"SELECT collection FROM link_receipts WHERE collection=? UNION "
+                   "SELECT collection FROM link_publish WHERE collection=?",{id.toString(),id.toString()}) || q.next())
+            return reject(tr("Collection conflict"));
         incoming = packet;
         emit offer(packet);
     } else if (!outgoing.isEmpty() && id == outgoing.value("collection") && type=="get") {

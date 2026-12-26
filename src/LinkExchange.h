@@ -16,6 +16,9 @@ public:
     void share(const QString &name, const QVariantList &tracks, bool audio);
     void publishPlaylist(const QString &name, bool audio);
     void refresh();
+    QVariantList links() const;
+    bool manage(const QString &id,const QString &action);
+    bool revoke(const QString &peer);
     void approve(bool audio);
     void cancel();
     void allowReceiving(bool allow) { receiving = allow; }

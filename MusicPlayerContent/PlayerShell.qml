@@ -2225,6 +2225,46 @@ Item {
                                         }
                                         ThemeButton { text: qsTr("Reject"); onClicked: linkPanel.run("cancel") }
                                     }
+                                    Repeater {
+                                        model: linkPanel.info.links || []
+                                        delegate: ColumnLayout {
+                                            id: savedLink
+                                            required property var modelData
+                                            Layout.fillWidth: true
+                                            function manage(action) {
+                                                linkPanel.run("manage", {id: modelData.collection, operation: action})
+                                            }
+                                            Label {
+                                                Layout.fillWidth: true
+                                                textFormat: Text.PlainText
+                                                wrapMode: Text.WrapAnywhere
+                                                text: qsTr("%1 · %2 · revision %3").arg(savedLink.modelData.name)
+                                                    .arg(savedLink.modelData.deleted ? qsTr("Deleted by owner")
+                                                        : savedLink.modelData.paused ? qsTr("Paused")
+                                                        : savedLink.modelData.owner ? qsTr("Publishing") : qsTr("Following"))
+                                                    .arg(savedLink.modelData.revision)
+                                            }
+                                            Label {
+                                                visible: savedLink.modelData.updated > 0
+                                                Layout.fillWidth: true
+                                                wrapMode: Text.WordWrap
+                                                text: qsTr("Last update %1").arg(new Date(Number(savedLink.modelData.updated) * 1000).toLocaleString())
+                                            }
+                                            Flow {
+                                                Layout.fillWidth: true
+                                                spacing: 6
+                                                ThemeButton {
+                                                    visible: !savedLink.modelData.deleted
+                                                    text: savedLink.modelData.paused ? qsTr("Resume") : qsTr("Pause")
+                                                    onClicked: savedLink.manage(savedLink.modelData.paused ? "resume" : "pause")
+                                                }
+                                                ThemeButton {
+                                                    text: savedLink.modelData.owner ? qsTr("Stop sharing") : qsTr("Unlink and keep copy")
+                                                    onClicked: savedLink.manage("unlink")
+                                                }
+                                            }
+                                        }
+                                    }
                                     ProgressBar {
                                         Layout.fillWidth: true
                                         visible: linkPanel.info.progress !== undefined

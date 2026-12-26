@@ -48,7 +48,8 @@ int main(int argc, char **argv)
     Identity identity;
     if (!temp.isValid() || !identity.open(temp.path())) return 1;
     const bool linked = app.arguments().contains("--link");
-    const bool client = argc > 2;
+    const bool client = app.arguments().value(1).toUShort() > 0;
+    const bool reconnect = app.arguments().contains("--reconnect");
     int approvals = 0, acks = 0;
     qint64 transferred = 0;
     PlaylistStore owner;
@@ -79,6 +80,12 @@ int main(int argc, char **argv)
     });
     QObject::connect(&exchange,&LinkExchange::acknowledged,&app,[&] {
         if (linked && ++acks == 1) {
+            const auto links = exchange.links();
+            if (links.size()!=1) return app.exit(28);
+            const auto key = links.first().toMap().value("collection").toString();
+            if (!exchange.manage(key,"pause") || !exchange.links().first().toMap().value("paused").toBool())
+                return app.exit(29);
+            if (reconnect) session.stop();
             const auto a = temp.filePath("tone.wav");
             const auto b = temp.filePath("other.wav");
             if (!QFile::copy(a,b)) return app.exit(22);
@@ -89,13 +96,18 @@ int main(int argc, char **argv)
             if (!owner.append("Offline test",{QUrl::fromLocalFile(b),QUrl::fromLocalFile(a)},
                               [](const QUrl &url){return url.fileName();})) return app.exit(24);
             exchange.refresh();
+            if (!exchange.manage(key,"resume")) return app.exit(30);
+            if (reconnect) QTimer::singleShot(1300,&app,[&] {
+                session.dial(QHostAddress::LocalHost,QHostAddress::LocalHost,
+                             app.arguments().at(1).toUShort(),false);
+            });
             return;
         }
         app.exit(transferred == (linked ? 640088 : 320044) ? 0 : 25);
     });
     QObject::connect(&session, &LinkSession::connected, &app, [&] {
         if (!identity.trusted(session.peer(), session.peerPin())) return app.exit(5);
-        if (!client) return;
+        if (!client || acks) return;
         const auto source = temp.filePath("tone.wav");
         QFile file(source);
         if (!file.open(QIODevice::WriteOnly)) return app.exit(17);
@@ -135,7 +147,7 @@ int main(int argc, char **argv)
         if (!session.listen(QHostAddress::LocalHost, 0, true)) return 9;
         other.setProcessChannelMode(QProcess::ForwardedChannels);
         QObject::connect(&other, &QProcess::finished, &app, [&](int code) { app.exit(code); });
-        other.start(app.applicationFilePath(), {QString::number(session.port()), identity.pin(),linked ? "--link" : "--copy"});
+        other.start(app.applicationFilePath(), {QString::number(session.port()), identity.pin(),linked ? "--link" : "--copy", reconnect ? "--reconnect" : "--stay"});
     }
     const int result = app.exec();
     if (result || client) return result;

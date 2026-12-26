@@ -24,6 +24,11 @@ public:
         connect(&session,&LinkSession::connected,this,[this] {
             retry.stop();
             retry.setInterval(3000);
+            QSettings settings;
+            settings.setValue("link/address",local.toString());
+            settings.setValue("link/remote",outbound ? peer.toString() : QString());
+            settings.setValue("link/port",number);
+            view["links"] = exchange.links();
             view.remove("compare");
             view["peer"] = session.peer();
             view["peers"] = identity.peers();
@@ -54,12 +59,14 @@ public:
             status(tr("Transferring audio"));
         });
         connect(&exchange,&LinkExchange::committed,this,[this](const QString &name) {
+            view["links"] = exchange.links();
             emit imported(name);
             view.remove("progress");
             status(tr("Saved locally"));
         });
         connect(&exchange,&LinkExchange::acknowledged,this,[this] {
             view.remove("progress");
+            view["links"] = exchange.links();
             status(tr("Receiver confirmed"));
         });
     }
@@ -74,6 +81,7 @@ public:
             return;
         }
         if (action=="on") {
+            if (running) return;
             const auto root = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
             QString keys = root;
 #ifdef Q_OS_ANDROID
@@ -90,7 +98,14 @@ public:
             receiving = QSettings().value("link/receive",false).toBool();
             exchange.allowReceiving(receiving);
             view["receive"] = receiving;
+            view["links"] = exchange.links();
             status(tr("Select a local interface"));
+            QSettings settings;
+            const auto saved = settings.value("link/address").toString();
+            const auto remote = settings.value("link/remote").toString();
+            if (!identity.peers().isEmpty() && view.value("interfaces").toStringList().contains(saved))
+                perform(remote.isEmpty() ? "listen" : "connect",
+                        {{"local",saved},{"peer",remote},{"port",settings.value("link/port")}});
             return;
         }
         if (!running) return;
@@ -128,7 +143,14 @@ public:
             }
         } else if (action=="confirm" && view.value("compare")==args.value("pins")) {
             session.confirm();
+        } else if (action=="manage") {
+            if (!exchange.manage(args.value("id").toString(),args.value("operation").toString()))
+                return status(tr("Could not change this link"));
+            view["links"] = exchange.links();
+            emit imported(QString());
+            status(tr("Link updated"));
         } else if (action=="disconnect") {
+            QSettings().remove("link/address");
             outbound = false;
             retry.stop();
             session.stop();
@@ -139,8 +161,10 @@ public:
                 retry.stop();
                 session.stop();
             }
-            if (!identity.forget(id)) return status(tr("Could not forget peer"));
+            if (!exchange.revoke(id) || !identity.forget(id)) return status(tr("Could not forget peer"));
             view["peers"] = identity.peers();
+            view["links"] = exchange.links();
+            emit imported(QString());
             status(tr("Peer forgotten"));
         } else if (action=="refresh") {
             exchange.refresh();
