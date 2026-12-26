@@ -2167,6 +2167,35 @@ Item {
                                     CheckBox { id: enroll; text: qsTr("Pair a new device") }
                                     ThemeButton { text: qsTr("Listen here"); onClicked: linkPanel.network("listen") }
                                     ThemeTextField {
+                                        id: deviceName
+                                        Layout.fillWidth: true
+                                        maximumLength: 48
+                                        placeholderText: qsTr("Public device name")
+                                        Accessible.name: placeholderText
+                                    }
+                                    CheckBox {
+                                        text: qsTr("Visible on this network")
+                                        checked: !!linkPanel.info.visible
+                                        onClicked: linkPanel.run("visibility", {local: localInterface.currentText,
+                                            label: deviceName.text, visible: checked})
+                                    }
+                                    ThemeButton {
+                                        text: qsTr("Find nearby devices")
+                                        onClicked: linkPanel.run("discover", {local: localInterface.currentText, label: deviceName.text})
+                                    }
+                                    Repeater {
+                                        model: linkPanel.info.nearby || []
+                                        delegate: ThemeButton {
+                                            required property var modelData
+                                            Layout.fillWidth: true
+                                            text: modelData.name + " · " + modelData.address
+                                            onClicked: {
+                                                remoteHost.text = modelData.address
+                                                linkPort.text = modelData.port.toString()
+                                            }
+                                        }
+                                    }
+                                    ThemeTextField {
                                         id: remoteHost
                                         Layout.fillWidth: true
                                         placeholderText: qsTr("Other device IP address")

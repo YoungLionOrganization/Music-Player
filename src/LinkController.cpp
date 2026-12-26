@@ -1,5 +1,6 @@
 #include "LinkController.h"
 #include "LinkExchange.h"
+#include "LinkDiscovery.h"
 #include "Player.h"
 #include <QNetworkInterface>
 #include <QStandardPaths>
@@ -14,6 +15,23 @@ class Worker final : public QObject {
 public:
     Worker() : session(identity), exchange(session, QStandardPaths::writableLocation(QStandardPaths::AppDataLocation))
     {
+        discovery.changed = [this](const QVariantList &peers) {
+            if (peers==view.value("nearby").toList()) return;
+            view["nearby"]=peers;
+            emit updated(view);
+        };
+        watch.setInterval(3000);
+        connect(&watch,&QTimer::timeout,this,[this] {
+            if (local.isNull() || LinkSession::onLink(local,local)) return;
+            outbound=false;
+            retry.stop();
+            discovery.stop();
+            session.stop();
+            watch.stop();
+            view.remove("visible");
+            addresses();
+            status(tr("Network changed. Select a trusted interface."));
+        });
         retry.setSingleShot(true);
         retry.setInterval(3000);
         connect(&retry,&QTimer::timeout,this,[this] { connectSaved(); });
@@ -75,6 +93,8 @@ public:
     {
         if (action=="off") {
             running = outbound = false;
+            discovery.stop();
+            watch.stop();
             retry.stop();
             session.stop();
             view.clear();
@@ -85,7 +105,7 @@ public:
             const auto root = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
             QString keys = root;
 #ifdef Q_OS_ANDROID
-            const auto context = QNativeInterface::QAndroidApplication::context();
+            const QJniObject context = QNativeInterface::QAndroidApplication::context();
             const auto privateFiles = context.callObjectMethod("getNoBackupFilesDir","()Ljava/io/File;");
             keys = privateFiles.callObjectMethod("getAbsolutePath","()Ljava/lang/String;").toString();
 #endif
@@ -122,7 +142,25 @@ public:
                 view.remove("offer");
             }
             emit updated(view);
+        } else if (action=="discover" || action=="visibility") {
+            const bool visible = action=="visibility" ? args.value("visible").toBool() : view.value("visible").toBool();
+            const QHostAddress selected(args.value("local").toString());
+            if (selected.isNull() || selected.isLoopback() || !LinkSession::onLink(selected,selected))
+                return status(tr("Choose a trusted network first"));
+            if ((session.isListening() || session.authorized()) && local!=selected)
+                return status(tr("Disconnect before changing interfaces"));
+            if (visible && !session.isListening()) return status(tr("Start listening before advertising"));
+            local = selected;
+            watch.start();
+            const auto label = args.value("label").toString().trimmed().left(48);
+            const bool ok = discovery.start(local,label.isEmpty() ? "Music Player" : label,
+                                             session.port(),visible,action=="discover");
+            view["visible"] = visible && ok;
+            status(ok ? tr("Discovery settings updated") : tr("Multicast unavailable. Enter the IP address instead."));
         } else if (action=="listen" || action=="connect") {
+            discovery.stop();
+            view.remove("visible");
+            watch.start();
             retry.stop();
             outbound = false;
             session.stop();
@@ -151,6 +189,9 @@ public:
             status(tr("Link updated"));
         } else if (action=="disconnect") {
             QSettings().remove("link/address");
+            discovery.stop();
+            watch.stop();
+            view.remove("visible");
             outbound = false;
             retry.stop();
             session.stop();
@@ -220,12 +261,13 @@ private:
     Identity identity;
     LinkSession session;
     LinkExchange exchange;
-    QTimer retry;
+    QTimer retry, watch;
     QElapsedTimer progress;
     QVariantMap view;
     QHostAddress local, peer;
     quint16 number = 0;
     bool ready = false, running = false, outbound = false, receiving = false;
+    Discovery discovery;
 };
 
 LinkController::LinkController(Player &player) : host(player)
