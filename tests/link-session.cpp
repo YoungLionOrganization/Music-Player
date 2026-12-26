@@ -19,7 +19,10 @@ int main(int argc, char **argv)
         PlaylistStore store;
         if (!store.open(app.arguments().at(2)+"/playlists.sqlite", {}, {}, {})) return 11;
         const auto rows = store.rows("Offline test");
-        if (rows.size()!=1) return 12;
+        const bool linked = app.arguments().contains("--link");
+        if (rows.size()!=(linked ? 3 : 1)) return 12;
+        if (linked && (rows.first().toMap().value("url")!=rows.last().toMap().value("url") ||
+            rows.at(1).toMap().value("url")==rows.first().toMap().value("url"))) return 20;
         const auto url = rows.first().toMap().value("url").toUrl();
         if (describe(url.toLocalFile()).hash != app.arguments().at(3)) return 13;
         QAudioBufferOutput tap;
@@ -42,7 +45,11 @@ int main(int argc, char **argv)
     QTemporaryDir temp;
     Identity identity;
     if (!temp.isValid() || !identity.open(temp.path())) return 1;
-    const bool client = argc > 1;
+    const bool linked = app.arguments().contains("--link");
+    const bool client = argc > 2;
+    int approvals = 0, acks = 0;
+    qint64 transferred = 0;
+    PlaylistStore owner;
     QProcess other;
     LinkSession session(identity);
     QObject::connect(&session, &LinkSession::compare, &app, [&](const QString &both) {
@@ -56,6 +63,7 @@ int main(int argc, char **argv)
     if (!exchange.open()) return 15;
     QString expected;
     QObject::connect(&exchange,&LinkExchange::offer,&app,[&](const QJsonObject &manifest) {
+        if (++approvals != 1) return app.exit(21);
         expected = manifest.value("entries").toArray().first().toObject().value("hash").toString();
         exchange.approve(true);
     });
@@ -63,7 +71,25 @@ int main(int argc, char **argv)
         qWarning() << error;
         app.exit(16);
     });
-    QObject::connect(&exchange,&LinkExchange::acknowledged,&app,[&] { app.exit(0); });
+    QObject::connect(&exchange,&LinkExchange::progress,&app,[&](qint64 offset,qint64 total) {
+        if (offset == total) transferred += total;
+    });
+    QObject::connect(&exchange,&LinkExchange::acknowledged,&app,[&] {
+        if (linked && ++acks == 1) {
+            const auto a = temp.filePath("tone.wav");
+            const auto b = temp.filePath("other.wav");
+            if (!QFile::copy(a,b)) return app.exit(22);
+            QFile changed(b);
+            if (!changed.open(QIODevice::ReadWrite) || !changed.seek(128) || changed.write("x")!=1)
+                return app.exit(23);
+            changed.close();
+            if (!owner.append("Offline test",{QUrl::fromLocalFile(b),QUrl::fromLocalFile(a)},
+                              [](const QUrl &url){return url.fileName();})) return app.exit(24);
+            exchange.refresh();
+            return;
+        }
+        app.exit(transferred == (linked ? 640088 : 320044) ? 0 : 25);
+    });
     QObject::connect(&session, &LinkSession::connected, &app, [&] {
         if (!identity.trusted(session.peer(), session.peerPin())) return app.exit(5);
         if (!client) return;
@@ -81,6 +107,13 @@ int main(int argc, char **argv)
         out << quint32(320000);
         for (int i=0;i<160000;++i) out << qint16(5000*std::sin(i*0.125));
         file.close();
+        if (linked) {
+            if (!owner.open(temp.filePath("playlists.sqlite"),{},{},{}) ||
+                !owner.store("Offline test",{QUrl::fromLocalFile(source)},false,
+                    [](const QUrl &url){return url.fileName();})) return app.exit(26);
+            exchange.publishPlaylist("Offline test", true);
+            return;
+        }
         exchange.share("Offline test", {QVariantMap{{"url",QUrl::fromLocalFile(source)},{"title","Generated tone"}}}, true);
         // Replace the source between preview and the first remote read.
         if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) return app.exit(19);
@@ -99,11 +132,11 @@ int main(int argc, char **argv)
         if (!session.listen(QHostAddress::LocalHost, 0, true)) return 9;
         other.setProcessChannelMode(QProcess::ForwardedChannels);
         QObject::connect(&other, &QProcess::finished, &app, [&](int code) { app.exit(code); });
-        other.start(app.applicationFilePath(), {QString::number(session.port()), identity.pin()});
+        other.start(app.applicationFilePath(), {QString::number(session.port()), identity.pin(),linked ? "--link" : "--copy"});
     }
     const int result = app.exec();
     if (result || client) return result;
     session.stop();
     if (expected.isEmpty()) return 18;
-    return QProcess::execute(app.applicationFilePath(), {"--offline", temp.path(), expected});
+    return QProcess::execute(app.applicationFilePath(), {"--offline", temp.path(), expected, linked ? "--link" : "--copy"});
 }

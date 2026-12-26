@@ -97,7 +97,7 @@ void LinkSession::setup(QSslSocket *socket, bool client)
             (!self.trusted(remoteId, remotePin) && (!enrollment || self.peers().contains(remoteId))))
             return fail(tr("Peer identity rejected"));
         writeControl({{"type","hello"},{"installation",self.id},{"role","player"},
-                      {"caps",QJsonArray{"copy-v1","audio-v1"}}});
+                      {"caps",QJsonArray{"copy-v1","audio-v1","link-v1"}}});
         if (client && channel) receive();
     });
     connect(socket,&QSslSocket::errorOccurred,this,[this,socket](auto code) {

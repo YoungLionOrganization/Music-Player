@@ -14,6 +14,8 @@ public:
     ~LinkExchange() override;
     bool open();
     void share(const QString &name, const QVariantList &tracks, bool audio);
+    void publishPlaylist(const QString &name, bool audio);
+    void refresh();
     void approve(bool audio);
     void cancel();
     void setBudget(qint64 bytes) { budget = qMax<qint64>(0,bytes); }
@@ -24,6 +26,8 @@ signals:
     void committed(const QString &name);
     void acknowledged();
 private:
+    void prepare(const QString &name, const QVariantList &tracks, bool audio,
+                 const QString &collection, bool deleted = false);
     void reset();
     void receive(const QJsonObject &packet);
     void receiveBytes(const QByteArray &data);
