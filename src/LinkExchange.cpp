@@ -405,6 +405,7 @@ bool LinkExchange::store(const QString &name)
         if (!run(q,"INSERT INTO playlists(name) VALUES(?)",{name})) return false;
         playlist = q.lastInsertId();
     }
+    if (linked && !run(q,"INSERT OR IGNORE INTO link_mirrors VALUES(?)",{playlist})) return false;
     if (linked && !run(q,"INSERT INTO link_subscriptions(peer,collection,policy,updated) "
                          "VALUES(?,?,?,strftime('%s','now')) ON CONFLICT(peer,collection) DO UPDATE SET "
                          "updated=excluded.updated,paused=?",

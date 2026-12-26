@@ -1941,15 +1941,15 @@ Item {
                                                 id: playlistActions
                                                 x: playlistHeaderAction.width - width
                                                 y: playlistHeaderAction.height
-                                                ThemeMenuItem { text: qsTr("Rename…"); enabled: !shell.player.isSmartPlaylist(shell.selectedPlaylist); onTriggered: { renamePlaylistDialog.targetName = shell.selectedPlaylist; renamePlaylistDialog.open() } }
+                                                ThemeMenuItem { text: qsTr("Rename…"); enabled: !shell.player.readOnlyPlaylist(shell.selectedPlaylist); onTriggered: { renamePlaylistDialog.targetName = shell.selectedPlaylist; renamePlaylistDialog.open() } }
                                                 ThemeMenuItem { text: qsTr("Append live playlist to queue"); onTriggered: shell.playlistResult(shell.player.appendPlaylist(shell.selectedPlaylist), qsTr("Tracks appended")) }
                                                 ThemeMenuItem { text: qsTr("Export…"); enabled: shell.player.selectedPlaylistCount > 0; onTriggered: { exportPlaylistDialog.targetName = shell.selectedPlaylist; exportPlaylistDialog.open() } }
-                                                ThemeMenuItem { text: qsTr("Delete…"); enabled: !shell.player.isSmartPlaylist(shell.selectedPlaylist); onTriggered: { playlistConfirm.targetName = shell.selectedPlaylist; playlistConfirm.open() } }
+                                                ThemeMenuItem { text: qsTr("Delete…"); enabled: !shell.player.readOnlyPlaylist(shell.selectedPlaylist); onTriggered: { playlistConfirm.targetName = shell.selectedPlaylist; playlistConfirm.open() } }
                                             }
                                         }
                                     }
                                     Label {
-                                        text: shell.player.isSmartPlaylist(shell.selectedPlaylist) ? qsTr("Automatically synchronized · %1 tracks").arg(shell.player.selectedPlaylistCount) : qsTr("%1 tracks").arg(shell.player.selectedPlaylistCount)
+                                        text: shell.player.readOnlyPlaylist(shell.selectedPlaylist) ? qsTr("Automatically synchronized · %1 tracks").arg(shell.player.selectedPlaylistCount) : qsTr("%1 tracks").arg(shell.player.selectedPlaylistCount)
                                         color: Constants.textSecondary
                                     }
                                     RowLayout {
@@ -1963,7 +1963,7 @@ Item {
                                         }
                                         ThemeButton {
                                             text: qsTr("Add tracks…")
-                                            visible: !shell.player.isSmartPlaylist(shell.selectedPlaylist)
+                                            visible: !shell.player.readOnlyPlaylist(shell.selectedPlaylist)
                                             Layout.fillWidth: true
                                             onClicked: { addPlaylistFiles.targetName = shell.selectedPlaylist; addPlaylistFiles.open() }
                                         }
@@ -2009,9 +2009,9 @@ Item {
                                                         x: savedTrackAction.width - width
                                                         y: savedTrackAction.height
                                                         ThemeMenuItem { text: qsTr("Add to queue"); onTriggered: shell.enqueueFromLibrary(savedTrack.trackData.url) }
-                                                        ThemeMenuItem { text: qsTr("Move up"); enabled: !shell.player.isSmartPlaylist(shell.selectedPlaylist) && savedTrack.index > 0; onTriggered: shell.player.movePlaylistTrack(shell.selectedPlaylist, savedTrack.index, savedTrack.index - 1) }
-                                                        ThemeMenuItem { text: qsTr("Move down"); enabled: !shell.player.isSmartPlaylist(shell.selectedPlaylist) && savedTrack.index + 1 < shell.player.selectedPlaylistCount; onTriggered: shell.player.movePlaylistTrack(shell.selectedPlaylist, savedTrack.index, savedTrack.index + 1) }
-                                                        ThemeMenuItem { text: qsTr("Remove from playlist"); enabled: !shell.player.isSmartPlaylist(shell.selectedPlaylist); onTriggered: shell.playlistResult(shell.player.removePlaylistTrack(shell.selectedPlaylist, savedTrack.index), qsTr("Track removed")) }
+                                                        ThemeMenuItem { text: qsTr("Move up"); enabled: !shell.player.readOnlyPlaylist(shell.selectedPlaylist) && savedTrack.index > 0; onTriggered: shell.player.movePlaylistTrack(shell.selectedPlaylist, savedTrack.index, savedTrack.index - 1) }
+                                                        ThemeMenuItem { text: qsTr("Move down"); enabled: !shell.player.readOnlyPlaylist(shell.selectedPlaylist) && savedTrack.index + 1 < shell.player.selectedPlaylistCount; onTriggered: shell.player.movePlaylistTrack(shell.selectedPlaylist, savedTrack.index, savedTrack.index + 1) }
+                                                        ThemeMenuItem { text: qsTr("Remove from playlist"); enabled: !shell.player.readOnlyPlaylist(shell.selectedPlaylist); onTriggered: shell.playlistResult(shell.player.removePlaylistTrack(shell.selectedPlaylist, savedTrack.index), qsTr("Track removed")) }
                                                     }
                                                 }
                                             }

@@ -125,7 +125,10 @@ public:
     Q_INVOKABLE void setLibraryFilter(const QString &query);
     Q_INVOKABLE void selectPlaylistModel(const QString &name);
     QStringList playlists() const;
-    QStringList editablePlaylists() const { return m_playlistStore.names(); }
+    QStringList editablePlaylists() const { return m_playlistStore.names(true); }
+    Q_INVOKABLE bool readOnlyPlaylist(const QString &name) const {
+        return isSmartPlaylist(name) || m_playlistStore.mirror(name);
+    }
     QString resonancePlaylistName() const { return m_resonancePlaylistName; }
     Q_INVOKABLE bool isSmartPlaylist(const QString &name) const { return name == m_resonancePlaylistName; }
     QVariantList playlistSummaries() const;

@@ -20,6 +20,8 @@ int main(int argc, char **argv)
         if (!store.open(app.arguments().at(2)+"/playlists.sqlite", {}, {}, {})) return 11;
         const auto rows = store.rows("Offline test");
         const bool linked = app.arguments().contains("--link");
+        if (linked && (store.rename("Offline test","Changed") ||
+                       store.removeTrack("Offline test",0) || store.remove("Offline test"))) return 27;
         if (rows.size()!=(linked ? 3 : 1)) return 12;
         if (linked && (rows.first().toMap().value("url")!=rows.last().toMap().value("url") ||
             rows.at(1).toMap().value("url")==rows.first().toMap().value("url"))) return 20;

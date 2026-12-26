@@ -27,6 +27,7 @@ public:
         if (!q.exec("PRAGMA foreign_keys=ON") ||
             !q.exec("CREATE TABLE IF NOT EXISTS playlists(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, track_count INTEGER NOT NULL DEFAULT 0)") ||
             !q.exec("CREATE TABLE IF NOT EXISTS playlist_tracks(playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE, position INTEGER NOT NULL, url TEXT NOT NULL, title TEXT NOT NULL, PRIMARY KEY(playlist_id, position))") ||
+            !q.exec("CREATE TABLE IF NOT EXISTS link_mirrors(playlist INTEGER PRIMARY KEY REFERENCES playlists(id) ON DELETE CASCADE)") ||
             !q.exec("CREATE TABLE IF NOT EXISTS playlist_meta(key TEXT PRIMARY KEY)")) return false;
         if (!q.exec("SELECT key FROM playlist_meta WHERE key='qsettings-v1'")) return false;
         if (q.next()) { ready = true; return true; }
@@ -55,13 +56,14 @@ public:
         QVariantList result;
         if (!ready) return result;
         QSqlQuery q(db);
-        if (q.exec("SELECT name, track_count FROM playlists ORDER BY name COLLATE BINARY"))
-            while (q.next()) result.append(QVariantMap{{"name", q.value(0)}, {"count", q.value(1)}});
+        if (q.exec("SELECT name, track_count, m.playlist IS NOT NULL FROM playlists p LEFT JOIN link_mirrors m ON m.playlist=p.id ORDER BY name COLLATE BINARY"))
+            while (q.next()) result.append(QVariantMap{{"name", q.value(0)}, {"count", q.value(1)}, {"mirror",q.value(2).toBool()}});
         return result;
     }
-    QStringList names() const {
+    QStringList names(bool editableOnly=false) const {
         QStringList result;
-        for (const auto &row : summaries()) result.append(row.toMap().value("name").toString());
+        for (const auto &row : summaries())
+            if (!editableOnly || !row.toMap().value("mirror").toBool()) result.append(row.toMap().value("name").toString());
         return result;
     }
     QVariantList rows(const QString &name) const {
@@ -87,8 +89,13 @@ public:
         return result;
     }
     bool contains(const QString &name) const { return idFor(name) >= 0; }
+    bool mirror(const QString &name) const {
+        if (!ready) return false;
+        QSqlQuery q(db);
+        return run(q,"SELECT 1 FROM link_mirrors m JOIN playlists p ON p.id=m.playlist WHERE p.name=?", {name}) && q.next();
+    }
     bool store(const QString &name, const QList<QUrl> &urls, bool overwrite, const Label &label) {
-        if (!ready || !db.transaction()) return false;
+        if (!ready || mirror(name) || !db.transaction()) return false;
         auto id = idFor(name);
         QSqlQuery q(db);
         if (id >= 0) {
@@ -107,14 +114,14 @@ public:
         return commit();
     }
     bool append(const QString &name, const QList<QUrl> &urls, const Label &label) {
-        if (!ready || !db.transaction()) return false;
+        if (!ready || mirror(name) || !db.transaction()) return false;
         const auto id = idFor(name);
         const int count = countFor(id);
         if (id < 0 || count < 0 || !appendRows(id, count, urls, label)) return rollback();
         return commit();
     }
     bool removeTrack(const QString &name, int position) {
-        if (!ready || !db.transaction()) return false;
+        if (!ready || mirror(name) || !db.transaction()) return false;
         const auto id = idFor(name);
         const int count = countFor(id);
         if (position < 0 || position >= count) return rollback();
@@ -127,7 +134,7 @@ public:
         return commit();
     }
     bool moveTrack(const QString &name, int from, int to) {
-        if (!ready || !db.transaction()) return false;
+        if (!ready || mirror(name) || !db.transaction()) return false;
         const auto id = idFor(name);
         const int count = countFor(id);
         if (from < 0 || to < 0 || from >= count || to >= count) return rollback();
@@ -140,12 +147,12 @@ public:
         return commit();
     }
     bool rename(const QString &name, const QString &target) {
-        if (!ready) return false;
+        if (!ready || mirror(name)) return false;
         QSqlQuery q(db);
         return run(q,"UPDATE playlists SET name=? WHERE name=?", {target,name}) && q.numRowsAffected()==1;
     }
     bool remove(const QString &name) {
-        if (!ready) return false;
+        if (!ready || mirror(name)) return false;
         QSqlQuery q(db);
         return run(q,"DELETE FROM playlists WHERE name=?", {name}) && q.numRowsAffected()==1;
     }
