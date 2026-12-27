@@ -1,4 +1,5 @@
 #include "LinkDiscovery.h"
+#include <QCoreApplication>
 #include <QNetworkDatagram>
 #include <QUuid>
 #include <QtEndian>
@@ -174,6 +175,15 @@ bool Discovery::start(const QHostAddress &address,const QString &label,quint16 p
     const bool v4=address.protocol()==QAbstractSocket::IPv4Protocol;
     group = QHostAddress(v4 ? "224.0.0.251" : "ff02::fb");
     if (!v4) group.setScopeId(network.name());
+#ifdef Q_OS_ANDROID
+    if (network.type()==QNetworkInterface::Wifi) {
+        const auto context=QNativeInterface::QAndroidApplication::context();
+        multicastLock=QJniObject::callStaticObjectMethod("xyz/younglion/musicplayer/LinkMulticast",
+            "acquire","(Landroid/content/Context;)Landroid/net/wifi/WifiManager$MulticastLock;",
+            context.object<jobject>());
+        if (!multicastLock.isValid()) return false;
+    }
+#endif
     if (!socket.bind(v4 ? QHostAddress::AnyIPv4 : QHostAddress::AnyIPv6,5353,
                      QUdpSocket::ShareAddress|QUdpSocket::ReuseAddressHint) ||
         !socket.joinMulticastGroup(group,network)) { stop(); return false; }
@@ -206,12 +216,23 @@ void Discovery::advertise(quint32 ttl)
     lastReply.start();
 }
 
+void Discovery::closeSocket()
+{
+    socket.close();
+#ifdef Q_OS_ANDROID
+    if (multicastLock.isValid()) {
+        multicastLock.callMethod<void>("release","()V");
+        multicastLock=QJniObject();
+    }
+#endif
+}
+
 void Discovery::stop()
 {
     if (publish && socket.isOpen()) advertise(0);
     scan=publish=false;
     ticker.stop();
-    socket.close();
+    closeSocket();
     network={};
     records.clear();
     if (changed) changed({});
@@ -251,7 +272,7 @@ void Discovery::expire()
         else { visible.append(it.value()); ++it; }
     }
     if (changed) changed(visible);
-    if (!publish && !scan && socket.isOpen()) socket.close();
+    if (!publish && !scan && socket.isOpen()) closeSocket();
     if (!publish && !scan && records.isEmpty()) ticker.stop();
 }
 }

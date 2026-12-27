@@ -5,6 +5,9 @@
 #include <QUdpSocket>
 #include <QVariantMap>
 #include <functional>
+#ifdef Q_OS_ANDROID
+#include <QJniObject>
+#endif
 
 namespace younglion::link {
 // Discovery records are hints for the manual endpoint selector, never trust.
@@ -26,6 +29,10 @@ private:
     void dispatch(const QByteArray &packet);
     void read();
     void expire();
+    void closeSocket();
+#ifdef Q_OS_ANDROID
+    QJniObject multicastLock;
+#endif
     QUdpSocket socket;
     QTimer ticker;
     QElapsedTimer elapsed, lastReply;
