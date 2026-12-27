@@ -298,38 +298,40 @@ Dependencies: 1/5 before 4 and platform transport; 6/7 before 8/9; 10 before 11;
 
 ### 23. YoungLion Local Link discovery, sharing and sync (P1)
 
-- [ ] 23.0 YoungLion Local Link discovery, sharing and sync — [Architecture L1066–L1070](ARCHITECTURE.md#L1066-L1070)
-  - [ ] 23.1 Define Local Link scope, identities and capabilities — [Architecture L1072–L1076](ARCHITECTURE.md#L1072-L1076)
-  - [ ] 23.2 Implement opt-in LAN discovery and availability — [Architecture L1078–L1080](ARCHITECTURE.md#L1078-L1080)
-  - [ ] 23.3 Pair peers and enforce scoped access — [Architecture L1082–L1084](ARCHITECTURE.md#L1082-L1084)
-  - [ ] 23.4 Version the interoperable Local Link protocol — [Architecture L1086–L1088](ARCHITECTURE.md#L1086-L1088)
-  - [ ] 23.5 Model portable playlists, track lists and media manifests — [Architecture L1090–L1092](ARCHITECTURE.md#L1090-L1092)
-  - [ ] 23.6 Send and receive one-time collection copies — [Architecture L1094–L1096](ARCHITECTURE.md#L1094-L1096)
-  - [ ] 23.7 Link playlists with event-driven owner-to-peer updates — [Architecture L1098–L1100](ARCHITECTURE.md#L1098-L1100)
-  - [ ] 23.8 Reconcile offline and conflicting revisions safely — [Architecture L1102–L1104](ARCHITECTURE.md#L1102-L1104)
-  - [ ] 23.9 Transfer and cache authorized missing audio — [Architecture L1106–L1108](ARCHITECTURE.md#L1106-L1108)
-  - [ ] 23.10 Integrate Studio publishing and existing smart playlist — [Architecture L1110–L1112](ARCHITECTURE.md#L1110-L1112)
-  - [ ] 23.11 Apply remote changes through library and linked queue transaction — [Architecture L1114–L1116](ARCHITECTURE.md#L1114-L1116)
-  - [ ] 23.12 Expose Local Link controls and transfer diagnostics — [Architecture L1118–L1120](ARCHITECTURE.md#L1118-L1120)
-  - [ ] 23.13 Bound performance, background lifecycle and platform permissions — [Architecture L1122–L1124](ARCHITECTURE.md#L1122-L1124)
-  - [ ] 23.14 Qualify end-to-end synchronization, trust and recovery — [Architecture L1126–L1128](ARCHITECTURE.md#L1126-L1128)
+MP-03 is under development. See [local evidence](#mp-03-development-evidence) and the [two-device checklist](MANUAL_TESTS.md). The following contracts include broader qualification than the Linux process tests.
+
+- [ ] 23.0 YoungLion Local Link discovery, sharing and sync — [Architecture L1066–L1072](ARCHITECTURE.md#L1066-L1072)
+  - [ ] 23.1 Define Local Link scope, identities and capabilities — [Architecture L1074–L1078](ARCHITECTURE.md#L1074-L1078)
+  - [ ] 23.2 Implement opt-in LAN discovery and availability — [Architecture L1080–L1082](ARCHITECTURE.md#L1080-L1082)
+  - [ ] 23.3 Pair peers and enforce scoped access — [Architecture L1084–L1086](ARCHITECTURE.md#L1084-L1086)
+  - [ ] 23.4 Version the interoperable Local Link protocol — [Architecture L1088–L1090](ARCHITECTURE.md#L1088-L1090)
+  - [ ] 23.5 Model portable playlists, track lists and media manifests — [Architecture L1092–L1094](ARCHITECTURE.md#L1092-L1094)
+  - [ ] 23.6 Send and receive one-time collection copies — [Architecture L1096–L1098](ARCHITECTURE.md#L1096-L1098)
+  - [ ] 23.7 Link playlists with event-driven owner-to-peer updates — [Architecture L1100–L1102](ARCHITECTURE.md#L1100-L1102)
+  - [ ] 23.8 Reconcile offline and conflicting revisions safely — [Architecture L1104–L1106](ARCHITECTURE.md#L1104-L1106)
+  - [ ] 23.9 Transfer and cache authorized missing audio — [Architecture L1108–L1110](ARCHITECTURE.md#L1108-L1110)
+  - [ ] 23.10 Integrate Studio publishing and existing smart playlist — [Architecture L1112–L1114](ARCHITECTURE.md#L1112-L1114)
+  - [ ] 23.11 Apply remote changes through library and linked queue transaction — [Architecture L1116–L1118](ARCHITECTURE.md#L1116-L1118)
+  - [ ] 23.12 Expose Local Link controls and transfer diagnostics — [Architecture L1120–L1122](ARCHITECTURE.md#L1120-L1122)
+  - [ ] 23.13 Bound performance, background lifecycle and platform permissions — [Architecture L1124–L1126](ARCHITECTURE.md#L1124-L1126)
+  - [ ] 23.14 Qualify end-to-end synchronization, trust and recovery — [Architecture L1128–L1130](ARCHITECTURE.md#L1128-L1130)
 
 ### 24. Rich track metadata artwork and lyrics (P1)
 
-- [ ] 24.0 Rich track metadata artwork and lyrics — [Architecture L1130–L1134](ARCHITECTURE.md#L1130-L1134)
-  - [ ] 24.1 Define canonical track metadata and field visibility — [Architecture L1136–L1138](ARCHITECTURE.md#L1136-L1138)
-  - [ ] 24.2 Extract embedded metadata from ordinary and AI-generated audio — [Architecture L1140–L1142](ARCHITECTURE.md#L1140-L1142)
-  - [ ] 24.3 Resolve local sidecars and explicit metadata imports safely — [Architecture L1144–L1146](ARCHITECTURE.md#L1144-L1146)
-  - [ ] 24.4 Persist metadata enrichment and provenance without altering source media — [Architecture L1148–L1150](ARCHITECTURE.md#L1148-L1150)
-  - [ ] 24.5 Handle embedded, imported and shared artwork as bounded assets — [Architecture L1152–L1154](ARCHITECTURE.md#L1152-L1154)
-  - [ ] 24.6 Display plain and synchronized song lyrics — [Architecture L1156–L1160](ARCHITECTURE.md#L1156-L1160)
-  - [ ] 24.7 Receive Studio published metadata through the local integration — [Architecture L1162–L1166](ARCHITECTURE.md#L1162-L1166)
-  - [ ] 24.8 Present track details with progressive disclosure — [Architecture L1168–L1170](ARCHITECTURE.md#L1168-L1170)
-  - [ ] 24.9 Support explicit metadata editing and portable export — [Architecture L1172–L1174](ARCHITECTURE.md#L1172-L1174)
-  - [ ] 24.10 Synchronize rich metadata, artwork and lyrics through Local Link — [Architecture L1176–L1178](ARCHITECTURE.md#L1176-L1178)
-  - [ ] 24.11 Bound indexing, metadata search and UI memory — [Architecture L1180–L1182](ARCHITECTURE.md#L1180-L1182)
-  - [ ] 24.12 Qualify metadata round trips and cross-device compatibility — [Architecture L1184–L1186](ARCHITECTURE.md#L1184-L1186)
-  - [ ] 24.13 Enforce demand-only metadata lifetime and immediate unloading — [Architecture L1188–L1194](ARCHITECTURE.md#L1188-L1194)
+- [ ] 24.0 Rich track metadata artwork and lyrics — [Architecture L1132–L1136](ARCHITECTURE.md#L1132-L1136)
+  - [ ] 24.1 Define canonical track metadata and field visibility — [Architecture L1138–L1140](ARCHITECTURE.md#L1138-L1140)
+  - [ ] 24.2 Extract embedded metadata from ordinary and AI-generated audio — [Architecture L1142–L1144](ARCHITECTURE.md#L1142-L1144)
+  - [ ] 24.3 Resolve local sidecars and explicit metadata imports safely — [Architecture L1146–L1148](ARCHITECTURE.md#L1146-L1148)
+  - [ ] 24.4 Persist metadata enrichment and provenance without altering source media — [Architecture L1150–L1152](ARCHITECTURE.md#L1150-L1152)
+  - [ ] 24.5 Handle embedded, imported and shared artwork as bounded assets — [Architecture L1154–L1156](ARCHITECTURE.md#L1154-L1156)
+  - [ ] 24.6 Display plain and synchronized song lyrics — [Architecture L1158–L1162](ARCHITECTURE.md#L1158-L1162)
+  - [ ] 24.7 Receive Studio published metadata through the local integration — [Architecture L1164–L1168](ARCHITECTURE.md#L1164-L1168)
+  - [ ] 24.8 Present track details with progressive disclosure — [Architecture L1170–L1172](ARCHITECTURE.md#L1170-L1172)
+  - [ ] 24.9 Support explicit metadata editing and portable export — [Architecture L1174–L1176](ARCHITECTURE.md#L1174-L1176)
+  - [ ] 24.10 Synchronize rich metadata, artwork and lyrics through Local Link — [Architecture L1178–L1180](ARCHITECTURE.md#L1178-L1180)
+  - [ ] 24.11 Bound indexing, metadata search and UI memory — [Architecture L1182–L1184](ARCHITECTURE.md#L1182-L1184)
+  - [ ] 24.12 Qualify metadata round trips and cross-device compatibility — [Architecture L1186–L1188](ARCHITECTURE.md#L1186-L1188)
+  - [ ] 24.13 Enforce demand-only metadata lifetime and immediate unloading — [Architecture L1190–L1196](ARCHITECTURE.md#L1190-L1196)
 
 ## Open issue coverage
 
@@ -443,3 +445,13 @@ The root [manual record](MANUAL_TESTS.md) keeps MP-01 device acceptance pending.
 ## Evidence maintenance
 
 Record completed evidence beside the brief or linked report. Keep specialized docs current when contracts or observed results change. Reconcile future issues without renumbering. No release metadata, request or package changes are implied.
+
+## MP-03 development evidence
+
+These are local Linux Qt 6.8.2 results from the MP-03 branch of development based on `5ddb83e`. A checked subtask here records a reproducible observation only. Physical and cross-platform criteria remain open above.
+
+- [x] Evidence for 23.3–23.7 · `bb0e774`, `9013a6d`, `db66535` · [Process test](tests/link-session.cpp) uses TLS on loopback, distinct temporary profiles, two SQLite stores per profile and private media directories. `local-link-session`, `local-link-sync` and `local-link-edits` passed. A new process opens the received WAV after sender exit, compares its digest and requires nonzero decoded samples. Six applied revisions covered name collision, rename, duplicate reorder, removal, empty and deletion. Desktop sound output was not inferred from decoder samples.
+- [x] Evidence for 23.8–23.10 · `43cc4a9`, `2cd3022` · `local-link-studio` passed for a completed Player smart-list projection. `local-link-interrupt` resumed a 320,044-byte second WAV after 262,144 bytes. Four received chunks covered both WAVs. `local-link-refuse` and `local-link-unauthorized` left no imported playlist or staged media. Direct Studio publisher interoperability remains unverified.
+- [x] Evidence for 23.12–23.13 · `4a485b2`, `ab224d6` · `theme-ui` passed offscreen in tr_TR and az_AZ, including disabled startup and switch activation. The multicast Java helper compiled against API 35. The Qt 6.8.3 arm64-v8a native module linked with the discovery path. This does not establish Wi-Fi delivery, device playback or APK installation.
+- [x] Evidence for 24.10 · `a5aafa1` · `local-link-tags` applied a Unicode artist and a second album revision, then verified the received summary after reopening. Audio bytes across both revisions totaled 320,044 for the 320,044-byte fixture.
+- [x] Evidence for 24.12–24.13 · `970c359` · [Queue tests](tests/player-queue.cpp), `player-lazy-library` and `player-details` passed. Two scans of 10,000 empty MP3 placeholders took 3,137 and 1,293 ms with maximum sampled event gaps of 60 and 31 ms and zero rich reads. Startup before importing took 493 ms. A separate 100-switch WAV test took 15,253 ms. Linux RSS samples in KiB were 33,704 before, 51,292 at midpoint, 51,412 at end and 55,240 peak sampled. The live payload counters were zero after each close. These samples include Qt and allocator memory and do not establish an Android PSS budget.
