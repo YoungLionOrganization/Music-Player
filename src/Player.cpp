@@ -955,7 +955,10 @@ void Player::writePlaybackMetadata()
     connect(watcher, &QFutureWatcher<bool>::finished, this, [this, watcher] {
         m_metadataWriteActive = false;
         if (!watcher->result()) qWarning("Could not cache playback metadata");
-        else if (m_libraryField) refreshLibraryModel();
+        else {
+            if (m_libraryField) refreshLibraryModel();
+            emit indexedSummaryChanged();
+        }
         watcher->deleteLater();
         if (m_metadataWriteScheduled) writePlaybackMetadata();
     });
@@ -980,6 +983,10 @@ void Player::writePlaybackMetadata()
 QVariantMap Player::trackMetadata(const QUrl &url) const
 {
     auto metadata = younglion::cachedMetadata(m_libraryDb,url);
+    const auto shared=m_playlistStore.linkSummary(url);
+    for (auto key : {"title","artist","album"})
+        if (metadata.value(key).toString().isEmpty() && !shared.value(key).toString().isEmpty())
+            metadata.insert(key,shared.value(key));
     const auto studioTitle = resonanceTitle(url);
     if (!studioTitle.isEmpty()) {
         metadata.insert("title", studioTitle);
@@ -1213,6 +1220,7 @@ void Player::finishMetadataProbe(bool success)
         // Yield between tracks; never schedule an unbounded set of decoders.
         QTimer::singleShot(25,this,&Player::nextMetadataProbe);
     } else {
+        if (stored) emit indexedSummaryChanged();
         deliverDetails(url, tags);
     }
 }

@@ -2,6 +2,7 @@
 #include "LinkExchange.h"
 #include "LinkExport.h"
 #include "LinkAssets.h"
+#include "TrackMetadata.h"
 #include "PlaylistStore.h"
 #include "LibrarySources.h"
 #include <QJsonDocument>
@@ -61,7 +62,7 @@ bool LinkExchange::open()
         index.setDatabaseName(library);
         initialized = index.open() && QSqlQuery(index).exec(
             "CREATE TABLE IF NOT EXISTS tracks(url TEXT PRIMARY KEY,title TEXT NOT NULL)") &&
-            installLibrarySources(index);
+            installLibrarySources(index) && younglion::installMetadata(index);
     }
     QSqlDatabase::removeDatabase(libraryConnection);
     if (!initialized) return false;
@@ -266,6 +267,7 @@ void LinkExchange::prepare(const QString &name,const QVariantList &tracks,bool a
     QJsonObject previous;
     qint64 revision = 0, ack = 0;
     QHash<QString,QStringList> old;
+    QHash<QString,QJsonObject> prior;
     if (linked) {
         QSqlQuery history(db);
         if (!run(history,"SELECT revision,acked,last,positions FROM link_publish WHERE peer=? AND collection=?",
@@ -276,8 +278,12 @@ void LinkExchange::prepare(const QString &name,const QVariantList &tracks,bool a
         const auto paths = QJsonDocument::fromJson(history.value(3).toByteArray()).array();
         const auto entries = previous.value("entries").toArray();
         if (paths.size()!=entries.size()) return;
-        for (int i=0;i<paths.size();++i)
-            old[paths.at(i).toString()].append(entries.at(i).toObject().value("occurrence").toString());
+        for (int i=0;i<paths.size();++i) {
+            const auto entry=entries.at(i).toObject();
+            const auto occurrence=entry.value("occurrence").toString();
+            old[paths.at(i).toString()].append(occurrence);
+            prior.insert(occurrence,entry);
+        }
     }
     QJsonArray positions;
     if (!session.authorized() || !session.supports(linked ? "link-v1" : "copy-v1") ||
@@ -315,6 +321,22 @@ void LinkExchange::prepare(const QString &name,const QVariantList &tracks,bool a
                 sources.insert(hash,file.fileName());
             }
             entry.insert(type,QJsonObject{{"hash",hash},{"size",data.size()}});
+        }
+        if (offered & 4) {
+            QSqlQuery fields(db);
+            if (!run(fields,"SELECT title,artist,album FROM music.track_metadata WHERE url=?",{key}))
+                return reject(tr("Storage unavailable"));
+            if (fields.next()) {
+                for (int column=0;column<3;++column) {
+                    const auto text=fields.value(column).toString();
+                    if (safeLabel(text)) entry.insert(column==0 ? "title" : column==1 ? "artist" : "album",text);
+                }
+            }
+            auto previousFields=prior.value(occurrence);
+            const auto oldRevision=previousFields.take("metadataRevision").toString().toLongLong();
+            previousFields.remove("hash");
+            previousFields.remove("size");
+            entry.insert("metadataRevision",QString::number(oldRevision+int(entry!=previousFields)));
         }
         if (audio) {
             if (prepared.contains(key)) {
@@ -427,6 +449,17 @@ static bool validOffer(const QJsonObject &packet)
             !safeLabel(row.value("title").toString())) return false;
         ids.insert(id);
         int extras=0;
+        if (packet.value("fields").toInt() & 4) {
+            const auto value=row.value("metadataRevision").toString();
+            if (value.toLongLong()<=0 || value.toLongLong()>revision ||
+                QString::number(value.toLongLong())!=value) return false;
+            ++extras;
+            for (auto field : {"artist","album"}) {
+                if (!row.contains(field)) continue;
+                if (!safeLabel(row.value(field).toString())) return false;
+                ++extras;
+            }
+        }
         for (const auto &type : {QStringLiteral("cover"),QStringLiteral("lyrics")}) {
             if (!row.contains(type)) continue;
             const auto descriptor=row.value(type).toObject();
@@ -444,6 +477,23 @@ static bool validOffer(const QJsonObject &packet)
         } else if (row.size()!=2+extras) return false;
     }
     return bytes == packet.value("bytes").toInteger(-1);
+}
+
+// Do not retain declined optional text in the receipt used for retry checks.
+static QJsonObject receipt(QJsonObject packet,int fields)
+{
+    packet.remove("id");
+    if (!(fields & 4) && (packet.value("fields").toInt() & 4)) {
+        QJsonArray retained;
+        for (const auto &entry : packet.value("entries").toArray()) {
+            auto row=entry.toObject();
+            row.remove("artist");
+            row.remove("album");
+            retained.append(row);
+        }
+        packet.insert("entries",retained);
+    }
+    return packet;
 }
 
 void LinkExchange::receive(const QJsonObject &packet)
@@ -468,7 +518,7 @@ void LinkExchange::receive(const QJsonObject &packet)
     if (type=="offer" && receiving && incoming.isEmpty() && outgoing.isEmpty() && validOffer(packet)) {
         QSqlQuery q(db);
         const bool linked = packet.value("mode")=="link";
-        if (packet.value("fields").toInt()<0 || packet.value("fields").toInt()>3 ||
+        if (packet.value("fields").toInt()<0 || packet.value("fields").toInt()>7 ||
             (packet.value("fields").toInt() && !session.supports("track-metadata-v1")))
             return reject(tr("Unsupported fields"));
         if (!session.supports(linked ? "link-v1" : "copy-v1") ||
@@ -487,9 +537,8 @@ void LinkExchange::receive(const QJsonObject &packet)
             const bool once = policy==1 && requested==id.toString();
             if (revision==last) {
                 auto before = QJsonDocument::fromJson(q.value(3).toByteArray()).object();
-                auto retry = packet;
+                auto retry = receipt(packet,accepted);
                 before.remove("id");
-                retry.remove("id");
                 if (before!=retry) return reject(tr("Conflicting revision"));
                 if (!once) {
                     session.send({{"type","ack"},{"collection",id},{"revision",packet.value("revision")}});
@@ -670,14 +719,20 @@ bool LinkExchange::store(QString &name,QString &former)
                          "VALUES(?,?,?,?,strftime('%s','now')) ON CONFLICT(peer,collection) DO UPDATE SET "
                          "updated=excluded.updated,paused=?",
                          {peer,origin,policy,accepted,incoming.value("deleted").toBool()})) return false;
-    if (!run(q,"DELETE FROM link_assets WHERE playlist=?",{playlist})) return false;
+    if (!run(q,"DELETE FROM link_assets WHERE playlist=?",{playlist}) ||
+        !run(q,"DELETE FROM link_summaries WHERE playlist=?",{playlist})) return false;
     int position = 0;
     const auto entries = incoming.value("entries").toArray();
     for (const auto &value : entries) {
         const auto row = value.toObject();
         const auto path = received.value(row.value("hash").toString());
         const auto url = path.isEmpty() ? QString() : QUrl::fromLocalFile(path).toString(QUrl::FullyEncoded);
-        if (accepted && !run(q,"INSERT INTO link_assets VALUES(?,?,?,?,?)",
+        if (!run(q,"INSERT INTO link_summaries VALUES(?,?,?,?,?,?,?)",
+                 {playlist,row.value("occurrence").toString(),url,row.value("title").toString(),
+                  accepted & 4 ? row.value("artist").toString() : QString(),
+                  accepted & 4 ? row.value("album").toString() : QString(),
+                  row.value("metadataRevision").toString().toLongLong()})) return false;
+        if ((accepted & 3) && !run(q,"INSERT INTO link_assets VALUES(?,?,?,?,?)",
             {playlist,row.value("occurrence").toString(),url,
              accepted & coverGrant ? row.value("cover").toObject().value("hash").toString() : QString(),
              accepted & lyricsGrant ? row.value("lyrics").toObject().value("hash").toString() : QString()}))
@@ -692,6 +747,6 @@ bool LinkExchange::store(QString &name,QString &former)
     return run(q,"UPDATE playlists SET track_count=? WHERE id=?",{position,playlist}) &&
         run(q,"INSERT OR REPLACE INTO link_receipts VALUES(?,?,?,?,?)",{peer,origin,
             incoming.value("revision").toString().toLongLong(),playlist,
-            QJsonDocument(incoming).toJson(QJsonDocument::Compact)});
+            QJsonDocument(receipt(incoming,accepted)).toJson(QJsonDocument::Compact)});
 }
 }

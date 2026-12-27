@@ -20,6 +20,7 @@ int main(int argc, char **argv)
     const bool interrupt=app.arguments().contains("--interrupt");
     const bool refuse=app.arguments().contains("--refuse");
     const bool unauthorized=app.arguments().contains("--unauthorized");
+    const bool tags=app.arguments().contains("--tags");
     const bool edits = app.arguments().contains("--edits");
     const bool demand = app.arguments().contains("--demand");
     const bool assets = app.arguments().contains("--assets");
@@ -48,10 +49,15 @@ int main(int argc, char **argv)
         const bool linked = app.arguments().contains("--link");
         if (linked && (store.rename("Offline test","Changed") ||
                        store.removeTrack("Offline test",0) || store.remove("Offline test"))) return 27;
-        if (rows.size()!=(demand ? 1 : studio ? 2 : linked ? 3 : 1)) return 12;
-        if (linked && !studio && !demand && (rows.first().toMap().value("url")!=rows.last().toMap().value("url") ||
+        if (rows.size()!=((demand || tags) ? 1 : studio ? 2 : linked ? 3 : 1)) return 12;
+        if (linked && !studio && !demand && !tags && (rows.first().toMap().value("url")!=rows.last().toMap().value("url") ||
             rows.at(1).toMap().value("url")==rows.first().toMap().value("url"))) return 20;
         const auto url = rows.first().toMap().value("url").toUrl();
+        if (tags) {
+            const auto fields=store.linkSummary(url);
+            if (fields.value("artist")!="İşıq" || fields.value("album")!="New album" ||
+                fields.value("revision").toInt()!=2) return 54;
+        }
         if (describe(url.toLocalFile()).hash != app.arguments().at(3)) return 13;
         if (assets) {
             const auto assetsForTrack = store.assetReferences(url);
@@ -132,6 +138,7 @@ int main(int argc, char **argv)
         }
         if (++approvals != 1) return app.exit(21);
         expected = manifest.value("entries").toArray().first().toObject().value("hash").toString();
+        if (tags) exchange.acceptFields(false,false,true);
         if (assets) exchange.acceptFields(!deny,!deny);
         if (demand) exchange.approveDemand();
         else exchange.approve(!metadataOnly);
@@ -186,6 +193,22 @@ int main(int argc, char **argv)
                              app.arguments().at(1).toUShort(),false);
             });
     });
+    auto writeTags=[&](const QString &album) {
+        const auto name=QStringLiteral("summary-fixture");
+        auto db=QSqlDatabase::database(name,false);
+        if (!db.isValid()) {
+            db=QSqlDatabase::addDatabase("QSQLITE",name);
+            db.setDatabaseName(temp.filePath("library.sqlite"));
+            if (!db.open()) return false;
+        }
+        QSqlQuery q(db);
+        q.prepare("INSERT OR REPLACE INTO track_metadata(url,size,modified,title,artist,album) VALUES(?,320044,0,?,?,?)");
+        q.addBindValue(QUrl::fromLocalFile(temp.filePath("tone.wav")).toString(QUrl::FullyEncoded));
+        q.addBindValue("Generated tone");
+        q.addBindValue("İşıq");
+        q.addBindValue(album);
+        return q.exec();
+    };
     QObject::connect(&exchange,&LinkExchange::acknowledged,&app,[&] {
         if (demand) {
             if (++acks == 1) {
@@ -193,6 +216,12 @@ int main(int argc, char **argv)
                 return;
             }
             return app.exit(transferred == 320044 ? 0 : 36);
+        }
+        if (tags) {
+            if (++acks==2) return app.exit(transferred==320044 ? 0 : 55);
+            if (!writeTags("New album")) return app.exit(56);
+            exchange.refresh();
+            return;
         }
         if (linked && ++acks == 1) {
             const auto links = exchange.links();
@@ -264,6 +293,10 @@ int main(int argc, char **argv)
             if (!owner.open(temp.filePath("playlists.sqlite"),{},{},{}) ||
                 !owner.store("Offline test",{QUrl::fromLocalFile(source)},false,
                     [](const QUrl &url){return url.fileName();})) return app.exit(26);
+            if (tags) {
+                if (!writeTags("Old album")) return app.exit(57);
+                exchange.offerFields(false,false,true);
+            }
             exchange.publishPlaylist("Offline test", true);
             return;
         }
@@ -302,7 +335,7 @@ int main(int argc, char **argv)
         other.start(app.applicationFilePath(), {QString::number(session.port()), identity.pin(),linked ? "--link" : "--copy", reconnect ? "--reconnect" : "--stay",studio ? "--studio" : "--player", demand ? "--demand" : "--normal",
                 assets ? "--assets" : "--basic", deny ? "--deny" : "--allow", metadataOnly ? "--metadata" : "--audio", edits ? "--edits" : "--normal",
                 interrupt ? "--interrupt" : "--normal", refuse ? "--refuse" : "--normal",
-                unauthorized ? "--unauthorized" : "--normal"});
+                unauthorized ? "--unauthorized" : "--normal",tags ? "--tags" : "--normal"});
     }
     const int result = app.exec();
     if (result || client) return result;
@@ -316,5 +349,5 @@ int main(int argc, char **argv)
     qInfo() << "Media bytes" << transferred << "pair to sender exit ms" << latency.elapsed();
     if (expected.isEmpty()) return 18;
     return QProcess::execute(app.applicationFilePath(), {"--offline", temp.path(), expected, linked ? "--link" : "--copy",studio ? "--studio" : "--player", demand ? "--demand" : "--normal",
-                assets ? "--assets" : "--basic", deny ? "--deny" : "--allow", metadataOnly ? "--metadata" : "--audio", edits ? "--edits" : "--normal"});
+                assets ? "--assets" : "--basic", deny ? "--deny" : "--allow", metadataOnly ? "--metadata" : "--audio", edits ? "--edits" : "--normal",tags ? "--tags" : "--normal"});
 }

@@ -21,8 +21,8 @@ public:
     QVariantList links() const;
     bool manage(const QString &id,const QString &action);
     bool revoke(const QString &peer);
-    void offerFields(bool cover,bool lyrics) { offered=int(cover)+2*int(lyrics); }
-    void acceptFields(bool cover,bool lyrics) { accepted=int(cover)+2*int(lyrics); }
+    void offerFields(bool cover,bool lyrics,bool summary=false) { offered=int(cover)+2*int(lyrics)+4*int(summary); }
+    void acceptFields(bool cover,bool lyrics,bool summary=false) { accepted=int(cover)+2*int(lyrics)+4*int(summary); }
     void approve(bool audio);
     void approveDemand() { policy=1; approve(false); }
     void cancel();

@@ -2112,21 +2112,25 @@ Item {
                                 property string playlist: ""
                                 property string pendingId: pending.collection || ""
                                 onPendingIdChanged: {
+                                    acceptSummary.checked = false
                                     acceptCover.checked = false
                                     acceptLyrics.checked = false
                                 }
                                 function run(action, args) {
                                     if (action === "approve") {
+                                        args.summary = acceptSummary.checked
                                         args.cover = acceptCover.checked
                                         args.lyrics = acceptLyrics.checked
                                     }
                                     if (action === "copy" || action === "link") {
+                                        args.summary = includeSummary.checked
                                         args.cover = includeCover.checked
                                         args.lyrics = includeLyrics.checked
                                     }
                                     if (service) service.command(action, args || {})
                                 }
                                 function select(name, rows) {
+                                    includeSummary.checked = false
                                     includeCover.checked = false
                                     includeLyrics.checked = false
                                     includeAudio.checked = false
@@ -2259,6 +2263,11 @@ Item {
                                                 .arg(linkPanel.pending.entries.length).arg(linkPanel.pending.bytes) : ""
                                     }
                                     CheckBox {
+                                        id: acceptSummary
+                                        visible: !!(linkPanel.pending.fields & 4)
+                                        text: qsTr("Save shared artist and album")
+                                    }
+                                    CheckBox {
                                         id: acceptCover
                                         visible: !!(linkPanel.pending.fields & 1)
                                         text: qsTr("Receive cover art")
@@ -2360,6 +2369,11 @@ Item {
                                         text: qsTr("Include audio as tag-free WAV")
                                     }
                                     CheckBox {
+                                        id: includeSummary
+                                        visible: linkPanel.chosen.length > 0
+                                        text: qsTr("Share indexed title, artist and album")
+                                    }
+                                    CheckBox {
                                         id: includeCover
                                         visible: linkPanel.chosen.length > 0
                                         text: qsTr("Share cover art")
@@ -2378,6 +2392,7 @@ Item {
                                             .arg(linkPanel.review.count).arg(linkPanel.review.bytes) + "\n"
                                             + linkPanel.info.id + " → " + linkPanel.review.peer + "\n"
                                             + [linkPanel.review.audio ? qsTr("Include audio as tag-free WAV") : qsTr("Metadata only"),
+                                               linkPanel.review.fields & 4 ? qsTr("Share indexed title, artist and album") : "",
                                                linkPanel.review.fields & 1 ? qsTr("Share cover art") : "",
                                                linkPanel.review.fields & 2 ? qsTr("Share published lyrics") : ""].filter(Boolean).join(" · ") : ""
                                     }

@@ -228,12 +228,14 @@ public:
             if (action=="approve" && receiving &&
                 args.value("id")==view.value("offer").toMap().value("collection")) {
                 view.remove("offer");
-                exchange.acceptFields(args.value("cover").toBool(),args.value("lyrics").toBool());
+                exchange.acceptFields(args.value("cover").toBool(),args.value("lyrics").toBool(),
+                                     args.value("summary").toBool());
                 status(tr("Receiving"));
                 if (args.value("demand").toBool()) exchange.approveDemand();
                 else exchange.approve(audio);
             } else if (action=="link") {
-                exchange.offerFields(args.value("cover").toBool(),args.value("lyrics").toBool());
+                exchange.offerFields(args.value("cover").toBool(),args.value("lyrics").toBool(),
+                                     args.value("summary").toBool());
                 status(tr("Publishing playlist"));
                 if (args.value("studio").toBool()) exchange.publishStudio(name,audio);
                 else exchange.publishPlaylist(name,audio);
@@ -243,7 +245,8 @@ public:
                     status(tr("Waiting for approval"));
                 }
             } else if (action=="copy") {
-                exchange.offerFields(args.value("cover").toBool(),args.value("lyrics").toBool());
+                exchange.offerFields(args.value("cover").toBool(),args.value("lyrics").toBool(),
+                                     args.value("summary").toBool());
                 status(tr("Preparing copy"));
                 exchange.share(name,args.value("tracks").toList(),audio);
             }
@@ -295,6 +298,12 @@ LinkController::LinkController(Player &player) : host(player)
     coalesce->setInterval(350);
     connect(&host,&Player::playlistsChanged,this,[this,coalesce] {
         if (active) coalesce->start();
+    });
+    connect(&host,&Player::indexedSummaryChanged,this,[this,coalesce] {
+        if (active) coalesce->start();
+    });
+    connect(&host,&Player::metadataIndexingChanged,this,[this,coalesce] {
+        if (active && !host.metadataIndexing()) coalesce->start();
     });
     connect(coalesce,&QTimer::timeout,this,[this]{ command("refresh",{}); });
     connect(qGuiApp,&QGuiApplication::applicationStateChanged,this,[this](Qt::ApplicationState state) {

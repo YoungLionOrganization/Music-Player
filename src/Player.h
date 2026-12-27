@@ -311,6 +311,7 @@ signals:
     void trackDetailsClosed();
     void trackMetadataReady(const QUrl &url, const QVariantMap &metadata);
     void metadataIndexingChanged();
+    void indexedSummaryChanged();
     void trackArtworkReady(const QUrl &url, const QUrl &artwork);
     void playlistsChanged();
     void selectedPlaylistCountChanged();

@@ -29,6 +29,9 @@ public:
             !q.exec("CREATE TABLE IF NOT EXISTS playlist_tracks(playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE, position INTEGER NOT NULL, url TEXT NOT NULL, title TEXT NOT NULL, PRIMARY KEY(playlist_id, position))") ||
             !q.exec("CREATE TABLE IF NOT EXISTS link_assets(playlist INTEGER REFERENCES playlists(id) ON DELETE CASCADE,"
                     "occurrence TEXT,url TEXT,cover TEXT,lyrics TEXT,PRIMARY KEY(playlist,occurrence))") ||
+            !q.exec("CREATE TABLE IF NOT EXISTS link_summaries(playlist INTEGER REFERENCES playlists(id) ON DELETE CASCADE,"
+                    "occurrence TEXT,url TEXT,title TEXT,artist TEXT,album TEXT,revision INTEGER,PRIMARY KEY(playlist,occurrence))") ||
+            !q.exec("CREATE INDEX IF NOT EXISTS link_summary_url ON link_summaries(url)") ||
             !q.exec("CREATE INDEX IF NOT EXISTS link_assets_url ON link_assets(url)") ||
             !q.exec("CREATE TABLE IF NOT EXISTS link_mirrors(playlist INTEGER PRIMARY KEY REFERENCES playlists(id) ON DELETE CASCADE)") ||
             !q.exec("CREATE TABLE IF NOT EXISTS playlist_meta(key TEXT PRIMARY KEY)")) return false;
@@ -92,6 +95,13 @@ public:
         return result;
     }
     bool contains(const QString &name) const { return idFor(name) >= 0; }
+    QVariantMap linkSummary(const QUrl &url) const {
+        QSqlQuery q(db);
+        if (!ready || url.isEmpty() ||
+            !run(q,"SELECT title,artist,album,revision FROM link_summaries WHERE url=? ORDER BY rowid DESC LIMIT 1",
+                 {url.toString(QUrl::FullyEncoded)}) || !q.next()) return {};
+        return {{"title",q.value(0)},{"artist",q.value(1)},{"album",q.value(2)},{"revision",q.value(3)}};
+    }
     QVariantMap assetReferences(const QUrl &url) const {
         QSqlQuery q(db);
         if (!ready || !run(q,"SELECT cover,lyrics FROM link_assets WHERE url=? ORDER BY rowid DESC LIMIT 1",
