@@ -32,6 +32,7 @@ signals:
     void preview(const QVariantMap &review);
     void offer(const QJsonObject &manifest);
     void failure(const QString &message);
+    void queueChanged(const QStringList &pending);
     void progress(qint64 done, qint64 total);
     void committed(const QString &name,const QString &former);
     void acknowledged();
@@ -43,6 +44,7 @@ private:
     void receiveBytes(const QByteArray &data);
     void next();
     void request();
+    void updateQueue();
     void serve(const QJsonObject &packet);
     void publish();
     void reject(const QString &reason);

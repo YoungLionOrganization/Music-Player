@@ -144,7 +144,13 @@ int main(int argc, char **argv)
         else exchange.approve(!metadataOnly);
     });
     int commits = 0;
+    int maxQueued=0,queued=0;
+    QObject::connect(&exchange,&LinkExchange::queueChanged,&app,[&](const QStringList &titles) {
+        queued=int(titles.size());
+        maxQueued=qMax(maxQueued,queued);
+    });
     QObject::connect(&exchange,&LinkExchange::committed,&app,[&] {
+        if (queued || (metadataOnly && maxQueued) || (!metadataOnly && !demand && !maxQueued)) return app.exit(59);
         if (metadataOnly) {
             const auto copies=exchange.links();
             if (copies.size()!=1 || !copies.first().toMap().value("copy").toBool() ||

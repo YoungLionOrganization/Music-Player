@@ -76,6 +76,11 @@ public:
             view["offer"] = offer.toVariantMap();
             status(tr("Incoming collection"));
         });
+        connect(&exchange,&LinkExchange::queueChanged,this,[this](const QStringList &pending) {
+            view["queued"]=pending;
+            view.remove("progress");
+            emit updated(view);
+        });
         connect(&exchange,&LinkExchange::progress,this,[this](qint64 bytes,qint64 total) {
             if (bytes<total && progress.isValid() && progress.elapsed()<150) return;
             progress.start();
@@ -119,6 +124,7 @@ public:
             if (!ready || !QSslSocket::supportsSsl()) return status(tr("Protected identity or TLS unavailable"));
             running = true;
             view["id"] = identity.id;
+            setLimit(QSettings().value("link/limitMiB",1024).toInt());
             view["peers"] = identity.peers();
             addresses();
             receiving = QSettings().value("link/receive",false).toBool();
@@ -135,7 +141,11 @@ public:
             return;
         }
         if (!running) return;
-        if (action=="interfaces") {
+        if (action=="limit") {
+            setLimit(args.value("mib").toInt());
+            QSettings().setValue("link/limitMiB",view.value("limitMiB"));
+            emit updated(view);
+        } else if (action=="interfaces") {
             addresses();
             emit updated(view);
         } else if (action=="receive") {
@@ -256,6 +266,12 @@ signals:
     void updated(const QVariantMap &state);
     void imported(const QString &name,const QString &former);
 private:
+    void setLimit(int mib)
+    {
+        const int value=qBound(1,mib,1024);
+        view["limitMiB"]=value;
+        exchange.setBudget(qint64(value)*1024*1024);
+    }
     void addresses()
     {
         QStringList choices;

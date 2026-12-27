@@ -2352,6 +2352,27 @@ Item {
                                             }
                                         }
                                     }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        wrapMode: Text.WordWrap
+                                        text: qsTr("Limit per transfer (MiB)")
+                                    }
+                                    SpinBox {
+                                        from: 1
+                                        to: 1024
+                                        value: linkPanel.info.limitMiB || 1024
+                                        editable: true
+                                        Accessible.name: qsTr("Limit per transfer (MiB)")
+                                        onValueModified: linkPanel.run("limit", {mib: value})
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        wrapMode: Text.WrapAnywhere
+                                        textFormat: Text.PlainText
+                                        visible: !!linkPanel.info.queued && linkPanel.info.queued.length > 0
+                                        text: visible ? qsTr("Download queue (%1)").arg(linkPanel.info.queued.length)
+                                              + "\n" + linkPanel.info.queued.slice(0, 8).join("\n") : ""
+                                    }
                                     ProgressBar {
                                         Layout.fillWidth: true
                                         visible: linkPanel.info.progress !== undefined

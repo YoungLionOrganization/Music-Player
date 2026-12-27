@@ -179,6 +179,7 @@ bool LinkExchange::revoke(const QString &peer)
 void LinkExchange::reset()
 {
     reviewing=false;
+    emit queueChanged({});
     stage.close();
     outgoing = {};
     incoming = {};
@@ -596,7 +597,24 @@ void LinkExchange::approve(bool audio)
     download = audio && incoming.value("audio").toBool();
     if (policy!=1) policy=download ? 2 : 0;
     remaining = budget;
+    updateQueue();
     next();
+}
+
+void LinkExchange::updateQueue()
+{
+    QStringList pending;
+    QSet<QString> seen;
+    if (download) {
+        for (const auto &value : incoming.value("entries").toArray()) {
+            const auto row=value.toObject();
+            const auto hash=row.value("hash").toString();
+            if (seen.contains(hash) || received.contains(hash)) continue;
+            seen.insert(hash);
+            pending.append(row.value("title").toString());
+        }
+    }
+    emit queueChanged(pending);
 }
 
 void LinkExchange::next()
@@ -627,6 +645,7 @@ void LinkExchange::next()
         if (!stage.begin(current,remaining)) return reject(tr("Insufficient space or unsafe destination"));
         if (stage.offset()!=current.size) {
             remaining -= current.size;
+            updateQueue();
             return request();
         }
         const auto path = stage.finish();
@@ -674,6 +693,7 @@ void LinkExchange::receiveBytes(const QByteArray &data)
     const auto path = stage.finish();
     if (path.isEmpty()) return reject(tr("Audio verification failed"));
     received.insert(current.hash,path);
+    updateQueue();
     next();
 }
 
