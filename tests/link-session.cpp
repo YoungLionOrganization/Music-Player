@@ -13,7 +13,22 @@
 #include <QTemporaryDir>
 #include <QTimer>
 #include <cstdio>
+#include <ctime>
 using namespace younglion::link;
+
+static void writeTone(QFile &file)
+{
+    QDataStream out(&file);
+    out.setByteOrder(QDataStream::LittleEndian);
+    file.write("RIFF");
+    out << quint32(36 + 320000);
+    file.write("WAVEfmt ");
+    out << quint32(16) << quint16(1) << quint16(1) << quint32(16000)
+        << quint32(32000) << quint16(2) << quint16(16);
+    file.write("data");
+    out << quint32(320000);
+    for (int i=0;i<160000;++i) out << qint16(5000*std::sin(i*0.125));
+}
 
 int main(int argc, char **argv)
 {
@@ -131,6 +146,35 @@ int main(int argc, char **argv)
         q.addBindValue(url);
         return q.exec() && db.commit();
     };
+    const bool playback=!client && app.arguments().contains("--playback");
+    std::unique_ptr<QAudioBufferOutput> tap;
+    std::unique_ptr<QMediaPlayer> player;
+    QElapsedTimer transfer;
+    std::clock_t cpu=0;
+    int buffers=0;
+    qint64 previous=0, largestGap=0, transferMs=-1;
+    if (playback) {
+        QFile background(temp.filePath("playing.wav"));
+        if (!background.open(QIODevice::WriteOnly)) return 60;
+        writeTone(background);
+        background.close();
+        tap=std::make_unique<QAudioBufferOutput>();
+        player=std::make_unique<QMediaPlayer>();
+        player->setAudioBufferOutput(tap.get());
+        player->setSource(QUrl::fromLocalFile(background.fileName()));
+        QObject::connect(tap.get(),&QAudioBufferOutput::audioBufferReceived,&app,[&](const QAudioBuffer &buffer) {
+            if (!buffer.isValid()) return;
+            if (++buffers==1) {
+                transfer.start();
+                cpu=std::clock();
+                exchange.approve(true);
+            } else {
+                const auto elapsed=transfer.elapsed();
+                largestGap=qMax(largestGap,elapsed-previous);
+                previous=elapsed;
+            }
+        });
+    }
     QString expected;
     QObject::connect(&exchange,&LinkExchange::offer,&app,[&](const QJsonObject &manifest) {
         if (refuse) return exchange.cancel();
@@ -143,6 +187,7 @@ int main(int argc, char **argv)
         expected = manifest.value("entries").toArray().first().toObject().value("hash").toString();
         if (tags) exchange.acceptFields(false,false,true);
         if (assets) exchange.acceptFields(!deny,!deny);
+        if (playback) return player->play();
         if (demand) exchange.approveDemand();
         else exchange.approve(!metadataOnly);
     });
@@ -153,6 +198,13 @@ int main(int argc, char **argv)
         maxQueued=qMax(maxQueued,queued);
     });
     QObject::connect(&exchange,&LinkExchange::committed,&app,[&] {
+        if (playback) {
+            if (!transfer.isValid() || player->playbackState()!=QMediaPlayer::PlayingState) return app.exit(61);
+            transferMs=transfer.elapsed();
+            qInfo() << "Cumulative audio bytes" << transferred << "delivery ms" << transferMs
+                    << "receiver CPU ms" << 1000.*(std::clock()-cpu)/CLOCKS_PER_SEC
+                    << "decoded buffers" << buffers << "largest callback gap ms" << largestGap;
+        }
         if (queued || (metadataOnly && maxQueued) || (!metadataOnly && !demand && !maxQueued)) return app.exit(59);
         if (metadataOnly) {
             const auto copies=exchange.links();
@@ -287,16 +339,7 @@ int main(int argc, char **argv)
         const auto source = temp.filePath("tone.wav");
         QFile file(source);
         if (!file.open(QIODevice::WriteOnly)) return app.exit(17);
-        QDataStream out(&file);
-        out.setByteOrder(QDataStream::LittleEndian);
-        file.write("RIFF");
-        out << quint32(36 + 320000);
-        file.write("WAVEfmt ");
-        out << quint32(16) << quint16(1) << quint16(1) << quint32(16000)
-            << quint32(32000) << quint16(2) << quint16(16);
-        file.write("data");
-        out << quint32(320000);
-        for (int i=0;i<160000;++i) out << qint16(5000*std::sin(i*0.125));
+        writeTone(file);
         file.close();
         if (linked) {
             if (studio) {
@@ -358,6 +401,10 @@ int main(int argc, char **argv)
         if (!owner.open(temp.filePath("playlists.sqlite"),{},{},{}) || owner.contains("Offline test") ||
             transferred || !QDir(temp.filePath("LinkMedia")).entryList(QDir::Files).isEmpty()) return 51;
         return 0;
+    }
+    if (playback) {
+        if (!buffers || transferMs<0 || transferred!=640088) return 62;
+        player->stop();
     }
     if (interrupt && (!interrupted || chunks!=4)) return 52;
     qInfo() << "Media bytes" << transferred << "pair to sender exit ms" << latency.elapsed();
