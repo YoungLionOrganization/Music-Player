@@ -2311,7 +2311,8 @@ Item {
                                                 textFormat: Text.PlainText
                                                 wrapMode: Text.WrapAnywhere
                                                 text: qsTr("%1 · %2 · revision %3").arg(savedLink.modelData.name)
-                                                    .arg(savedLink.modelData.deleted ? qsTr("Deleted by owner")
+                                                    .arg(savedLink.modelData.copy ? qsTr("Metadata copy")
+                                                     : savedLink.modelData.deleted ? qsTr("Deleted by owner")
                                                         : savedLink.modelData.paused ? qsTr("Paused")
                                                         : savedLink.modelData.owner ? qsTr("Publishing") : qsTr("Following"))
                                                     .arg(savedLink.modelData.revision)
@@ -2330,6 +2331,7 @@ Item {
                                                 text: qsTr("%1 unavailable · %2").arg(savedLink.modelData.missing).arg(savedLink.modelData.preview)
                                             }
                                             Flow {
+                                                visible: !savedLink.modelData.copy
                                                 Layout.fillWidth: true
                                                 spacing: 6
                                                 ThemeButton {

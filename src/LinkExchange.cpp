@@ -88,22 +88,30 @@ QVariantList LinkExchange::links() const
 {
     QVariantList result;
     QSqlQuery q(db);
-    if (!q.exec("SELECT collection,peer,paused,last,1,acked,revision,0,0,0 FROM link_publish "
+    if (!q.exec("SELECT collection,peer,paused,last,1,acked,revision,0,0,0,NULL,NULL FROM link_publish "
                 "UNION ALL SELECT s.collection,s.peer,s.paused,r.manifest,0,r.revision,r.revision,"
-                "s.updated,s.policy,l.track_count FROM link_subscriptions s JOIN link_receipts r USING(peer,collection) "
+                "s.updated,s.policy,l.track_count,l.name,l.id FROM link_subscriptions s JOIN link_receipts r USING(peer,collection) "
                 "JOIN playlists l ON r.playlist=l.id "
-                "WHERE s.policy>=0 LIMIT 128")) return result;
+                "WHERE s.policy>=0 "
+                "UNION ALL SELECT r.collection,r.peer,0,r.manifest,0,r.revision,r.revision,0,-2,0,l.name,l.id "
+                "FROM link_receipts r JOIN playlists l ON r.playlist=l.id "
+                "LEFT JOIN link_subscriptions s USING(peer,collection) "
+                "WHERE s.collection IS NULL AND EXISTS(SELECT 1 FROM link_summaries t "
+                "WHERE t.playlist=l.id AND t.url IS NULL) LIMIT 128")) return result;
     while (q.next()) {
         const auto packet = QJsonDocument::fromJson(q.value(3).toByteArray()).object();
         const auto count = packet.value("entries").toArray().size();
         QStringList unavailable;
         if (!q.value(4).toBool() && count>q.value(9).toInt()) {
-            for (const auto &item : packet.value("entries").toArray())
-                if (unavailable.size()<8) unavailable.append(item.toObject().value("title").toString());
+            QSqlQuery missing(db);
+            if (run(missing,"SELECT title FROM link_summaries WHERE playlist=? AND url IS NULL ORDER BY rowid LIMIT 8",
+                    {q.value(11)}))
+                while (missing.next()) unavailable.append(missing.value(0).toString());
         }
         result.append(QVariantMap{{"missing",q.value(4).toBool()?0:count-q.value(9).toInt()},
             {"preview",unavailable.join(", ")},{"collection",q.value(0)},{"peer",q.value(1)},{"paused",q.value(2).toBool()},
-            {"name",packet.value("name").toString()},{"owner",q.value(4).toBool()},
+            {"name",q.value(4).toBool() ? packet.value("name").toString() : q.value(10).toString()},
+            {"copy",q.value(8).toInt()==-2},{"owner",q.value(4).toBool()},
             {"ack",q.value(5)},{"revision",q.value(6)},{"updated",q.value(7)},{"policy",q.value(8)},
             {"deleted",packet.value("deleted").toBool()},{"count",count}});
     }

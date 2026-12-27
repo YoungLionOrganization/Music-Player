@@ -145,6 +145,11 @@ int main(int argc, char **argv)
     });
     int commits = 0;
     QObject::connect(&exchange,&LinkExchange::committed,&app,[&] {
+        if (metadataOnly) {
+            const auto copies=exchange.links();
+            if (copies.size()!=1 || !copies.first().toMap().value("copy").toBool() ||
+                copies.first().toMap().value("preview")!="Generated tone") return app.exit(58);
+        }
         if (edits) {
             const auto links=exchange.links();
             if (links.size()!=1) return app.exit(44);
