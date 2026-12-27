@@ -1,5 +1,6 @@
 #ifdef MUSICPLAYER_LINK
 #include "LinkController.h"
+#include "LinkLocale.h"
 #endif
 #include "Player.h"
 #include "Plugins.h"
@@ -114,6 +115,10 @@ public:
 int main(int argc, char **argv)
 {
     PlayerApplication app(argc, argv);
+#ifdef MUSICPLAYER_LINK
+    LinkLocale linkLocale;
+    if (!linkLocale.isEmpty()) app.installTranslator(&linkLocale);
+#endif
     const bool verifyPlaylistUi = app.arguments().contains("--verify-playlist-ui");
     const bool verifyTheme = app.arguments().contains("--verify-theme");
     std::unique_ptr<QTemporaryDir> testSettings;
@@ -207,9 +212,11 @@ int main(int argc, char **argv)
     if (verifyTheme) {
         auto *window = engine.rootObjects().constFirst();
         auto *scene = window->findChild<QObject *>("visualSceneSurface");
+#ifdef MUSICPLAYER_LINK
         auto *linkPanel = window->findChild<QObject *>("localLinkSettings");
         if (!linkPanel || !player.property("localLink").value<QObject *>() ||
             player.property("localLink").value<QObject *>()->property("enabled").toBool()) return 1;
+#endif
         auto *theme = engine.singletonInstance<QObject *>(QStringLiteral("MusicPlayer"), QStringLiteral("Constants"));
         if (!theme || !scene)
             return 1;
@@ -294,8 +301,15 @@ int main(int argc, char **argv)
                 settle(10);
             return predicate();
         };
+#ifdef MUSICPLAYER_LINK
         auto *master = window->findChild<QObject *>("localLinkSwitch");
-        if (!master || !QMetaObject::invokeMethod(linkPanel,"select",Q_ARG(QVariant,QVariant(QString())),
+        if (!master || master->property("text").toString() != QCoreApplication::translate("PlayerShell","Local Link")) return 1;
+        for (auto language : {QLocale::Turkish,QLocale::Azerbaijani}) {
+            LinkLocale catalog{QLocale(language)};
+            if (catalog.translate("PlayerShell","Local Link",nullptr,-1) !=
+                (language==QLocale::Turkish ? QStringLiteral("Yerel Bağlantı") : QStringLiteral("Yerli bağlantı"))) return 1;
+        }
+        if (!QMetaObject::invokeMethod(linkPanel,"select",Q_ARG(QVariant,QVariant(QString())),
                                                   Q_ARG(QVariant,QVariant(QVariantList{})))) return 1;
         if (!waitUntil([&]{return linkPanel->property("visible").toBool();},1000)) return 1;
         auto *service = player.localLink;
@@ -303,6 +317,7 @@ int main(int argc, char **argv)
             !waitUntil([&]{return service->property("enabled").toBool() &&
                 !service->property("state").toMap().value("status").toString().isEmpty();},3000)) return 1;
         if (!QMetaObject::invokeMethod(master,"click") || service->property("enabled").toBool()) return 1;
+#endif
         shell->setProperty("settingsOpen", false);
         settle(200);
         theme->setProperty("reduceMotion", true);

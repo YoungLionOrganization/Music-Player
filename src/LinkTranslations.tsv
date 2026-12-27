@@ -1,0 +1,128 @@
+Select for Local Link…	Yerel Bağlantı için seç…	Yerli bağlantı üçün seç…
+Share via Local Link…	Yerel Bağlantı ile paylaş…	Yerli bağlantı ilə paylaş…
+Local Link	Yerel Bağlantı	Yerli bağlantı
+Share only selected music on a trusted local network.	Güvendiğiniz bir yerel ağda yalnızca seçtiğiniz müziği paylaşın.	Etibar etdiyiniz yerli şəbəkədə yalnız seçdiyiniz musiqini paylaşın.
+Receive offers and updates	Teklifleri ve güncellemeleri al	Təklifləri və yeniləmələri qəbul et
+Local network address	Yerel ağ adresi	Yerli şəbəkə ünvanı
+Refresh interfaces	Ağ arayüzlerini yenile	Şəbəkə interfeyslərini yenilə
+Port	Bağlantı noktası	Port
+Pair a new device	Yeni cihaz eşleştir	Yeni cihazı qoşalaşdır
+Listen here	Bu adreste dinle	Bu ünvanda dinlə
+Public device name	Görünen cihaz adı	Görünən cihaz adı
+Visible on this network	Bu ağda görünür	Bu şəbəkədə görünür
+Find nearby devices	Yakındaki cihazları bul	Yaxınlıqdakı cihazları tap
+Other device IP address	Diğer cihazın IP adresi	Digər cihazın IP ünvanı
+Connect	Bağlan	Qoşul
+Disconnect	Bağlantıyı kes	Bağlantını kəs
+Both fingerprints match	İki parmak izi de eşleşiyor	Hər iki barmaq izi uyğun gəlir
+Forget	Unut	Unut
+%1 · %2 tracks · %3 bytes	%1 · %2 parça · %3 bayt	%1 · %2 mahnı · %3 bayt
+Receive cover art	Kapak resmini al	Üz qabığını qəbul et
+Receive published lyrics	Yayımlanan şarkı sözlerini al	Dərc olunmuş mahnı sözlərini qəbul et
+Metadata only	Yalnızca üst veriler	Yalnız metadata
+Download on demand	İsteğe bağlı indir	Tələb üzrə endir
+Auto-download missing audio	Eksik sesi otomatik indir	Çatışmayan səsi avtomatik endir
+Receive audio	Ses dosyasını al	Səs faylını qəbul et
+Reject	Reddet	Rədd et
+%1 · %2 · revision %3	%1 · %2 · sürüm %3	%1 · %2 · versiya %3
+Deleted by owner	Sahibi sildi	Sahibi sildi
+Paused	Duraklatıldı	Fasilə verildi
+Publishing	Paylaşılıyor	Paylaşılır
+Following	Takip ediliyor	İzlənilir
+Last update %1	Son güncelleme %1	Son yeniləmə %1
+%1 unavailable · %2	%1 kullanılamıyor · %2	%1 əlçatan deyil · %2
+Download missing	Eksikleri indir	Çatışmayanları endir
+Resume	Sürdür	Davam et
+Pause	Duraklat	Fasilə ver
+Stop sharing	Paylaşımı durdur	Paylaşmanı dayandır
+Unlink and keep copy	Bağlantıyı kaldır ve kopyayı tut	Bağlantını sil və surəti saxla
+Audio transfer	Ses aktarımı	Səs ötürülməsi
+%1 · %2 tracks	%1 · %2 parça	%1 · %2 mahnı
+Selection	Seçim	Seçim
+Select tracks or a playlist from its actions menu.	İşlem menüsünden parça veya çalma listesi seçin.	Əməliyyatlar menyusundan mahnı və ya pleylist seçin.
+Include audio as tag-free WAV	Sesi etiketsiz WAV olarak ekle	Səsi teqsiz WAV kimi əlavə et
+Share cover art	Kapak resmini paylaş	Üz qabığını paylaş
+Share published lyrics	Yayımlanan şarkı sözlerini paylaş	Dərc olunmuş mahnı sözlərini paylaş
+Send a copy	Kopya gönder	Surəti göndər
+Received tracks	Alınan parçalar	Qəbul edilmiş mahnılar
+Link updates	Güncellemeleri bağla	Yeniləmələri əlaqələndir
+Cancel transfer	Aktarımı iptal et	Ötürməni ləğv et
+Retry	Yeniden dene	Yenidən cəhd et
+Clear selection	Seçimi temizle	Seçimi təmizlə
+Network changed. Select a trusted interface.	Ağ değişti. Güvenilir bir arayüz seçin.	Şəbəkə dəyişdi. Etibarlı interfeys seçin.
+Compare both fingerprints on both devices	Her iki cihazdaki iki parmak izini karşılaştırın	Hər iki cihazda hər iki barmaq izini müqayisə edin
+Connected	Bağlandı	Qoşuldu
+Disconnected	Bağlantı kesildi	Bağlantı kəsildi
+Incoming collection	Gelen koleksiyon	Daxil olan kolleksiya
+Transferring audio	Ses aktarılıyor	Səs ötürülür
+Saved locally	Cihaza kaydedildi	Cihazda saxlanıldı
+Receiver confirmed	Alıcı onayladı	Qəbul edən təsdiqlədi
+Protected identity or TLS unavailable	Korumalı kimlik veya TLS kullanılamıyor	Qorunan kimlik və ya TLS əlçatan deyil
+Select a local interface	Yerel bir arayüz seçin	Yerli interfeys seçin
+Choose a trusted network first	Önce güvenilir bir ağ seçin	Əvvəlcə etibarlı şəbəkə seçin
+Disconnect before changing interfaces	Arayüz değiştirmeden önce bağlantıyı kesin	İnterfeysi dəyişməzdən əvvəl bağlantını kəsin
+Start listening before advertising	Görünür olmadan önce dinlemeyi başlatın	Görünməzdən əvvəl dinləməyə başlayın
+Discovery settings updated	Keşif ayarları güncellendi	Aşkarlama parametrləri yeniləndi
+Multicast unavailable. Enter the IP address instead.	Çok noktaya yayın kullanılamıyor. IP adresini girin.	Multikast əlçatan deyil. IP ünvanını daxil edin.
+Select an interface and a valid port	Bir arayüz ve geçerli bağlantı noktası seçin	İnterfeys və düzgün port seçin
+Could not listen on this interface	Bu arayüzde dinleme başlatılamadı	Bu interfeysdə dinləmə başlamadı
+Listening on %1 port %2	%1 adresinde %2 bağlantı noktası dinleniyor	%1 ünvanında %2 portu dinlənilir
+Connecting	Bağlanıyor	Qoşulur
+Could not change this link	Bu bağlantı değiştirilemedi	Bu bağlantını dəyişmək mümkün olmadı
+Link updated	Bağlantı güncellendi	Bağlantı yeniləndi
+Could not forget peer	Cihaz unutulamadı	Cihazı unutmaq mümkün olmadı
+Peer forgotten	Cihaz unutuldu	Cihaz unuduldu
+Cancelled	İptal edildi	Ləğv edildi
+Receiving	Alınıyor	Qəbul edilir
+Publishing playlist	Çalma listesi paylaşılıyor	Pleylist paylaşılır
+Preparing copy	Kopya hazırlanıyor	Surət hazırlanır
+Link unavailable	Bağlantı kullanılamıyor	Bağlantı əlçatan deyil
+Playlist missing or already linked	Çalma listesi yok veya zaten bağlı	Pleylist yoxdur və ya artıq bağlıdır
+Studio link unavailable	Studio bağlantısı kullanılamıyor	Studio bağlantısı əlçatan deyil
+Studio is already linked or storage is unavailable	Studio zaten bağlı veya depolama kullanılamıyor	Studio artıq bağlıdır və ya yaddaş əlçatan deyil
+Cannot start transfer	Aktarım başlatılamadı	Ötürmə başlamadı
+No private staging space	Geçici özel alan yok	Məxfi müvəqqəti yer yoxdur
+Choose a public track title	Paylaşılabilir bir parça adı seçin	Paylaşmaq üçün mahnı adı seçin
+Cannot prepare shared details	Paylaşılan ayrıntılar hazırlanamadı	Paylaşılan məlumatları hazırlamaq mümkün olmadı
+Document permission unavailable	Belge izni yok	Sənəd icazəsi yoxdur
+Document exceeds staging limit	Belge geçici alan sınırını aşıyor	Sənəd müvəqqəti yaddaş həddini aşır
+Could not read document	Belge okunamadı	Sənəd oxunmadı
+Cannot create a safe audio-only copy	Güvenli ses kopyası oluşturulamadı	Təhlükəsiz səs surəti yaradılmadı
+Audio export verification failed	Dışa aktarılan ses doğrulanamadı	İxrac edilən səs təsdiqlənmədi
+Audio changed or exceeds the staging limit	Ses değişti veya geçici alan sınırını aşıyor	Səs dəyişdi və ya müvəqqəti yaddaş həddini aşır
+Cannot journal playlist	Çalma listesi günlüğe yazılamadı	Pleylist jurnala yazılmadı
+Offer exceeds the message limit	Teklif ileti sınırını aşıyor	Təklif mesaj həddini aşır
+Unknown link	Bilinmeyen bağlantı	Naməlum bağlantı
+Download unavailable	İndirme kullanılamıyor	Endirmə əlçatan deyil
+Transfer declined	Aktarım reddedildi	Ötürmə rədd edildi
+Unsupported fields	Desteklenmeyen alanlar	Dəstəklənməyən sahələr
+Unsupported transfer	Desteklenmeyen aktarım	Dəstəklənməyən ötürmə
+Storage unavailable	Depolama kullanılamıyor	Yaddaş əlçatan deyil
+Inactive link or outdated revision	Bağlantı etkin değil veya sürüm eski	Bağlantı aktiv deyil və ya versiya köhnədir
+Conflicting revision	Çakışan sürüm	Ziddiyyətli versiya
+Copy cannot be updated	Kopya güncellenemez	Surəti yeniləmək olmur
+Unknown collection	Bilinmeyen koleksiyon	Naməlum kolleksiya
+Collection conflict	Koleksiyon çakışması	Kolleksiya ziddiyyəti
+Acknowledgement failed	Onay başarısız	Təsdiqləmə uğursuz oldu
+Invalid chunk length	Geçersiz blok uzunluğu	Yanlış blok uzunluğu
+Unauthorized transfer request	Yetkisiz aktarım isteği	İcazəsiz ötürmə sorğusu
+Detail storage limit reached	Ayrıntılar için depolama sınırına ulaşıldı	Məlumatlar üçün yaddaş həddinə çatıldı
+Insufficient space or unsafe destination	Yetersiz alan veya güvensiz hedef	Yer kifayət deyil və ya təyinat təhlükəsiz deyil
+Audio verification failed	Ses doğrulanamadı	Səs təsdiqlənmədi
+Could not request audio	Ses istenemedi	Səs sorğusu göndərilmədi
+Media access denied	Medya erişimi reddedildi	Mediaya giriş rədd edildi
+Source unavailable	Kaynak kullanılamıyor	Mənbə əlçatan deyil
+Sending audio failed	Ses gönderilemedi	Səs göndərilmədi
+Invalid shared detail	Geçersiz paylaşılan ayrıntı	Paylaşılan məlumat yanlışdır
+Unexpected or unwritable audio	Beklenmeyen veya yazılamayan ses	Gözlənilməyən və ya yazılmayan səs
+Could not save the received playlist	Alınan çalma listesi kaydedilemedi	Alınan pleylist saxlanılmadı
+Connection timed out	Bağlantı zaman aşımına uğradı	Bağlantı vaxtı bitdi
+Select an available local network and peer	Kullanılabilir bir yerel ağ ve cihaz seçin	Əlçatan yerli şəbəkə və cihaz seçin
+Network unavailable	Ağ kullanılamıyor	Şəbəkə əlçatan deyil
+Peer identity rejected	Cihaz kimliği reddedildi	Cihaz kimliyi rədd edildi
+Invalid frame	Geçersiz çerçeve	Yanlış çərçivə
+Unexpected data	Beklenmeyen veri	Gözlənilməyən məlumat
+Version or sequence error	Sürüm veya sıra hatası	Versiya və ya ardıcıllıq xətası
+Invalid greeting	Geçersiz karşılama	Yanlış salamlaşma
+Operation denied	İşlem reddedildi	Əməliyyat rədd edildi
+Cannot store peer identity	Cihaz kimliği saklanamadı	Cihaz kimliyi saxlanılmadı

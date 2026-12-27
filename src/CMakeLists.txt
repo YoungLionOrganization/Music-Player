@@ -83,6 +83,7 @@ if(NOT IOS)
         LinkController.cpp LinkController.h LinkDiscovery.cpp LinkSession.cpp LinkSession.h
         LinkIdentity.cpp LinkMedia.cpp LinkExport.cpp LinkExchange.cpp LinkExchange.h)
     target_compile_definitions(MusicPlayerApp PRIVATE MUSICPLAYER_LINK)
+    qt_add_resources(MusicPlayerApp link_locale PREFIX /link FILES LinkTranslations.tsv)
     if(WIN32)
         target_link_libraries(MusicPlayerApp PRIVATE crypt32)
     endif()
