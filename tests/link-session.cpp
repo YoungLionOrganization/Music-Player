@@ -17,6 +17,7 @@ using namespace younglion::link;
 int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
+    const bool edits = app.arguments().contains("--edits");
     const bool demand = app.arguments().contains("--demand");
     const bool assets = app.arguments().contains("--assets");
     const bool metadataOnly=app.arguments().contains("--metadata");
@@ -25,6 +26,13 @@ int main(int argc, char **argv)
     if (app.arguments().value(1) == "--offline") {
         PlaylistStore store;
         if (!store.open(app.arguments().at(2)+"/playlists.sqlite", {}, {}, {})) return 11;
+        if (edits) {
+            const auto original=store.rows("Offline test");
+            if (original.size()!=1 || original.first().toMap().value("title")!="Personal" ||
+                !store.contains("Renamed") || !store.rows("Renamed").isEmpty() ||
+                !QFile::exists(app.arguments().at(2)+"/LinkMedia/"+app.arguments().at(3)+".wav")) return 42;
+            return 0;
+        }
         const auto rows = store.rows("Offline test");
         if (metadataOnly) {
             QSqlQuery query(QSqlDatabase::database(QSqlDatabase::connectionNames().filter("playlists-").first()));
@@ -87,6 +95,9 @@ int main(int argc, char **argv)
     LinkExchange exchange(session, temp.path());
     if (!exchange.open()) return 15;
     exchange.allowReceiving(!client);
+    if (edits && !client && (!owner.open(temp.filePath("playlists.sqlite"),{},{},{}) ||
+        !owner.store("Offline test",{QUrl::fromLocalFile(temp.filePath("personal.wav"))},false,
+                     [](const QUrl &){return QStringLiteral("Personal");}))) return 43;
     auto complete = [&](const QString &path) {
         auto db=QSqlDatabase::database("studio-fixture",false);
         if (!db.isValid()) {
@@ -115,6 +126,16 @@ int main(int argc, char **argv)
     });
     int commits = 0;
     QObject::connect(&exchange,&LinkExchange::committed,&app,[&] {
+        if (edits) {
+            const auto links=exchange.links();
+            if (links.size()!=1) return app.exit(44);
+            const auto state=links.first().toMap();
+            const int revision=state.value("revision").toInt();
+            const auto rows=owner.rows(revision<3 ? "Offline test (2)" : "Renamed");
+            if (revision!=++commits || state.value("deleted").toBool()!=(revision==6) ||
+                rows.size()!=(revision==1 ? 1 : revision<=3 ? 3 : revision==4 ? 2 : 0) ||
+                (revision==3 && rows.first().toMap().value("title")!="other.wav")) return app.exit(45);
+        }
         if (!demand || ++commits!=1) return;
         const auto state = exchange.links();
         if (state.isEmpty() || state.first().toMap().value("missing").toInt()!=1 || transferred)
@@ -161,6 +182,14 @@ int main(int argc, char **argv)
                 session.dial(QHostAddress::LocalHost,QHostAddress::LocalHost,
                              app.arguments().at(1).toUShort(),false);
             });
+            return;
+        }
+        if (edits && acks<6) {
+            if ((acks==2 && (!owner.rename("Offline test","Renamed") || !owner.moveTrack("Renamed",1,0))) ||
+                (acks==3 && !owner.removeTrack("Renamed",2)) ||
+                (acks==4 && !owner.store("Renamed",{},true,[](const QUrl &){return QString();})) ||
+                (acks==5 && !owner.remove("Renamed"))) return app.exit(46);
+            exchange.refresh();
             return;
         }
         app.exit(transferred == (metadataOnly ? 0 : linked ? 640088 : 320044) + detailBytes ? 0 : 25);
@@ -227,12 +256,12 @@ int main(int argc, char **argv)
         other.setProcessChannelMode(QProcess::ForwardedChannels);
         QObject::connect(&other, &QProcess::finished, &app, [&](int code) { app.exit(code); });
         other.start(app.applicationFilePath(), {QString::number(session.port()), identity.pin(),linked ? "--link" : "--copy", reconnect ? "--reconnect" : "--stay",studio ? "--studio" : "--player", demand ? "--demand" : "--normal",
-                assets ? "--assets" : "--basic", deny ? "--deny" : "--allow", metadataOnly ? "--metadata" : "--audio"});
+                assets ? "--assets" : "--basic", deny ? "--deny" : "--allow", metadataOnly ? "--metadata" : "--audio", edits ? "--edits" : "--normal"});
     }
     const int result = app.exec();
     if (result || client) return result;
     session.stop();
     if (expected.isEmpty()) return 18;
     return QProcess::execute(app.applicationFilePath(), {"--offline", temp.path(), expected, linked ? "--link" : "--copy",studio ? "--studio" : "--player", demand ? "--demand" : "--normal",
-                assets ? "--assets" : "--basic", deny ? "--deny" : "--allow", metadataOnly ? "--metadata" : "--audio"});
+                assets ? "--assets" : "--basic", deny ? "--deny" : "--allow", metadataOnly ? "--metadata" : "--audio", edits ? "--edits" : "--normal"});
 }

@@ -76,9 +76,9 @@ public:
             view["progress"] = double(bytes)/double(total);
             status(tr("Transferring audio"));
         });
-        connect(&exchange,&LinkExchange::committed,this,[this](const QString &name) {
+        connect(&exchange,&LinkExchange::committed,this,[this](const QString &name,const QString &former) {
             view["links"] = exchange.links();
-            emit imported(name);
+            emit imported(name,former);
             view.remove("progress");
             status(tr("Saved locally"));
         });
@@ -185,7 +185,7 @@ public:
             if (!exchange.manage(args.value("id").toString(),args.value("operation").toString()))
                 return status(tr("Could not change this link"));
             view["links"] = exchange.links();
-            emit imported(QString());
+            emit imported({},{});
             status(tr("Link updated"));
         } else if (action=="disconnect") {
             QSettings().remove("link/address");
@@ -205,7 +205,7 @@ public:
             if (!exchange.revoke(id) || !identity.forget(id)) return status(tr("Could not forget peer"));
             view["peers"] = identity.peers();
             view["links"] = exchange.links();
-            emit imported(QString());
+            emit imported({},{});
             status(tr("Peer forgotten"));
         } else if (action=="refresh") {
             exchange.refresh();
@@ -238,7 +238,7 @@ public:
     }
 signals:
     void updated(const QVariantMap &state);
-    void imported(const QString &name);
+    void imported(const QString &name,const QString &former);
 private:
     void addresses()
     {

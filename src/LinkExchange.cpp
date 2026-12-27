@@ -1,3 +1,4 @@
+#include <QSettings>
 #include "LinkExchange.h"
 #include "LinkExport.h"
 #include "LinkAssets.h"
@@ -71,7 +72,7 @@ bool LinkExchange::open()
     return q.exec("PRAGMA foreign_keys=ON") &&
         run(q,"ATTACH DATABASE ? AS music",{library}) &&
         q.exec("CREATE TABLE IF NOT EXISTS link_receipts(peer TEXT,collection TEXT,revision INTEGER,"
-               "playlist INTEGER,manifest BLOB,PRIMARY KEY(peer,collection))") &&
+               "playlist INTEGER REFERENCES playlists(id) ON DELETE SET NULL,manifest BLOB,PRIMARY KEY(peer,collection))") &&
         q.exec("CREATE TABLE IF NOT EXISTS link_publish(peer TEXT,collection TEXT PRIMARY KEY,"
                "playlist INTEGER REFERENCES playlists(id) ON DELETE SET NULL,audio INTEGER,"
                "revision INTEGER DEFAULT 0,acked INTEGER DEFAULT 0,last BLOB,positions BLOB,"
@@ -391,7 +392,7 @@ static bool validOffer(const QJsonObject &packet)
     const auto entries = packet.value("entries").toArray();
     const bool linked = packet.value("mode")=="link";
     const auto revision = packet.value("revision").toString().toLongLong();
-    if (revision<1 || QString::number(revision)!=packet.value("revision").toString() ||
+    if (!packet.value("entries").isArray() || revision<1 || QString::number(revision)!=packet.value("revision").toString() ||
         !packet.value("deleted").isBool() || (packet.value("deleted").toBool() && (!linked || !entries.isEmpty())))
         return false;
     if (collection.size()!=36 || QUuid(collection).isNull() || (!linked && packet.value("mode")!="copy") ||
@@ -603,28 +604,41 @@ void LinkExchange::receiveBytes(const QByteArray &data)
 void LinkExchange::publish()
 {
     if (!session.authorized()) return reset();
-    const auto name = incoming.value("name").toString();
-    if (!db.transaction() || !store(name) || !db.commit()) {
+    auto name = incoming.value("name").toString();
+    QString former;
+    if (!db.transaction() || !store(name,former) || !db.commit()) {
         db.rollback();
         return reject(tr("Could not save the received playlist"));
     }
     session.send({{"type","ack"},{"collection",incoming.value("collection")},
                   {"revision",incoming.value("revision")}});
     reset();
-    emit committed(name);
+    emit committed(name,former);
 }
 
-bool LinkExchange::store(const QString &name)
+bool LinkExchange::store(QString &name,QString &former)
 {
     QSqlQuery q(db);
     const auto origin = incoming.value("collection").toString();
     const auto peer = session.peer();
     const bool linked = incoming.value("mode")=="link";
     QVariant playlist;
-    if (!run(q,"SELECT playlist FROM link_receipts WHERE peer=? AND collection=?",{peer,origin}))
-        return false;
-    if (q.next()) {
-        playlist = q.value(0);
+    if (!run(q,"SELECT r.playlist,p.name FROM link_receipts r LEFT JOIN playlists p ON p.id=r.playlist "
+               "WHERE r.peer=? AND r.collection=?",{peer,origin})) return false;
+    const bool updating=q.next();
+    if (updating) {
+        playlist=q.value(0);
+        if (playlist.isNull()) return false;
+        former=q.value(1).toString();
+    }
+    const auto reserved=QSettings().value("resonance/playlistName","YoungLion Resonance Studio").toString();
+    const auto base=name;
+    for (int suffix=2;;++suffix) {
+        if (!run(q,"SELECT id FROM playlists WHERE name=?",{name})) return false;
+        if (name!=reserved && (!q.next() || q.value(0)==playlist)) break;
+        name=base+QStringLiteral(" (%1)").arg(suffix);
+    }
+    if (updating) {
         if (!linked || !run(q,"UPDATE playlists SET name=? WHERE id=?",{name,playlist}) ||
             q.numRowsAffected()!=1 || !run(q,"DELETE FROM playlist_tracks WHERE playlist_id=?",{playlist}))
             return false;

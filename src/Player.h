@@ -110,7 +110,16 @@ public:
     explicit Player(QObject *parent = nullptr);
     ~Player() override;
     QObject *localLink = nullptr;
-    void linkImported(const QString &name) {
+    void linkImported(const QString &name,const QString &former) {
+        if (!former.isEmpty() && former!=name) {
+            bool renamed=false;
+            for (auto &group : m_queueGroups) {
+                if (group.playlist!=former) continue;
+                group.playlist=name;
+                renamed=true;
+            }
+            if (renamed) { emit queueChanged(); save(); }
+        }
         refreshLibrary();
         syncQueuedPlaylist(name);
         emit playlistsChanged();

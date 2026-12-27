@@ -31,7 +31,7 @@ signals:
     void offer(const QJsonObject &manifest);
     void failure(const QString &message);
     void progress(qint64 done, qint64 total);
-    void committed(const QString &name);
+    void committed(const QString &name,const QString &former);
     void acknowledged();
 private:
     void prepare(const QString &name, const QVariantList &tracks, bool audio,
@@ -44,7 +44,7 @@ private:
     void serve(const QJsonObject &packet);
     void publish();
     void reject(const QString &reason);
-    bool store(const QString &name);
+    bool store(QString &name,QString &former);
     LinkSession &session;
     QString root, connection;
     QSqlDatabase db;
