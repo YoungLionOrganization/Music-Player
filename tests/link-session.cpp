@@ -19,12 +19,21 @@ int main(int argc, char **argv)
     QCoreApplication app(argc, argv);
     const bool demand = app.arguments().contains("--demand");
     const bool assets = app.arguments().contains("--assets");
+    const bool metadataOnly=app.arguments().contains("--metadata");
     const bool deny = app.arguments().contains("--deny");
     const bool studio = app.arguments().contains("--studio");
     if (app.arguments().value(1) == "--offline") {
         PlaylistStore store;
         if (!store.open(app.arguments().at(2)+"/playlists.sqlite", {}, {}, {})) return 11;
         const auto rows = store.rows("Offline test");
+        if (metadataOnly) {
+            QSqlQuery query(QSqlDatabase::database(QSqlDatabase::connectionNames().filter("playlists-").first()));
+            if (!rows.isEmpty() || !query.exec("SELECT lyrics,cover FROM link_assets") || !query.next())
+                return 40;
+            if (readAsset(app.arguments().at(2),query.value(0).toString(),"lyrics")!="[00:00.00]First line" ||
+                readAsset(app.arguments().at(2),query.value(1).toString(),"cover").isEmpty()) return 41;
+            return 0;
+        }
         const bool linked = app.arguments().contains("--link");
         if (linked && (store.rename("Offline test","Changed") ||
                        store.removeTrack("Offline test",0) || store.remove("Offline test"))) return 27;
@@ -102,7 +111,7 @@ int main(int argc, char **argv)
         expected = manifest.value("entries").toArray().first().toObject().value("hash").toString();
         if (assets) exchange.acceptFields(!deny,!deny);
         if (demand) exchange.approveDemand();
-        else exchange.approve(true);
+        else exchange.approve(!metadataOnly);
     });
     int commits = 0;
     QObject::connect(&exchange,&LinkExchange::committed,&app,[&] {
@@ -154,7 +163,7 @@ int main(int argc, char **argv)
             });
             return;
         }
-        app.exit(transferred == (linked ? 640088 : 320044) + detailBytes ? 0 : 25);
+        app.exit(transferred == (metadataOnly ? 0 : linked ? 640088 : 320044) + detailBytes ? 0 : 25);
     });
     QObject::connect(&session, &LinkSession::connected, &app, [&] {
         if (!identity.trusted(session.peer(), session.peerPin())) return app.exit(5);
@@ -218,12 +227,12 @@ int main(int argc, char **argv)
         other.setProcessChannelMode(QProcess::ForwardedChannels);
         QObject::connect(&other, &QProcess::finished, &app, [&](int code) { app.exit(code); });
         other.start(app.applicationFilePath(), {QString::number(session.port()), identity.pin(),linked ? "--link" : "--copy", reconnect ? "--reconnect" : "--stay",studio ? "--studio" : "--player", demand ? "--demand" : "--normal",
-                assets ? "--assets" : "--basic", deny ? "--deny" : "--allow"});
+                assets ? "--assets" : "--basic", deny ? "--deny" : "--allow", metadataOnly ? "--metadata" : "--audio"});
     }
     const int result = app.exec();
     if (result || client) return result;
     session.stop();
     if (expected.isEmpty()) return 18;
     return QProcess::execute(app.applicationFilePath(), {"--offline", temp.path(), expected, linked ? "--link" : "--copy",studio ? "--studio" : "--player", demand ? "--demand" : "--normal",
-                assets ? "--assets" : "--basic", deny ? "--deny" : "--allow"});
+                assets ? "--assets" : "--basic", deny ? "--deny" : "--allow", metadataOnly ? "--metadata" : "--audio"});
 }

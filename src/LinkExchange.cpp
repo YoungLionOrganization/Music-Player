@@ -502,7 +502,7 @@ void LinkExchange::receive(const QJsonObject &packet)
         reset();
         emit acknowledged();
         QTimer::singleShot(0,this,&LinkExchange::refresh);
-    } else if (accepting && download && !expected && type=="chunk" &&
+    } else if (accepting && (download || !assetType.isEmpty()) && !expected && type=="chunk" &&
                id==incoming.value("collection") && packet.value("hash")==current.hash &&
                packet.value("offset").toInteger(-1)==(assetType.isEmpty()?stage.offset():0)) {
         expected = packet.value("length").toInt();
