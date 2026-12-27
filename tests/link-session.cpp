@@ -17,6 +17,9 @@ using namespace younglion::link;
 int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
+    const bool interrupt=app.arguments().contains("--interrupt");
+    const bool refuse=app.arguments().contains("--refuse");
+    const bool unauthorized=app.arguments().contains("--unauthorized");
     const bool edits = app.arguments().contains("--edits");
     const bool demand = app.arguments().contains("--demand");
     const bool assets = app.arguments().contains("--assets");
@@ -80,7 +83,10 @@ int main(int argc, char **argv)
     const bool linked = app.arguments().contains("--link");
     const bool client = app.arguments().value(1).toUShort() > 0;
     const bool reconnect = app.arguments().contains("--reconnect");
-    int approvals = 0, acks = 0;
+    int approvals = 0, acks = 0, chunks=0;
+    bool interrupted=false;
+    QElapsedTimer latency;
+    latency.start();
     qint64 transferred = 0, detailBytes = 0;
     PlaylistStore owner;
     QProcess other;
@@ -118,6 +124,12 @@ int main(int argc, char **argv)
     };
     QString expected;
     QObject::connect(&exchange,&LinkExchange::offer,&app,[&](const QJsonObject &manifest) {
+        if (refuse) return exchange.cancel();
+        if (unauthorized) {
+            if (!session.send({{"type","get"},{"collection",manifest.value("collection")},
+                               {"hash",QString(64,'0')},{"offset",0}})) app.exit(49);
+            return;
+        }
         if (++approvals != 1) return app.exit(21);
         expected = manifest.value("entries").toArray().first().toObject().value("hash").toString();
         if (assets) exchange.acceptFields(!deny,!deny);
@@ -144,11 +156,35 @@ int main(int argc, char **argv)
             return app.exit(34);
     });
     QObject::connect(&exchange,&LinkExchange::failure,&app,[&](const QString &error) {
+        if ((refuse || unauthorized) && client && !transferred &&
+            error==(refuse ? "Transfer declined" : "Media access denied")) return app.exit(0);
+        if (unauthorized && !client && error=="Transfer declined") return;
         qWarning() << error;
         app.exit(16);
     });
     QObject::connect(&exchange,&LinkExchange::progress,&app,[&](qint64 offset,qint64 total) {
+        if (!client && interrupt) {
+            ++chunks;
+            if (transferred && offset<total) {
+                if (interrupted || offset!=262144) return app.exit(50);
+                interrupted=true;
+            }
+        }
         if (offset == total) transferred += total;
+    });
+    QObject::connect(&session,&LinkSession::binary,&app,[&](const QByteArray &) {
+        if (!client && interrupted && chunks==3) {
+            const auto number=session.port();
+            session.stop();
+            if (!session.listen(QHostAddress::LocalHost,number,false)) app.exit(53);
+        }
+    });
+    QObject::connect(&session,&LinkSession::disconnected,&app,[&] {
+        if (client && interrupt && acks==1)
+            QTimer::singleShot(1400,&app,[&] {
+                session.dial(QHostAddress::LocalHost,QHostAddress::LocalHost,
+                             app.arguments().at(1).toUShort(),false);
+            });
     });
     QObject::connect(&exchange,&LinkExchange::acknowledged,&app,[&] {
         if (demand) {
@@ -264,11 +300,20 @@ int main(int argc, char **argv)
         other.setProcessChannelMode(QProcess::ForwardedChannels);
         QObject::connect(&other, &QProcess::finished, &app, [&](int code) { app.exit(code); });
         other.start(app.applicationFilePath(), {QString::number(session.port()), identity.pin(),linked ? "--link" : "--copy", reconnect ? "--reconnect" : "--stay",studio ? "--studio" : "--player", demand ? "--demand" : "--normal",
-                assets ? "--assets" : "--basic", deny ? "--deny" : "--allow", metadataOnly ? "--metadata" : "--audio", edits ? "--edits" : "--normal"});
+                assets ? "--assets" : "--basic", deny ? "--deny" : "--allow", metadataOnly ? "--metadata" : "--audio", edits ? "--edits" : "--normal",
+                interrupt ? "--interrupt" : "--normal", refuse ? "--refuse" : "--normal",
+                unauthorized ? "--unauthorized" : "--normal"});
     }
     const int result = app.exec();
     if (result || client) return result;
     session.stop();
+    if (refuse || unauthorized) {
+        if (!owner.open(temp.filePath("playlists.sqlite"),{},{},{}) || owner.contains("Offline test") ||
+            transferred || !QDir(temp.filePath("LinkMedia")).entryList(QDir::Files).isEmpty()) return 51;
+        return 0;
+    }
+    if (interrupt && (!interrupted || chunks!=4)) return 52;
+    qInfo() << "Media bytes" << transferred << "pair to sender exit ms" << latency.elapsed();
     if (expected.isEmpty()) return 18;
     return QProcess::execute(app.applicationFilePath(), {"--offline", temp.path(), expected, linked ? "--link" : "--copy",studio ? "--studio" : "--player", demand ? "--demand" : "--normal",
                 assets ? "--assets" : "--basic", deny ? "--deny" : "--allow", metadataOnly ? "--metadata" : "--audio", edits ? "--edits" : "--normal"});
