@@ -5,6 +5,8 @@
 #include <QMediaPlayer>
 #include <QDataStream>
 #include <cmath>
+#include <QImage>
+#include "LinkAssets.h"
 #include <QCoreApplication>
 #include <QProcess>
 #include <QTemporaryDir>
@@ -16,6 +18,8 @@ int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
     const bool demand = app.arguments().contains("--demand");
+    const bool assets = app.arguments().contains("--assets");
+    const bool deny = app.arguments().contains("--deny");
     const bool studio = app.arguments().contains("--studio");
     if (app.arguments().value(1) == "--offline") {
         PlaylistStore store;
@@ -29,6 +33,13 @@ int main(int argc, char **argv)
             rows.at(1).toMap().value("url")==rows.first().toMap().value("url"))) return 20;
         const auto url = rows.first().toMap().value("url").toUrl();
         if (describe(url.toLocalFile()).hash != app.arguments().at(3)) return 13;
+        if (assets) {
+            const auto assetsForTrack = store.assetReferences(url);
+            const auto lyrics=readAsset(app.arguments().at(2),assetsForTrack.value("lyrics").toString(),"lyrics");
+            const auto cover=readAsset(app.arguments().at(2),assetsForTrack.value("cover").toString(),"cover");
+            if (deny ? (!lyrics.isEmpty() || !cover.isEmpty()) :
+                (lyrics!="[00:00.00]First line" || QImage::fromData(cover).size()!=QSize(32,24))) return 37;
+        }
         QAudioBufferOutput tap;
         QMediaPlayer player;
         player.setAudioBufferOutput(&tap);
@@ -53,7 +64,7 @@ int main(int argc, char **argv)
     const bool client = app.arguments().value(1).toUShort() > 0;
     const bool reconnect = app.arguments().contains("--reconnect");
     int approvals = 0, acks = 0;
-    qint64 transferred = 0;
+    qint64 transferred = 0, detailBytes = 0;
     PlaylistStore owner;
     QProcess other;
     LinkSession session(identity);
@@ -89,6 +100,7 @@ int main(int argc, char **argv)
     QObject::connect(&exchange,&LinkExchange::offer,&app,[&](const QJsonObject &manifest) {
         if (++approvals != 1) return app.exit(21);
         expected = manifest.value("entries").toArray().first().toObject().value("hash").toString();
+        if (assets) exchange.acceptFields(!deny,!deny);
         if (demand) exchange.approveDemand();
         else exchange.approve(true);
     });
@@ -142,7 +154,7 @@ int main(int argc, char **argv)
             });
             return;
         }
-        app.exit(transferred == (linked ? 640088 : 320044) ? 0 : 25);
+        app.exit(transferred == (linked ? 640088 : 320044) + detailBytes ? 0 : 25);
     });
     QObject::connect(&session, &LinkSession::connected, &app, [&] {
         if (!identity.trusted(session.peer(), session.peerPin())) return app.exit(5);
@@ -173,6 +185,20 @@ int main(int argc, char **argv)
             exchange.publishPlaylist("Offline test", true);
             return;
         }
+        if (assets) {
+            QImage image(32,24,QImage::Format_RGB32);
+            image.fill(Qt::green);
+            QFile lyrics(temp.filePath("tone.lrc"));
+            if (!image.save(source+".cover.jpg") || !lyrics.open(QIODevice::WriteOnly) ||
+                lyrics.write("[00:00.00]First line")!=20) return app.exit(38);
+            lyrics.close();
+            if (!deny) {
+                const auto url = QUrl::fromLocalFile(source);
+                detailBytes = publicAsset(url,"lyrics").size()+publicAsset(url,"cover").size();
+                if (detailBytes<=20) return app.exit(39);
+            }
+            exchange.offerFields(true,true);
+        }
         exchange.share("Offline test", {QVariantMap{{"url",QUrl::fromLocalFile(source)},{"title","Generated tone"}}}, true);
         // Replace the source between preview and the first remote read.
         if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) return app.exit(19);
@@ -191,11 +217,13 @@ int main(int argc, char **argv)
         if (!session.listen(QHostAddress::LocalHost, 0, true)) return 9;
         other.setProcessChannelMode(QProcess::ForwardedChannels);
         QObject::connect(&other, &QProcess::finished, &app, [&](int code) { app.exit(code); });
-        other.start(app.applicationFilePath(), {QString::number(session.port()), identity.pin(),linked ? "--link" : "--copy", reconnect ? "--reconnect" : "--stay",studio ? "--studio" : "--player", demand ? "--demand" : "--normal"});
+        other.start(app.applicationFilePath(), {QString::number(session.port()), identity.pin(),linked ? "--link" : "--copy", reconnect ? "--reconnect" : "--stay",studio ? "--studio" : "--player", demand ? "--demand" : "--normal",
+                assets ? "--assets" : "--basic", deny ? "--deny" : "--allow"});
     }
     const int result = app.exec();
     if (result || client) return result;
     session.stop();
     if (expected.isEmpty()) return 18;
-    return QProcess::execute(app.applicationFilePath(), {"--offline", temp.path(), expected, linked ? "--link" : "--copy",studio ? "--studio" : "--player", demand ? "--demand" : "--normal"});
+    return QProcess::execute(app.applicationFilePath(), {"--offline", temp.path(), expected, linked ? "--link" : "--copy",studio ? "--studio" : "--player", demand ? "--demand" : "--normal",
+                assets ? "--assets" : "--basic", deny ? "--deny" : "--allow"});
 }

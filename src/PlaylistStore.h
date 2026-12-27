@@ -27,6 +27,9 @@ public:
         if (!q.exec("PRAGMA foreign_keys=ON") ||
             !q.exec("CREATE TABLE IF NOT EXISTS playlists(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, track_count INTEGER NOT NULL DEFAULT 0)") ||
             !q.exec("CREATE TABLE IF NOT EXISTS playlist_tracks(playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE, position INTEGER NOT NULL, url TEXT NOT NULL, title TEXT NOT NULL, PRIMARY KEY(playlist_id, position))") ||
+            !q.exec("CREATE TABLE IF NOT EXISTS link_assets(playlist INTEGER REFERENCES playlists(id) ON DELETE CASCADE,"
+                    "occurrence TEXT,url TEXT,cover TEXT,lyrics TEXT,PRIMARY KEY(playlist,occurrence))") ||
+            !q.exec("CREATE INDEX IF NOT EXISTS link_assets_url ON link_assets(url)") ||
             !q.exec("CREATE TABLE IF NOT EXISTS link_mirrors(playlist INTEGER PRIMARY KEY REFERENCES playlists(id) ON DELETE CASCADE)") ||
             !q.exec("CREATE TABLE IF NOT EXISTS playlist_meta(key TEXT PRIMARY KEY)")) return false;
         if (!q.exec("SELECT key FROM playlist_meta WHERE key='qsettings-v1'")) return false;
@@ -89,6 +92,12 @@ public:
         return result;
     }
     bool contains(const QString &name) const { return idFor(name) >= 0; }
+    QVariantMap assetReferences(const QUrl &url) const {
+        QSqlQuery q(db);
+        if (!ready || !run(q,"SELECT cover,lyrics FROM link_assets WHERE url=? ORDER BY rowid DESC LIMIT 1",
+                            {url.toString(QUrl::FullyEncoded)}) || !q.next()) return {};
+        return {{"cover",q.value(0)},{"lyrics",q.value(1)}};
+    }
     bool mirror(const QString &name) const {
         if (!ready) return false;
         QSqlQuery q(db);

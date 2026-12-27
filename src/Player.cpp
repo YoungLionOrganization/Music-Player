@@ -3,6 +3,7 @@
 #include "LibrarySources.h"
 #include "TrackMetadata.h"
 #include "ArtworkCache.h"
+#include "LinkAssets.h"
 #include "DetailFields.h"
 
 #include <QAudioBuffer>
@@ -1030,9 +1031,24 @@ void Player::deliverDetails(const QUrl &url, const QMediaMetaData &metadata)
     });
     promise->start();
     watcher->setFuture(promise->future());
-    QThreadPool::globalInstance()->start([promise, revision, url, fields=std::move(fields),
+    const auto refs=m_playlistStore.assetReferences(url);
+    QThreadPool::globalInstance()->start([promise, revision, url, refs, fields=std::move(fields),
                                          image=std::move(image)]() mutable {
         younglion::addLocalDetails(url, fields);
+        if (!refs.isEmpty()) {
+            const auto root=QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+            if (fields.value("lyrics").toString().isEmpty()) {
+                const auto text=QString::fromUtf8(younglion::link::readAsset(root,refs.value("lyrics").toString(),"lyrics"));
+                if (!text.isEmpty()) {
+                    fields.insert("lyrics",text);
+                    fields.insert("timedLyrics",younglion::lyricCues(text,fields.value("duration").toLongLong()));
+                }
+            }
+            if (image.isNull()) {
+                const auto cover=younglion::link::readAsset(root,refs.value("cover").toString(),"cover");
+                if (!cover.isEmpty()) image=younglion::link::boundedCover(cover,384);
+            }
+        }
         if (!image.isNull())
             fields.insert("artwork", younglion::ArtworkCache::store(revision, std::move(image)));
         promise->addResult(std::move(fields));

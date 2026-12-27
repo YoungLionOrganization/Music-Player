@@ -1,5 +1,6 @@
 #include "LinkExchange.h"
 #include "LinkExport.h"
+#include "LinkAssets.h"
 #include "PlaylistStore.h"
 #include "LibrarySources.h"
 #include <QJsonDocument>
@@ -74,11 +75,11 @@ bool LinkExchange::open()
         q.exec("CREATE TABLE IF NOT EXISTS link_publish(peer TEXT,collection TEXT PRIMARY KEY,"
                "playlist INTEGER REFERENCES playlists(id) ON DELETE SET NULL,audio INTEGER,"
                "revision INTEGER DEFAULT 0,acked INTEGER DEFAULT 0,last BLOB,positions BLOB,"
-               "paused INTEGER DEFAULT 0,UNIQUE(peer,playlist))") &&
+               "paused INTEGER DEFAULT 0,fields INTEGER DEFAULT 0,UNIQUE(peer,playlist))") &&
         q.exec("CREATE TABLE IF NOT EXISTS link_studio(collection TEXT PRIMARY KEY REFERENCES link_publish(collection) "
                "ON DELETE CASCADE,peer TEXT UNIQUE,name TEXT NOT NULL)") &&
         q.exec("CREATE TABLE IF NOT EXISTS link_subscriptions(peer TEXT,collection TEXT,policy INTEGER,"
-               "paused INTEGER DEFAULT 0,updated INTEGER,PRIMARY KEY(peer,collection))");
+               "paused INTEGER DEFAULT 0,updated INTEGER,fields INTEGER DEFAULT 0,PRIMARY KEY(peer,collection))");
 }
 
 QVariantList LinkExchange::links() const
@@ -174,7 +175,8 @@ void LinkExchange::reset()
     sources.clear();
     received.clear();
     requested.clear();
-    policy=0;
+    policy=offered=accepted=assetCursor=0;
+    assetType.clear();
     cursor = expected = 0;
     accepting = download = false;
 }
@@ -200,9 +202,9 @@ void LinkExchange::publishPlaylist(const QString &name, bool audio)
 {
     if (!session.authorized() || !session.supports("link-v1")) return emit failure(tr("Link unavailable"));
     QSqlQuery q(db);
-    if (!run(q,"INSERT INTO link_publish(peer,collection,playlist,audio) "
-               "SELECT ?,?,id,? FROM playlists WHERE name=?",
-               {session.peer(),uuid(),audio,name}) || q.numRowsAffected()!=1)
+    if (!run(q,"INSERT INTO link_publish(peer,collection,playlist,audio,fields) "
+               "SELECT ?,?,id,?,? FROM playlists WHERE name=?",
+               {session.peer(),uuid(),audio,offered,name}) || q.numRowsAffected()!=1)
         return emit failure(tr("Playlist missing or already linked"));
     refresh();
 }
@@ -213,8 +215,8 @@ void LinkExchange::publishStudio(const QString &name, bool audio)
         !db.transaction()) return emit failure(tr("Studio link unavailable"));
     const auto collection = uuid();
     QSqlQuery q(db);
-    if (!run(q,"INSERT INTO link_publish(peer,collection,audio) VALUES(?,?,?)",
-             {session.peer(),collection,audio}) ||
+    if (!run(q,"INSERT INTO link_publish(peer,collection,audio,fields) VALUES(?,?,?,?)",
+             {session.peer(),collection,audio,offered}) ||
         !run(q,"INSERT INTO link_studio VALUES(?,?,?)",{collection,session.peer(),name}) ||
         !db.commit()) {
         db.rollback();
@@ -227,7 +229,7 @@ void LinkExchange::refresh()
 {
     if (!session.authorized() || !session.supports("link-v1") || !outgoing.isEmpty() || !incoming.isEmpty()) return;
     QSqlQuery lists(db);
-    if (!run(lists,"SELECT p.collection,p.audio,l.name,p.playlist,p.last,l.track_count,s.name "
+    if (!run(lists,"SELECT p.collection,p.audio,l.name,p.playlist,p.last,l.track_count,s.name,p.fields "
                    "FROM link_publish p LEFT JOIN playlists l ON p.playlist=l.id "
                    "LEFT JOIN link_studio s ON s.collection=p.collection WHERE p.peer=? AND p.paused=0 ORDER BY p.acked,p.collection",{session.peer()})) return;
     while (lists.next()) {
@@ -249,6 +251,7 @@ void LinkExchange::refresh()
                                                          {"title",rows.value(1)}});
             if (rows.lastError().isValid() || (!studio && tracks.size()!=lists.value(5).toInt())) return;
         }
+        offered=lists.value(7).toInt();
         prepare(name,tracks,lists.value(1).toBool(),collection,deleted);
         if (!outgoing.isEmpty()) return;
     }
@@ -279,7 +282,8 @@ void LinkExchange::prepare(const QString &name,const QVariantList &tracks,bool a
         (audio && !session.supports("audio-v1")) || !outgoing.isEmpty() || !incoming.isEmpty() ||
         (!linked && tracks.isEmpty()) || tracks.size()>256 || !safeLabel(name))
         return emit failure(tr("Cannot start transfer"));
-    if (audio) {
+    if (!session.supports("track-metadata-v1")) offered=0;
+    if (audio || offered) {
         approvedFiles = std::make_unique<QTemporaryDir>(root + "/outgoing-XXXXXX");
         if (!approvedFiles->isValid()) return reject(tr("No private staging space"));
     }
@@ -295,6 +299,19 @@ void LinkExchange::prepare(const QString &name,const QVariantList &tracks,bool a
         positions.append(key);
         const auto occurrence = old[key].isEmpty() ? uuid() : old[key].takeFirst();
         QJsonObject entry{{"title",title},{"occurrence",occurrence}};
+        for (const auto &type : {QStringLiteral("cover"),QStringLiteral("lyrics")}) {
+            if (!(offered & grantFor(type))) continue;
+            const auto data=publicAsset(url,type);
+            if (data.isEmpty()) continue;
+            const auto hash=digest(data);
+            if (!sources.contains(hash)) {
+                QFile file(approvedFiles->filePath(hash));
+                if (!file.open(QIODevice::WriteOnly|QIODevice::NewOnly) || file.write(data)!=data.size() ||
+                    !file.flush()) return reject(tr("Cannot prepare shared details"));
+                sources.insert(hash,file.fileName());
+            }
+            entry.insert(type,QJsonObject{{"hash",hash},{"size",data.size()}});
+        }
         if (audio) {
             if (prepared.contains(key)) {
                 const auto media = prepared.value(key);
@@ -352,7 +369,7 @@ void LinkExchange::prepare(const QString &name,const QVariantList &tracks,bool a
     }
     outgoing = {{"type","offer"},{"collection",linked ? collection : uuid()},
                 {"mode",linked ? "link" : "copy"},{"deleted",deleted},
-                {"name",name},{"audio",audio},{"bytes",total},{"entries",entries}};
+                {"name",name},{"fields",offered},{"audio",audio},{"bytes",total},{"entries",entries}};
     if (linked) {
         if (previous!=outgoing) {
             QSqlQuery save(db);
@@ -389,13 +406,22 @@ static bool validOffer(const QJsonObject &packet)
         if (id.size()!=36 || QUuid(id).isNull() || ids.contains(id) ||
             !safeLabel(row.value("title").toString())) return false;
         ids.insert(id);
+        int extras=0;
+        for (const auto &type : {QStringLiteral("cover"),QStringLiteral("lyrics")}) {
+            if (!row.contains(type)) continue;
+            const auto descriptor=row.value(type).toObject();
+            if (!(packet.value("fields").toInt() & grantFor(type)) || descriptor.size()!=2 ||
+                !validDigest(descriptor.value("hash").toString()) ||
+                descriptor.value("size").toInt()<1 || descriptor.value("size").toInt()>131072) return false;
+            ++extras;
+        }
         if (packet.value("audio").toBool()) {
             MediaId asset{row.value("hash").toString(),row.value("size").toInteger()};
             if (!asset.valid() || sizes.value(asset.hash,asset.size) != asset.size) return false;
             if (!sizes.contains(asset.hash)) bytes += asset.size;
             sizes.insert(asset.hash,asset.size);
-            if (row.size()!=4) return false;
-        } else if (row.size()!=2) return false;
+            if (row.size()!=4+extras) return false;
+        } else if (row.size()!=2+extras) return false;
     }
     return bytes == packet.value("bytes").toInteger(-1);
 }
@@ -422,10 +448,13 @@ void LinkExchange::receive(const QJsonObject &packet)
     if (type=="offer" && receiving && incoming.isEmpty() && outgoing.isEmpty() && validOffer(packet)) {
         QSqlQuery q(db);
         const bool linked = packet.value("mode")=="link";
+        if (packet.value("fields").toInt()<0 || packet.value("fields").toInt()>3 ||
+            (packet.value("fields").toInt() && !session.supports("track-metadata-v1")))
+            return reject(tr("Unsupported fields"));
         if (!session.supports(linked ? "link-v1" : "copy-v1") ||
             (packet.value("audio").toBool() && !session.supports("audio-v1")))
             return reject(tr("Unsupported transfer"));
-        if (!run(q,"SELECT r.revision,s.policy,s.paused,r.manifest FROM link_receipts r "
+        if (!run(q,"SELECT r.revision,s.policy,s.paused,r.manifest,s.fields FROM link_receipts r "
                    "LEFT JOIN link_subscriptions s USING(peer,collection) WHERE peer=? AND collection=?",
                  {session.peer(),id.toString()})) return reject(tr("Storage unavailable"));
         if (q.next()) {
@@ -434,6 +463,7 @@ void LinkExchange::receive(const QJsonObject &packet)
             if (linked != !q.value(1).isNull() || revision<last || q.value(2).toBool())
                 return reject(tr("Inactive link or outdated revision"));
             policy = q.value(1).toInt();
+            accepted = q.value(4).toInt();
             const bool once = policy==1 && requested==id.toString();
             if (revision==last) {
                 auto before = QJsonDocument::fromJson(q.value(3).toByteArray()).object();
@@ -474,9 +504,9 @@ void LinkExchange::receive(const QJsonObject &packet)
         QTimer::singleShot(0,this,&LinkExchange::refresh);
     } else if (accepting && download && !expected && type=="chunk" &&
                id==incoming.value("collection") && packet.value("hash")==current.hash &&
-               packet.value("offset").toInteger(-1)==stage.offset()) {
+               packet.value("offset").toInteger(-1)==(assetType.isEmpty()?stage.offset():0)) {
         expected = packet.value("length").toInt();
-        if (expected<=0 || expected>262144 || expected>current.size-stage.offset())
+        if (expected<=0 || expected>262144 || (assetType.isEmpty() ? expected>current.size-stage.offset() : expected!=current.size))
             reject(tr("Invalid chunk length"));
     } else reject(tr("Unauthorized transfer request"));
 }
@@ -484,6 +514,7 @@ void LinkExchange::receive(const QJsonObject &packet)
 void LinkExchange::approve(bool audio)
 {
     if (incoming.isEmpty() || accepting || !session.authorized()) return;
+    accepted &= incoming.value("fields").toInt();
     accepting = true;
     download = audio && incoming.value("audio").toBool();
     if (policy!=1) policy=download ? 2 : 0;
@@ -494,6 +525,19 @@ void LinkExchange::approve(bool audio)
 void LinkExchange::next()
 {
     const auto entries = incoming.value("entries").toArray();
+    assetType.clear();
+    while (accepted && assetCursor < 2*entries.size()) {
+        const auto row = entries.at(assetCursor/2).toObject();
+        const QString type=(assetCursor++ % 2) ? "lyrics" : "cover";
+        if (!(accepted & grantFor(type)) || !row.contains(type)) continue;
+        const auto descriptor=row.value(type).toObject();
+        current={descriptor.value("hash").toString(),descriptor.value("size").toInteger()};
+        if (!readAsset(root,current.hash,type).isEmpty()) continue;
+        if (current.size>remaining) return reject(tr("Detail storage limit reached"));
+        remaining-=current.size;
+        assetType=type;
+        return request();
+    }
     while ((download || policy==1) && cursor < entries.size()) {
         const auto row = entries.at(cursor++).toObject();
         current = {row.value("hash").toString(),row.value("size").toInteger()};
@@ -518,7 +562,7 @@ void LinkExchange::next()
 void LinkExchange::request()
 {
     if (!session.send({{"type","get"},{"collection",incoming.value("collection")},
-                       {"hash",current.hash},{"offset",stage.offset()}}))
+                       {"hash",current.hash},{"offset",assetType.isEmpty()?stage.offset():0}}))
         reject(tr("Could not request audio"));
 }
 
@@ -539,6 +583,12 @@ void LinkExchange::serve(const QJsonObject &packet)
 
 void LinkExchange::receiveBytes(const QByteArray &data)
 {
+    if (!assetType.isEmpty()) {
+        if (!accepting || !expected || data.size()!=expected ||
+            !saveAsset(root,current.hash,assetType,data)) return reject(tr("Invalid shared detail"));
+        expected=0;
+        return next();
+    }
     if (!accepting || !expected || data.size()!=expected || !stage.append(stage.offset(),data))
         return reject(tr("Unexpected or unwritable audio"));
     expected = 0;
@@ -583,17 +633,23 @@ bool LinkExchange::store(const QString &name)
         playlist = q.lastInsertId();
     }
     if (linked && !run(q,"INSERT OR IGNORE INTO link_mirrors VALUES(?)",{playlist})) return false;
-    if (linked && !run(q,"INSERT INTO link_subscriptions(peer,collection,policy,updated) "
-                         "VALUES(?,?,?,strftime('%s','now')) ON CONFLICT(peer,collection) DO UPDATE SET "
+    if (linked && !run(q,"INSERT INTO link_subscriptions(peer,collection,policy,fields,updated) "
+                         "VALUES(?,?,?,?,strftime('%s','now')) ON CONFLICT(peer,collection) DO UPDATE SET "
                          "updated=excluded.updated,paused=?",
-                         {peer,origin,policy,incoming.value("deleted").toBool()})) return false;
+                         {peer,origin,policy,accepted,incoming.value("deleted").toBool()})) return false;
+    if (!run(q,"DELETE FROM link_assets WHERE playlist=?",{playlist})) return false;
     int position = 0;
     const auto entries = incoming.value("entries").toArray();
     for (const auto &value : entries) {
         const auto row = value.toObject();
         const auto path = received.value(row.value("hash").toString());
+        const auto url = path.isEmpty() ? QString() : QUrl::fromLocalFile(path).toString(QUrl::FullyEncoded);
+        if (accepted && !run(q,"INSERT INTO link_assets VALUES(?,?,?,?,?)",
+            {playlist,row.value("occurrence").toString(),url,
+             accepted & coverGrant ? row.value("cover").toObject().value("hash").toString() : QString(),
+             accepted & lyricsGrant ? row.value("lyrics").toObject().value("hash").toString() : QString()}))
+            return false;
         if (path.isEmpty()) continue;
-        const auto url = QUrl::fromLocalFile(path).toString(QUrl::FullyEncoded);
         const auto title = row.value("title").toString();
         if (!run(q,"INSERT OR IGNORE INTO music.tracks(url,title) VALUES(?,?)",{url,title}) ||
             !run(q,"INSERT OR IGNORE INTO music.library_sources(url,source) VALUES(?,?)",

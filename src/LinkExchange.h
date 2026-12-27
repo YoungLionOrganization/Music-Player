@@ -20,6 +20,8 @@ public:
     QVariantList links() const;
     bool manage(const QString &id,const QString &action);
     bool revoke(const QString &peer);
+    void offerFields(bool cover,bool lyrics) { offered=int(cover)+2*int(lyrics); }
+    void acceptFields(bool cover,bool lyrics) { accepted=int(cover)+2*int(lyrics); }
     void approve(bool audio);
     void approveDemand() { policy=1; approve(false); }
     void cancel();
@@ -51,7 +53,8 @@ private:
     QJsonObject outgoing, incoming;
     QHash<QString,QString> sources, received;
     MediaId current;
-    QString requested;
+    QString requested, assetType;
+    int offered=0, accepted=0, assetCursor=0;
     int policy=0;
     int cursor = 0, expected = 0;
     qint64 budget = 1024LL*1024*1024, remaining = 0;

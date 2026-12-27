@@ -2109,8 +2109,26 @@ Item {
                                 readonly property var pending: info.offer || ({})
                                 property var chosen: []
                                 property string playlist: ""
-                                function run(action, args) { if (service) service.command(action, args || {}) }
+                                property string pendingId: pending.collection || ""
+                                onPendingIdChanged: {
+                                    acceptCover.checked = false
+                                    acceptLyrics.checked = false
+                                }
+                                function run(action, args) {
+                                    if (action === "approve") {
+                                        args.cover = acceptCover.checked
+                                        args.lyrics = acceptLyrics.checked
+                                    }
+                                    if (action === "copy" || action === "link") {
+                                        args.cover = includeCover.checked
+                                        args.lyrics = includeLyrics.checked
+                                    }
+                                    if (service) service.command(action, args || {})
+                                }
                                 function select(name, rows) {
+                                    includeCover.checked = false
+                                    includeLyrics.checked = false
+                                    includeAudio.checked = false
                                     playlist = name
                                     chosen = rows
                                     shell.settingsOpen = true
@@ -2239,6 +2257,16 @@ Item {
                                         text: visible ? qsTr("%1 · %2 tracks · %3 bytes").arg(linkPanel.pending.name)
                                                 .arg(linkPanel.pending.entries.length).arg(linkPanel.pending.bytes) : ""
                                     }
+                                    CheckBox {
+                                        id: acceptCover
+                                        visible: !!(linkPanel.pending.fields & 1)
+                                        text: qsTr("Receive cover art")
+                                    }
+                                    CheckBox {
+                                        id: acceptLyrics
+                                        visible: !!(linkPanel.pending.fields & 2)
+                                        text: qsTr("Receive published lyrics")
+                                    }
                                     Flow {
                                         visible: !!linkPanel.pending.collection
                                         Layout.fillWidth: true
@@ -2329,6 +2357,16 @@ Item {
                                         id: includeAudio
                                         visible: linkPanel.chosen.length > 0
                                         text: qsTr("Include audio as tag-free WAV")
+                                    }
+                                    CheckBox {
+                                        id: includeCover
+                                        visible: linkPanel.chosen.length > 0
+                                        text: qsTr("Share cover art")
+                                    }
+                                    CheckBox {
+                                        id: includeLyrics
+                                        visible: linkPanel.chosen.length > 0
+                                        text: qsTr("Share published lyrics")
                                     }
                                     Flow {
                                         Layout.fillWidth: true

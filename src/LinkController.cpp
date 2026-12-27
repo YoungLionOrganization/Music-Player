@@ -220,14 +220,17 @@ public:
             if (action=="approve" && receiving &&
                 args.value("id")==view.value("offer").toMap().value("collection")) {
                 view.remove("offer");
+                exchange.acceptFields(args.value("cover").toBool(),args.value("lyrics").toBool());
                 status(tr("Receiving"));
                 if (args.value("demand").toBool()) exchange.approveDemand();
                 else exchange.approve(audio);
             } else if (action=="link") {
+                exchange.offerFields(args.value("cover").toBool(),args.value("lyrics").toBool());
                 status(tr("Publishing playlist"));
                 if (args.value("studio").toBool()) exchange.publishStudio(name,audio);
                 else exchange.publishPlaylist(name,audio);
             } else if (action=="copy") {
+                exchange.offerFields(args.value("cover").toBool(),args.value("lyrics").toBool());
                 status(tr("Preparing copy"));
                 exchange.share(name,args.value("tracks").toList(),audio);
             }
