@@ -245,6 +245,28 @@ public:
     Q_INVOKABLE void setResonanceHistory(const QUrl &file);
     Q_INVOKABLE void refreshResonanceHistory();
     Q_INVOKABLE void scanDeviceMusic();
+    // Counts the live selection and its delivered text, without retaining a
+    // second copy. Image bytes are for the worker's input, not Qt's GPU cache.
+    struct DetailUsage {
+        quint64 reads=0, releases=0, stale=0;
+        qsizetype fieldBytes=0, lyricBytes=0, imageBytes=0;
+        int leases=0, jobs=0;
+    };
+    DetailUsage detailUsage() const {
+        auto result=m_detailUsage;
+        result.jobs=int(m_detailJob)+int(detailsActive() && !m_metadataSource.isEmpty());
+        return result;
+    }
+    bool retainDetails(const QUrl &url) {
+        if (url.isEmpty() || url!=m_detailUrl) return false;
+        ++m_detailUsage.leases;
+        return true;
+    }
+    void releaseDetails(const QUrl &url) {
+        if (url.isEmpty() || url!=m_detailUrl) return;
+        if (m_detailUsage.leases>1) --m_detailUsage.leases;
+        else closeTrackDetails();
+    }
     bool detailsActive() const { return !m_detailUrl.isEmpty(); }
     Q_INVOKABLE void closeTrackDetails();
     Q_INVOKABLE void requestTrackMetadata(const QUrl &url);
@@ -373,6 +395,8 @@ private:
     QTimer m_metadataTimeout;
     QUrl m_metadataSource, m_detailUrl;
     QString m_detailRevision;
+    DetailUsage m_detailUsage;
+    void releaseDetailPayload();
     bool m_detailJob = false;
     bool m_metadataIndexing = false;
     QString m_metadataCursor;

@@ -993,6 +993,28 @@ QUrl Player::trackArtwork(const QUrl &url) const
     return younglion::ArtworkCache::lookup(url);
 }
 
+static qsizetype detailTextBytes(const QVariant &field)
+{
+    qsizetype bytes=0;
+    switch (field.typeId()) {
+    case QMetaType::QString: return field.toString().size()*qsizetype(sizeof(QChar));
+    case QMetaType::QVariantMap:
+        for (const auto &value : field.toMap()) bytes+=detailTextBytes(value);
+        break;
+    case QMetaType::QVariantList:
+        for (const auto &value : field.toList()) bytes+=detailTextBytes(value);
+        break;
+    }
+    return bytes;
+}
+
+void Player::releaseDetailPayload()
+{
+    if (m_detailUsage.leases) ++m_detailUsage.releases;
+    m_detailUsage.leases=0;
+    m_detailUsage.fieldBytes=m_detailUsage.lyricBytes=0;
+}
+
 void Player::deliverDetails(const QUrl &url, const QMediaMetaData &metadata)
 {
     if (url != m_detailUrl) return;
@@ -1010,12 +1032,16 @@ void Player::deliverDetails(const QUrl &url, const QMediaMetaData &metadata)
     if (image.isNull()) image = metadata.value(QMediaMetaData::ThumbnailImage).value<QImage>();
     auto promise = std::make_shared<QPromise<QVariantMap>>();
     auto *watcher = new QFutureWatcher<QVariantMap>(this);
+    ++m_detailUsage.reads;
+    m_detailUsage.imageBytes=image.sizeInBytes();
     m_detailJob = true;
     connect(watcher, &QFutureWatcher<QVariantMap>::finished, this,
             [this, watcher, url, revision, generation=m_metadataGeneration] {
         watcher->deleteLater();
         m_detailJob = false;
+        m_detailUsage.imageBytes=0;
         if (generation != m_metadataGeneration || url != m_detailUrl) {
+            ++m_detailUsage.stale;
             // At most one worker and one replacement URL, even during rapid A-B-A.
             if (detailsActive()) beginMetadataProbe(m_detailUrl);
             return;
@@ -1027,7 +1053,11 @@ void Player::deliverDetails(const QUrl &url, const QMediaMetaData &metadata)
         auto result = watcher->future().takeResult();
         const auto artwork = result.take("artwork").toUrl();
         if (!artwork.isEmpty()) emit trackArtworkReady(url, artwork);
-        if (generation == m_metadataGeneration) emit trackMetadataReady(url, result);
+        if (generation == m_metadataGeneration) {
+            m_detailUsage.fieldBytes=detailTextBytes(result);
+            m_detailUsage.lyricBytes=detailTextBytes(result.value("lyrics"));
+            emit trackMetadataReady(url, result);
+        }
     });
     promise->start();
     watcher->setFuture(promise->future());
@@ -1120,6 +1150,7 @@ void Player::closeTrackDetails()
 {
     if (!detailsActive()) return;
     ++m_metadataGeneration;
+    releaseDetailPayload();
     m_detailUrl = QUrl();
     m_detailRevision.clear();
     m_metadataSource = QUrl();
@@ -1135,12 +1166,14 @@ void Player::requestTrackMetadata(const QUrl &url)
     m_metadataTimeout.stop();
     m_metadataSource = QUrl();
     m_metadataProbe.setSource(QUrl());
+    releaseDetailPayload();
     m_detailUrl = QUrl();
     if (!supported(url) || (!url.isLocalFile() && url.scheme() != "content")) {
         emit trackMetadataReady(url, {});
         return;
     }
     m_detailUrl = url;
+    m_detailUsage.leases=1;
     m_detailRevision = younglion::ArtworkCache::path(url);
     if (!m_detailJob) beginMetadataProbe(url);
 }

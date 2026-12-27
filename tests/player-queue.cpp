@@ -112,12 +112,27 @@ bool taggedDetails(const QTemporaryDir &data, const QString &ffmpeg)
                  "Tagged MP3 missing genre or bounded embedded artwork");
 }
 
+static qint64 residentKiB()
+{
+#ifdef Q_OS_LINUX
+    QFile status("/proc/self/status");
+    if (status.open(QIODevice::ReadOnly)) {
+        for (const auto &line : status.readAll().split('\n'))
+            if (line.startsWith("VmRSS:")) return line.simplified().split(' ').value(1).toLongLong();
+    }
+#endif
+    return -1;
+}
+
 bool details(const QTemporaryDir &data, const QUrl &a, const QUrl &b)
 {
     Player player;
     QFile lyrics(data.filePath("restored.lrc"));
     if (!lyrics.open(QIODevice::WriteOnly) || lyrics.write("[00:00]Opening") != 14) return false;
     lyrics.close();
+    if (player.detailUsage().reads || player.detailUsage().leases) return false;
+    const auto baseline=residentKiB();
+    qint64 peak=baseline, halfway=baseline;
     int deliveries = 0;
     QVariantMap payload;
     QObject::connect(&player, &Player::trackMetadataReady, [&](QUrl, QVariantMap value) {
@@ -130,6 +145,11 @@ bool details(const QTemporaryDir &data, const QUrl &a, const QUrl &b)
     bool ok = check(waitFor([&] { return deliveries > 0; }) && deliveries == 1
                     && payload.value("lyrics").toString() == "[00:00]Opening",
                     "Details did not deliver only the latest lyrics");
+    const auto live=player.detailUsage();
+    if (live.leases!=1 || live.lyricBytes!=28 || !live.fieldBytes || live.jobs ||
+        !player.retainDetails(a) || player.retainDetails(b) || player.detailUsage().leases!=2) return false;
+    player.releaseDetails(a);
+    if (player.detailUsage().leases!=1 || !player.detailsActive()) return false;
     auto lines = payload.value("timedLyrics").toList();
     ok &= check(lines.size() == 1 && lines.first().toMap().value("text") == "Opening",
                 "Missing synchronized lyric at zero");
@@ -172,8 +192,17 @@ bool details(const QTemporaryDir &data, const QUrl &a, const QUrl &b)
                     "Lyrics crossed entry boundaries");
         payload.clear();
         player.closeTrackDetails();
-        ok &= check(!player.detailsActive(), "Details retained after close");
+        const auto usage=player.detailUsage();
+        ok &= check(!player.detailsActive() && !usage.leases && !usage.fieldBytes &&
+                    !usage.lyricBytes && !usage.jobs && !usage.imageBytes, "Details retained after close");
+        const auto rss=residentKiB();
+        peak=qMax(peak,rss);
+        if (i==49) halfway=rss;
     }
+    const auto totals=player.detailUsage();
+    if (totals.reads<103 || totals.releases<103) return false;
+    qInfo() << "RSS KiB baseline/middle/end/peak" << baseline << halfway << residentKiB() << peak
+            << "rich reads/releases/stale" << totals.reads << totals.releases << totals.stale;
     qInfo() << "100 switches and detail cycles, ms" << clock.elapsed();
     player.stop();
     return ok;
@@ -526,6 +555,8 @@ static int measureLibrary(const QTemporaryDir &data, int count)
         if (player.libraryBusy()) loop.exec();
         sample();
         qInfo() << "scan" << pass << "elapsed ms" << last << "max event gap ms" << gap;
+        const auto usage=player.detailUsage();
+        if (usage.reads || usage.leases || usage.fieldBytes || usage.jobs) return 1;
         if (!success || player.libraryCount() != count || player.libraryModel()->rowCount() != count)
             return 1;
     }
