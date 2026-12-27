@@ -194,6 +194,14 @@ int main(int argc, char **argv)
         }
         app.exit(transferred == (metadataOnly ? 0 : linked ? 640088 : 320044) + detailBytes ? 0 : 25);
     });
+    QObject::connect(&exchange,&LinkExchange::preview,&app,[&](const QVariantMap &review) {
+        if (!client || linked || review.value("count").toInt()!=1 || review.value("bytes").toLongLong()<320044 ||
+            review.value("peer")!=session.peer() || review.value("name")!="Offline test" ||
+            exchange.sendCopy("stale")) return app.exit(47);
+        QTimer::singleShot(0,&app,[&,review] {
+            if (!exchange.sendCopy(review.value("collection").toString())) app.exit(48);
+        });
+    });
     QObject::connect(&session, &LinkSession::connected, &app, [&] {
         if (!identity.trusted(session.peer(), session.peerPin())) return app.exit(5);
         if (!client || acks) return;

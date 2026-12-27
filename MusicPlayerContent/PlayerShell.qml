@@ -2107,6 +2107,7 @@ Item {
                                 readonly property var service: shell.player.localLink
                                 readonly property var info: service ? service.state : ({})
                                 readonly property var pending: info.offer || ({})
+                                readonly property var review: info.review || ({})
                                 property var chosen: []
                                 property string playlist: ""
                                 property string pendingId: pending.collection || ""
@@ -2368,17 +2369,35 @@ Item {
                                         visible: linkPanel.chosen.length > 0
                                         text: qsTr("Share published lyrics")
                                     }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        visible: !!linkPanel.review.collection
+                                        wrapMode: Text.WrapAnywhere
+                                        textFormat: Text.PlainText
+                                        text: visible ? qsTr("%1 · %2 tracks · %3 bytes").arg(linkPanel.review.name)
+                                            .arg(linkPanel.review.count).arg(linkPanel.review.bytes) + "\n"
+                                            + linkPanel.info.id + " → " + linkPanel.review.peer + "\n"
+                                            + [linkPanel.review.audio ? qsTr("Include audio as tag-free WAV") : qsTr("Metadata only"),
+                                               linkPanel.review.fields & 1 ? qsTr("Share cover art") : "",
+                                               linkPanel.review.fields & 2 ? qsTr("Share published lyrics") : ""].filter(Boolean).join(" · ") : ""
+                                    }
                                     Flow {
                                         Layout.fillWidth: true
                                         spacing: 6
                                         ThemeButton {
+                                            visible: !!linkPanel.review.collection
+                                            text: qsTr("Confirm copy")
+                                            onClicked: linkPanel.run("sendCopy", {peer: linkPanel.review.peer, id: linkPanel.review.collection})
+                                        }
+                                        ThemeButton {
+                                            visible: !linkPanel.review.collection
                                             enabled: !!linkPanel.info.peer && linkPanel.chosen.length > 0
                                             text: qsTr("Send a copy")
                                             onClicked: linkPanel.run("copy", {peer: linkPanel.info.peer, name: linkPanel.playlist || qsTr("Received tracks"),
                                                 tracks: linkPanel.chosen, audio: includeAudio.checked})
                                         }
                                         ThemeButton {
-                                            enabled: !!linkPanel.info.peer && linkPanel.playlist.length > 0
+                                            enabled: !linkPanel.review.collection && !!linkPanel.info.peer && linkPanel.playlist.length > 0
                                             text: qsTr("Link updates")
                                             onClicked: linkPanel.run("link", {peer: linkPanel.info.peer, name: linkPanel.playlist, studio: linkPanel.playlist === shell.player.resonancePlaylistName, audio: includeAudio.checked})
                                         }

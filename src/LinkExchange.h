@@ -14,6 +14,7 @@ public:
     ~LinkExchange() override;
     bool open();
     void share(const QString &name, const QVariantList &tracks, bool audio);
+    bool sendCopy(const QString &collection);
     void publishStudio(const QString &name, bool audio);
     void publishPlaylist(const QString &name, bool audio);
     void refresh();
@@ -28,6 +29,7 @@ public:
     void allowReceiving(bool allow) { receiving = allow; }
     void setBudget(qint64 bytes) { budget = qMax<qint64>(0,bytes); }
 signals:
+    void preview(const QVariantMap &review);
     void offer(const QJsonObject &manifest);
     void failure(const QString &message);
     void progress(qint64 done, qint64 total);
@@ -45,6 +47,7 @@ private:
     void publish();
     void reject(const QString &reason);
     bool store(QString &name,QString &former);
+    bool reviewing = false;
     LinkSession &session;
     QString root, connection;
     QSqlDatabase db;

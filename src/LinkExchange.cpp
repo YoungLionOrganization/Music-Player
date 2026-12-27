@@ -169,6 +169,7 @@ bool LinkExchange::revoke(const QString &peer)
 
 void LinkExchange::reset()
 {
+    reviewing=false;
     stage.close();
     outgoing = {};
     incoming = {};
@@ -184,7 +185,7 @@ void LinkExchange::reset()
 
 void LinkExchange::cancel()
 {
-    session.send({{"type","deny"}});
+    if (!reviewing) session.send({{"type","deny"}});
     reset();
 }
 
@@ -290,7 +291,7 @@ void LinkExchange::prepare(const QString &name,const QVariantList &tracks,bool a
     }
     QJsonArray entries;
     QHash<QString,MediaId> prepared;
-    qint64 total = 0;
+    qint64 total = 0, details = 0;
     for (const auto &row : tracks) {
         const auto item = row.toMap();
         const auto url = item.value("url").toUrl();
@@ -306,6 +307,8 @@ void LinkExchange::prepare(const QString &name,const QVariantList &tracks,bool a
             if (data.isEmpty()) continue;
             const auto hash=digest(data);
             if (!sources.contains(hash)) {
+                details+=data.size();
+                if (total+details>budget) return reject(tr("Detail storage limit reached"));
                 QFile file(approvedFiles->filePath(hash));
                 if (!file.open(QIODevice::WriteOnly|QIODevice::NewOnly) || file.write(data)!=data.size() ||
                     !file.flush()) return reject(tr("Cannot prepare shared details"));
@@ -347,7 +350,7 @@ void LinkExchange::prepare(const QString &name,const QVariantList &tracks,bool a
             auto media = describe(path);
             const auto clean = approvedFiles->filePath(uuid()+".wav");
             if (!media.valid()) {
-                if (!exportWave(path,clean,budget-total)) return reject(tr("Cannot create a safe audio-only copy"));
+                if (!exportWave(path,clean,budget-total-details)) return reject(tr("Cannot create a safe audio-only copy"));
                 path=clean;
                 media=describe(path);
                 if (!media.valid()) return reject(tr("Audio export verification failed"));
@@ -358,7 +361,7 @@ void LinkExchange::prepare(const QString &name,const QVariantList &tracks,bool a
                 // Never reopen a user-selected path on a peer request. Verify the
                 // private snapshot independently before publishing its digest.
                 const auto snapshot = approvedFiles->filePath(media.hash);
-                if (total > budget || !(path==clean ? QFile::rename(path,snapshot) : QFile::copy(path,snapshot))
+                if (total+details > budget || !(path==clean ? QFile::rename(path,snapshot) : QFile::copy(path,snapshot))
                     || describe(snapshot).hash != media.hash)
                     return reject(tr("Audio changed or exceeds the staging limit"));
                 sources.insert(media.hash,snapshot);
@@ -383,7 +386,23 @@ void LinkExchange::prepare(const QString &name,const QVariantList &tracks,bool a
         if (ack >= revision) return reset();
     }
     outgoing.insert("revision",QString::number(linked ? revision : 1));
+    if (!linked) {
+        reviewing=true;
+        emit preview({{"collection",outgoing.value("collection").toString()},{"name",name},
+                      {"peer",session.peer()},{"count",entries.size()},{"bytes",total+details},
+                      {"fields",offered},{"audio",audio}});
+        return;
+    }
     if (!session.send(outgoing)) reject(tr("Offer exceeds the message limit"));
+}
+
+bool LinkExchange::sendCopy(const QString &collection)
+{
+    if (!reviewing || !session.authorized() || outgoing.value("collection")!=collection) return false;
+    reviewing=false;
+    if (session.send(outgoing)) return true;
+    reject(tr("Offer exceeds the message limit"));
+    return false;
 }
 
 static bool validOffer(const QJsonObject &packet)
@@ -490,9 +509,9 @@ void LinkExchange::receive(const QJsonObject &packet)
             return reject(tr("Collection conflict"));
         incoming = packet;
         emit offer(packet);
-    } else if (!outgoing.isEmpty() && id == outgoing.value("collection") && type=="get") {
+    } else if (!reviewing && !outgoing.isEmpty() && id == outgoing.value("collection") && type=="get") {
         serve(packet);
-    } else if (!outgoing.isEmpty() && id == outgoing.value("collection") && type=="ack" &&
+    } else if (!reviewing && !outgoing.isEmpty() && id == outgoing.value("collection") && type=="ack" &&
                packet.value("revision")==outgoing.value("revision")) {
         if (outgoing.value("mode")=="link") {
             QSqlQuery q(db);

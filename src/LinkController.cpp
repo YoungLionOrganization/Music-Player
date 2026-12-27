@@ -63,7 +63,13 @@ public:
         connect(&session,&LinkSession::failure,this,&Worker::status);
         connect(&exchange,&LinkExchange::failure,this,[this](const QString &message) {
             view.remove("offer");
+            view.remove("review");
+            view.remove("progress");
             status(message);
+        });
+        connect(&exchange,&LinkExchange::preview,this,[this](const QVariantMap &review) {
+            view["review"]=review;
+            status(tr("Review copy"));
         });
         connect(&exchange,&LinkExchange::offer,this,[this](const QJsonObject &offer) {
             if (!receiving) { exchange.cancel(); return; }
@@ -139,6 +145,7 @@ public:
             QSettings().setValue("link/receive",receiving);
             if (!receiving) {
                 exchange.cancel();
+                view.remove("review");
                 view.remove("offer");
             }
             emit updated(view);
@@ -211,6 +218,7 @@ public:
             exchange.refresh();
         } else if (action=="cancel") {
             exchange.cancel();
+            view.remove("review");
             view.remove("offer");
             view.remove("progress");
             status(tr("Cancelled"));
@@ -229,6 +237,11 @@ public:
                 status(tr("Publishing playlist"));
                 if (args.value("studio").toBool()) exchange.publishStudio(name,audio);
                 else exchange.publishPlaylist(name,audio);
+            } else if (action=="sendCopy") {
+                if (exchange.sendCopy(args.value("id").toString())) {
+                    view.remove("review");
+                    status(tr("Waiting for approval"));
+                }
             } else if (action=="copy") {
                 exchange.offerFields(args.value("cover").toBool(),args.value("lyrics").toBool());
                 status(tr("Preparing copy"));
@@ -249,7 +262,7 @@ private:
     }
     void clearSession()
     {
-        for (auto key : {"peer","progress","compare","offer"}) view.remove(key);
+        for (auto key : {"peer","progress","compare","offer","review"}) view.remove(key);
     }
     void status(const QString &text)
     {
