@@ -16,6 +16,20 @@
 
 Play local audio files and direct HTTP(S) streams in a Qt Quick Material player. Organize your music in a searchable folder library, save queues or entire folders as playlists, import M3U/M3U8/PLS files, and choose from four built-in visualizers driven by the playing audio.
 
+## Local Link on the development branch
+
+Open **Settings → Local Link** on each installation. The service starts off. Use a trusted private LAN. An Ethernet computer and a Wi-Fi phone can connect through the same router. No account or Internet connection is needed.
+
+1. Enable Local Link, choose the local address on each device and enable **Receive offers and updates** on the destination. For the first connection select **Pair a new device** at both ends.
+2. Choose **Listen here** on one device. Enable **Visible on this network** and use **Find nearby devices** on the other, or enter the listener's local address and port directly. Select **Connect**. Compare both complete fingerprints on both screens before confirming. Leave pairing off for subsequent connections.
+3. Use **Select for Local Link…** on one or more tracks or **Share via Local Link…** on a playlist. For an independent snapshot choose **Send a copy**, check the destination and prepared size and confirm. The recipient can decline. A copy will not track future edits.
+4. For automatic updates select a saved playlist, enable **Include audio as tag-free WAV** and choose **Link updates**. On the other device choose **Auto-download missing audio** once. The owner can now add tracks. Wait for the saved revision on the subscriber before going offline. The same steps work in reverse. Publishing the Studio smart list shares completed items in Player's existing projection.
+5. To limit data, leave audio off or select on-demand reception and later **Download missing**. Cover and published lyrics have separate permissions. Use **Pause**, **Resume**, **Unlink and keep copy** or **Stop sharing** to control future changes. Forgetting a device does not recall received files.
+
+Transfers require both apps to run. Reopen a suspended or force-stopped app to reconcile. With multicast blocked, try the manual address. Guest Wi-Fi isolation can block both methods. Never forward the port to the Internet. Version 1 handles one connected peer at a time and up to 256 entries within a 64 KiB control frame. WAV may require much more space than the source. See the [wire contract](docs/local-link.md) and [physical verification checklist](MANUAL_TESTS.md).
+
+Desktop source builds need OpenSSL development files and a Qt TLS backend with TLS 1.3 support. Android source builds need Perl and GNU Make. CMake fetches the SHA-256-pinned OpenSSL 3.5.10 source archive (Apache-2.0) and builds the Android ABI locally. This download is a build dependency only.
+
 ## Installation
 
 Latest stable release: **v0.2.0** · [All downloads](https://github.com/YoungLionOrganization/Music-Player/releases/latest) · [Detailed installation guides](docs/installation/README.md)
