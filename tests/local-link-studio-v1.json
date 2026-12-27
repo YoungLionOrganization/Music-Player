@@ -1,0 +1,41 @@
+{
+  "hello": {
+    "v": 1,
+    "type": "hello",
+    "id": 1,
+    "installation": "f72c5aac-2f74-4075-ba27-afc6235d4967",
+    "role": "studio-publisher",
+    "caps": [
+      "link-v1",
+      "audio-v1",
+      "track-metadata-v1"
+    ]
+  },
+  "pair": {
+    "v": 1,
+    "type": "pair",
+    "id": 2
+  },
+  "offer": {
+    "v": 1,
+    "id": 3,
+    "type": "offer",
+    "collection": "99e8ef29-36f5-45c7-8109-aa89aa025fb6",
+    "revision": "2",
+    "mode": "link",
+    "name": "Completed exports",
+    "deleted": false,
+    "audio": true,
+    "fields": 0,
+    "bytes": 108,
+    "entries": [
+      {
+        "occurrence": "75e6e1f8-093f-4567-9df2-bd32097bea56",
+        "title": "Studio test",
+        "hash": "a8186168302877906b1ff8e8dd6776c9b916803bba08763854bb9e25ee53ff79",
+        "size": 108
+      }
+    ]
+  },
+  "wavHex": "524946466400000057415645666d74201000000001000100803e0000007d00000200100064617461400000000000f401e803f40100000cfe18fc0cfe0000f401e803f40100000cfe18fc0cfe0000f401e803f40100000cfe18fc0cfe0000f401e803f40100000cfe18fc0cfe"
+}

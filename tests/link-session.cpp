@@ -1,3 +1,4 @@
+#include "StudioPublisherFixture.h"
 #include "LinkExchange.h"
 #include "PlaylistStore.h"
 #include <QAudioBufferOutput>
@@ -17,6 +18,8 @@ using namespace younglion::link;
 int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
+    if (app.arguments().value(1)=="--publisher")
+        return studioPublisherFixture(app,app.arguments().value(2));
     const bool interrupt=app.arguments().contains("--interrupt");
     const bool refuse=app.arguments().contains("--refuse");
     const bool unauthorized=app.arguments().contains("--unauthorized");
