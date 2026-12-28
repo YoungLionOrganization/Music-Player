@@ -194,6 +194,7 @@ bool Discovery::start(const QHostAddress &address,const QString &label,quint16 p
     number=port;
     publish=visible;
     scan=discover;
+    retries=0;
     instance=QUuid::createUuid().toByteArray(QUuid::Id128);
     elapsed.start();
     ticker.start();
@@ -265,6 +266,11 @@ void Discovery::expire()
 {
     const auto now=elapsed.elapsed();
     if (scan && now>=10000) scan=false;
+    // A peer may still be suppressing replies after its initial announcement.
+    if (scan && retries<2 && now >= (retries==0 ? 1000 : 3000)) {
+        ++retries;
+        dispatch(question());
+    }
     if (publish && lastReply.elapsed()>45000) advertise(90);
     QVariantList visible;
     for (auto it=records.begin();it!=records.end();) {

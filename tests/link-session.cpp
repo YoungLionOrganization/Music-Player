@@ -1,3 +1,4 @@
+#include "LinkDiscovery.h"
 #include "LinkTrustFixture.h"
 #include "StudioPublisherFixture.h"
 #include "LinkExchange.h"
@@ -410,19 +411,42 @@ int main(int argc, char **argv)
         app.exit(7);
     });
     QTimer::singleShot(12000, &app, [&] { app.exit(8); });
-    if (client) {
-        session.dial(QHostAddress::LocalHost, QHostAddress::LocalHost,
-                     app.arguments().at(1).toUShort(), true);
+    const auto netns=qEnvironmentVariableIntValue("LINK_TEST_NAMESPACE");
+    const bool v6=qEnvironmentVariable("LINK_TEST_PROTOCOL")=="ipv6";
+    const QHostAddress listener(netns ? (v6 ? "fd00:42::1" : "192.168.42.1") : "127.0.0.1");
+    Discovery discovery;
+    bool found=false;
+    if (client && netns) {
+        const QHostAddress local(v6 ? "fd00:42::2" : "192.168.42.2");
+        discovery.changed=[&,local](const QVariantList &peers) {
+            if (found || peers.isEmpty()) return;
+            const auto hint=peers.first().toMap();
+            if (peers.size()!=1 || hint.value("name")!="Test listener" ||
+                hint.value("address")!=listener.toString() ||
+                hint.value("port").toUInt()!=app.arguments().at(1).toUInt()) return app.exit(67);
+            found=true;
+            qInfo() << "Discovered listener on isolated" << (v6 ? "IPv6" : "IPv4") << "LAN";
+            session.dial(local,listener,hint.value("port").toUInt(),true);
+        };
+        if (!discovery.start(local,"Test publisher",0,false,true)) return 68;
+    } else if (client) {
+        session.dial(listener,listener,app.arguments().at(1).toUShort(),true);
     } else {
-        if (!session.listen(QHostAddress::LocalHost, 0, true)) return 9;
+        if (!session.listen(listener,0,true)) return 9;
+        if (netns && !discovery.start(listener,"Test listener",session.port(),true,false)) return 69;
         other.setProcessChannelMode(QProcess::ForwardedChannels);
         QObject::connect(&other, &QProcess::finished, &app, [&](int code) { app.exit(code); });
-        other.start(app.applicationFilePath(), {QString::number(session.port()), identity.pin(),linked ? "--link" : "--copy", reconnect ? "--reconnect" : "--stay",studio ? "--studio" : "--player", demand ? "--demand" : "--normal",
+        QStringList options{QString::number(session.port()), identity.pin(),linked ? "--link" : "--copy", reconnect ? "--reconnect" : "--stay",studio ? "--studio" : "--player", demand ? "--demand" : "--normal",
                 assets ? "--assets" : "--basic", deny ? "--deny" : "--allow", metadataOnly ? "--metadata" : "--audio", edits ? "--edits" : "--normal",
                 interrupt ? "--interrupt" : "--normal", refuse ? "--refuse" : "--normal",
-                unauthorized ? "--unauthorized" : "--normal",tags ? "--tags" : "--normal",duplex ? "--duplex" : "--normal"});
+                unauthorized ? "--unauthorized" : "--normal",tags ? "--tags" : "--normal",duplex ? "--duplex" : "--normal"};
+        if (netns)
+            other.start("nsenter",QStringList{"-t",QString::number(netns),"-n",app.applicationFilePath()}+options);
+        else other.start(app.applicationFilePath(),options);
     }
     const int result = app.exec();
+    discovery.changed={};
+    discovery.stop();
     if (result || client) return result;
     session.stop();
     if (duplex) return commits==1 && acks==1 ? 0 : 66;

@@ -1,3 +1,9 @@
+#ifdef _WIN32
+#include <winsock2.h>
+#else
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 #include "LinkSession.h"
 #include <QJsonArray>
 #include <QNetworkInterface>
@@ -38,6 +44,33 @@ bool LinkSession::listen(const QHostAddress &local, quint16 number, bool pairing
     return QTcpServer::listen(local, number);
 }
 
+// Qt 6.8 can consult the process proxy when QSslSocket creates its internal
+// TCP socket during bind. Bind a direct TCP socket first, and give TLS its own
+// descriptor for the same endpoint without changing global proxy settings.
+static bool bindDirect(QSslSocket *tls,const QHostAddress &local)
+{
+    QTcpSocket tcp;
+    tcp.setProxy(QNetworkProxy::NoProxy);
+    if (!tcp.bind(local)) return false;
+#ifdef Q_OS_WIN
+    WSAPROTOCOL_INFOW info{};
+    if (WSADuplicateSocketW(SOCKET(tcp.socketDescriptor()),GetCurrentProcessId(),&info)) return false;
+    const auto fd=WSASocketW(FROM_PROTOCOL_INFO,FROM_PROTOCOL_INFO,FROM_PROTOCOL_INFO,&info,0,
+                             WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT);
+    if (fd==INVALID_SOCKET) return false;
+#else
+    const auto fd=fcntl(int(tcp.socketDescriptor()),F_DUPFD_CLOEXEC,0);
+    if (fd<0) return false;
+#endif
+    if (tls->setSocketDescriptor(qintptr(fd),QAbstractSocket::BoundState)) return true;
+#ifdef Q_OS_WIN
+    closesocket(fd);
+#else
+    ::close(fd);
+#endif
+    return false;
+}
+
 void LinkSession::dial(const QHostAddress &local, const QHostAddress &remote, quint16 number, bool pairing)
 {
     stop();
@@ -47,8 +80,12 @@ void LinkSession::dial(const QHostAddress &local, const QHostAddress &remote, qu
     localAddress = local;
     auto *socket = new QSslSocket(this);
     setup(socket, true);
-    if (!socket->bind(local)) return fail(tr("Network unavailable"));
-    connect(socket, &QSslSocket::connected, socket, &QSslSocket::startClientEncryption);
+    if (!bindDirect(socket,local)) return fail(tr("Network unavailable"));
+    connect(socket,&QSslSocket::connected,this,[this,socket,local,remote] {
+        if (socket->localAddress()!=local || socket->peerAddress()!=remote || !onLink(local,remote))
+            return fail(tr("Network unavailable"));
+        socket->startClientEncryption();
+    });
     socket->connectToHost(remote, number);
 }
 

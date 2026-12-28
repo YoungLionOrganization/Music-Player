@@ -42,6 +42,7 @@ private:
     QByteArray instance;
     quint16 number = 0;
     bool publish = false, scan = false;
+    int retries = 0;
     QHash<QString,QVariantMap> records;
 };
 }
