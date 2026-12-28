@@ -560,7 +560,8 @@ static int measureLibrary(const QTemporaryDir &data, int count)
         if (!success || player.libraryCount() != count || player.libraryModel()->rowCount() != count)
             return 1;
     }
-    return 0;
+    return QProcess::execute(QCoreApplication::applicationFilePath(),
+        {"--reopen-library",QCoreApplication::applicationName(),QString::number(count)});
 }
 
 int main(int argc, char **argv)
@@ -578,6 +579,23 @@ int main(int argc, char **argv)
     QSettings::setDefaultFormat(QSettings::IniFormat);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, data.path());
 
+    if (app.arguments().value(1)=="--reopen-library") {
+        app.setApplicationName(app.arguments().at(2));
+        const int count=app.arguments().at(3).toInt();
+        QElapsedTimer timer;
+        timer.start();
+        Player player;
+        auto *model=player.libraryModel();
+        if (count<1 || player.libraryCount()!=count || model->rowCount()!=count) return 1;
+        const auto launch=timer.elapsed();
+        for (int row : {0,count/2,count-1})
+            if (!model->data(model->index(row,0),TrackListModel::UrlRole).toUrl().isValid()) return 2;
+        QCoreApplication::processEvents();
+        const auto usage=player.detailUsage();
+        qInfo() << "Reopened tracks" << count << "startup ms" << launch << "with pages ms"
+                << timer.elapsed() << "rich reads" << usage.reads << "RSS KiB" << residentKiB();
+        return usage.reads || usage.leases || usage.jobs || usage.imageBytes || usage.fieldBytes ? 3 : 0;
+    }
     if (app.arguments().value(1) == "--measure-library")
         return measureLibrary(data, app.arguments().value(2).toInt());
 
