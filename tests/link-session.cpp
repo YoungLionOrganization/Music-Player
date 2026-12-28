@@ -35,6 +35,19 @@ static void writeTone(QFile &file)
 int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
+#ifdef LINK_CHECK_WINDOWS_TLS
+    // Qt loads libssl at runtime. Exercise the deployed backend even on runners
+    // with a separate OpenSSL installation on PATH.
+    qInfo() << "Checking application-local TLS libraries";
+    const QDir bin(app.applicationDirPath());
+    if (bin.entryList({"libssl-3*.dll"}, QDir::Files).isEmpty() ||
+        bin.entryList({"libcrypto-3*.dll"}, QDir::Files).isEmpty()) {
+        qCritical() << "Missing application-local OpenSSL runtime";
+        return 90;
+    }
+    qInfo() << "Qt TLS backend" << QSslSocket::activeBackend();
+    if (QSslSocket::activeBackend() != "openssl") return 91;
+#endif
     if (app.arguments().value(1)=="--trust") return verifyLinkTrust(app,app.arguments().value(2));
     if (app.arguments().value(1)=="--publisher")
         return studioPublisherFixture(app,app.arguments().value(2));
