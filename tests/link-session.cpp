@@ -1,3 +1,4 @@
+#include "LinkTrustFixture.h"
 #include "StudioPublisherFixture.h"
 #include "LinkExchange.h"
 #include "PlaylistStore.h"
@@ -33,6 +34,7 @@ static void writeTone(QFile &file)
 int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
+    if (app.arguments().value(1)=="--trust") return verifyLinkTrust(app,app.arguments().value(2));
     if (app.arguments().value(1)=="--publisher")
         return studioPublisherFixture(app,app.arguments().value(2));
     const bool duplex=app.arguments().contains("--duplex");
