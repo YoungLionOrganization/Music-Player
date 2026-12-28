@@ -100,6 +100,7 @@ jobs:
         run: |
           apk=$(find build -type f -name '*-release-unsigned.apk' -print -quit)
           test -n "$apk"
+          python3 tests/link-apk.py "$apk" "${{ matrix.abi }}"
           # Verify the packaged manifest uses launcher resources, not the
           # monochrome notification icon. Verify adaptive resource variants.
           aapt="$ANDROID_HOME/build-tools/35.0.0/aapt2"
