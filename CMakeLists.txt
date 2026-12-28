@@ -13,7 +13,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     find_package(Qt6 REQUIRED COMPONENTS DBus)
 endif()
 if(NOT ANDROID AND NOT IOS)
-    find_package(OpenSSL REQUIRED)
+    if(APPLE)
+        find_package(OpenSSL 3 REQUIRED COMPONENTS SSL Crypto)
+    else()
+        find_package(OpenSSL REQUIRED)
+    endif()
     find_package(LibArchive REQUIRED)
     # Qt loads libssl dynamically, so vcpkg's import-table scan only
     # deploys libcrypto. Keep the matching DLL beside each Windows binary.
@@ -108,6 +112,13 @@ if(BUILD_TESTING AND NOT ANDROID AND NOT IOS)
     get_property(link_tests DIRECTORY PROPERTY TESTS)
     list(FILTER link_tests INCLUDE REGEX "^local-link-")
     set_tests_properties(${link_tests} PROPERTIES TIMEOUT 60)
+    if(APPLE)
+        # Qt scans DYLD_LIBRARY_PATH for versioned dylibs in non-bundle tests.
+        # The default search misses Homebrew's /opt/homebrew prefix on arm64.
+        get_filename_component(link_tls_dir "${OPENSSL_SSL_LIBRARY}" DIRECTORY)
+        set_property(TEST ${link_tests} APPEND PROPERTY ENVIRONMENT
+            "DYLD_LIBRARY_PATH=${link_tls_dir}:$ENV{DYLD_LIBRARY_PATH}")
+    endif()
     add_executable(LocalLinkFrameTest tests/local-link-frame.cpp)
     target_include_directories(LocalLinkFrameTest PRIVATE src)
     target_link_libraries(LocalLinkFrameTest PRIVATE Qt6::Core)

@@ -91,6 +91,12 @@ if(NOT IOS)
         endif()
     endif()
     target_link_libraries(MusicPlayerApp PRIVATE Qt6::Network OpenSSL::Crypto)
+    if(APPLE)
+        # Qt dlopens libssl. Retain it as a dependency for macdeployqt to
+        # relocate with libcrypto into Contents/Frameworks.
+        target_link_options(MusicPlayerApp PRIVATE
+            "LINKER:-needed_library,$<TARGET_FILE:OpenSSL::SSL>")
+    endif()
     if(ANDROID)
         set_property(TARGET MusicPlayerApp APPEND PROPERTY QT_ANDROID_EXTRA_LIBS
             "${link_tls}/libssl_3.so" "${link_tls}/libcrypto_3.so")
