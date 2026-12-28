@@ -316,6 +316,19 @@ int main(int argc, char **argv)
         if (!QMetaObject::invokeMethod(master,"click") ||
             !waitUntil([&]{return service->property("enabled").toBool() &&
                 !service->property("state").toMap().value("status").toString().isEmpty();},3000)) return 1;
+        const auto linkState=[&] {return service->property("state").toMap();};
+        auto *receiver=window->findChild<QObject *>("localLinkReceive");
+        auto *budget=window->findChild<QObject *>("localLinkBudget");
+        if (!receiver || !budget || linkState().value("receive").toBool() ||
+            !linkState().contains("freeBytes") || !linkState().value("peer").isNull() ||
+            !QMetaObject::invokeMethod(receiver,"click") ||
+            !waitUntil([&]{return linkState().value("receive").toBool();},1500)) return 1;
+        if (!budget->setProperty("value",64) || !QMetaObject::invokeMethod(budget,"valueModified") ||
+            !waitUntil([&]{return linkState().value("limitMiB").toInt()==64;},1500)) return 1;
+        if (!QMetaObject::invokeMethod(master,"click") || !linkState().isEmpty() ||
+            !QMetaObject::invokeMethod(master,"click") ||
+            !waitUntil([&]{return linkState().value("receive").toBool() &&
+                                  linkState().value("limitMiB").toInt()==64;},3000)) return 1;
         if (!QMetaObject::invokeMethod(master,"click") || service->property("enabled").toBool()) return 1;
 #endif
         shell->setProperty("settingsOpen", false);

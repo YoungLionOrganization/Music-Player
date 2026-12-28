@@ -21,9 +21,11 @@ signals:
     void dispatch(const QString &action,const QVariantMap &args);
 private:
     void start();
+    void stop();
     Player &host;
     QThread thread;
     QVariantMap view;
-    bool active = false;
+    quint64 generation = 0;
+    bool active = false, suspended = false, stopping = false;
 };
 }

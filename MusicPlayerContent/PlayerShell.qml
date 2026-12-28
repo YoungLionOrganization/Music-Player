@@ -2164,6 +2164,7 @@ Item {
                                     visible: linkSwitch.checked
                                     Layout.fillWidth: true
                                     CheckBox {
+                                        objectName: "localLinkReceive"
                                         text: qsTr("Receive offers and updates")
                                         checked: !!linkPanel.info.receive
                                         onClicked: linkPanel.run("receive", {allow: checked})
@@ -2355,9 +2356,22 @@ Item {
                                     Label {
                                         Layout.fillWidth: true
                                         wrapMode: Text.WordWrap
+                                        visible: linkPanel.info.freeBytes >= 0
+                                        text: visible ? qsTr("%1 MiB stored · %2 MiB free")
+                                              .arg(Math.ceil(linkPanel.info.usedBytes / 1048576))
+                                              .arg(Math.floor(linkPanel.info.freeBytes / 1048576)) : ""
+                                    }
+                                    ThemeButton {
+                                        text: qsTr("Refresh storage")
+                                        onClicked: linkPanel.run("storage")
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        wrapMode: Text.WordWrap
                                         text: qsTr("Limit per transfer (MiB)")
                                     }
                                     SpinBox {
+                                        objectName: "localLinkBudget"
                                         from: 1
                                         to: 1024
                                         value: linkPanel.info.limitMiB || 1024

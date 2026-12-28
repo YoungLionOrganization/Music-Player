@@ -18,6 +18,11 @@ static bool convert(const QString &source,const QString &destination,qint64 budg
         return false;
     QEventLoop loop;
     QAudioDecoder decoder;
+    QTimer interrupt;
+    QObject::connect(&interrupt,&QTimer::timeout,&loop,[&] {
+        if (QThread::currentThread()->isInterruptionRequested()) loop.quit();
+    });
+    interrupt.start(100);
     QTimer timeout;
     timeout.setSingleShot(true);
     timeout.setInterval(30000);
@@ -84,7 +89,9 @@ bool exportWave(const QString &source,const QString &destination,qint64 budget)
     bool result=false;
     auto *job=QThread::create([&]{ result=convert(source,destination,qMin<qint64>(budget,1073741824)); });
     job->start(QThread::LowPriority);
-    job->wait();
+    while (!job->wait(100)) {
+        if (QThread::currentThread()->isInterruptionRequested()) job->requestInterruption();
+    }
     delete job;
     return result;
 }

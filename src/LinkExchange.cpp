@@ -1,3 +1,4 @@
+#include <QThread>
 #include <QSettings>
 #include "LinkExchange.h"
 #include "LinkExport.h"
@@ -308,6 +309,7 @@ void LinkExchange::prepare(const QString &name,const QVariantList &tracks,bool a
     QHash<QString,MediaId> prepared;
     qint64 total = 0, details = 0;
     for (const auto &row : tracks) {
+        if (QThread::currentThread()->isInterruptionRequested()) return reset();
         const auto item = row.toMap();
         const auto url = item.value("url").toUrl();
         const auto title = item.value("title").toString();
@@ -366,6 +368,7 @@ void LinkExchange::prepare(const QString &name,const QVariantList &tracks,bool a
                     return reject(tr("Document permission unavailable"));
                 qint64 available = qMin<qint64>(budget,1024LL*1024*1024);
                 while (true) {
+                    if (QThread::currentThread()->isInterruptionRequested()) return reset();
                     const auto block = document.read(262144);
                     if (block.isEmpty()) break;
                     available -= block.size();
@@ -402,6 +405,7 @@ void LinkExchange::prepare(const QString &name,const QVariantList &tracks,bool a
         }
         entries.append(entry);
     }
+    if (QThread::currentThread()->isInterruptionRequested()) return reset();
     outgoing = {{"type","offer"},{"collection",linked ? collection : uuid()},
                 {"mode",linked ? "link" : "copy"},{"deleted",deleted},
                 {"name",name},{"fields",offered},{"audio",audio},{"bytes",total},{"entries",entries}};

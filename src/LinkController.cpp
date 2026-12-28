@@ -5,6 +5,8 @@
 #include <QNetworkInterface>
 #include <QStandardPaths>
 #include <QGuiApplication>
+#include <QStorageInfo>
+#include <QDirIterator>
 #ifdef Q_OS_ANDROID
 #include <QJniObject>
 #endif
@@ -89,6 +91,7 @@ public:
         });
         connect(&exchange,&LinkExchange::committed,this,[this](const QString &name,const QString &former) {
             view["links"] = exchange.links();
+            updateStorage();
             emit imported(name,former);
             view.remove("progress");
             status(tr("Saved locally"));
@@ -102,15 +105,7 @@ public:
 
     void perform(const QString &action,const QVariantMap &args)
     {
-        if (action=="off") {
-            running = outbound = false;
-            discovery.stop();
-            watch.stop();
-            retry.stop();
-            session.stop();
-            view.clear();
-            return;
-        }
+        if (QThread::currentThread()->isInterruptionRequested()) return;
         if (action=="on") {
             if (running) return;
             const auto root = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
@@ -124,6 +119,7 @@ public:
             if (!ready || !QSslSocket::supportsSsl()) return status(tr("Protected identity or TLS unavailable"));
             running = true;
             view["id"] = identity.id;
+            updateStorage();
             setLimit(QSettings().value("link/limitMiB",1024).toInt());
             view["peers"] = identity.peers();
             addresses();
@@ -141,7 +137,10 @@ public:
             return;
         }
         if (!running) return;
-        if (action=="limit") {
+        if (action=="storage") {
+            updateStorage();
+            emit updated(view);
+        } else if (action=="limit") {
             setLimit(args.value("mib").toInt());
             QSettings().setValue("link/limitMiB",view.value("limitMiB"));
             emit updated(view);
@@ -266,6 +265,20 @@ signals:
     void updated(const QVariantMap &state);
     void imported(const QString &name,const QString &former);
 private:
+    void updateStorage()
+    {
+        const auto root=QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+        qint64 used=0;
+        for (auto folder : {"/LinkMedia","/LinkAssets"}) {
+            QDirIterator files(root+folder,QDir::Files|QDir::NoSymLinks);
+            while (files.hasNext()) {
+                if (QThread::currentThread()->isInterruptionRequested()) return;
+                used+=files.nextFileInfo().size();
+            }
+        }
+        view["usedBytes"]=used;
+        view["freeBytes"]=QStorageInfo(root).bytesAvailable();
+    }
     void setLimit(int mib)
     {
         const int value=qBound(1,mib,1024);
@@ -323,33 +336,56 @@ LinkController::LinkController(Player &player) : host(player)
     });
     connect(coalesce,&QTimer::timeout,this,[this]{ command("refresh",{}); });
     connect(qGuiApp,&QGuiApplication::applicationStateChanged,this,[this](Qt::ApplicationState state) {
-        if (!active) return;
-        if (state == Qt::ApplicationSuspended) emit dispatch("off",{});
-        else if (state == Qt::ApplicationActive) emit dispatch("on",{});
+        if (state==Qt::ApplicationSuspended) {
+            suspended=true;
+            stop();
+        } else if (state==Qt::ApplicationActive && suspended) {
+            suspended=false;
+            start();
+        }
+    });
+    connect(&thread,&QThread::finished,this,[this] {
+        stopping=false;
+        if (active && !suspended) start();
     });
     if (QSettings().value("link/enabled",false).toBool()) setEnabled(true);
 }
 
 void LinkController::start()
 {
+    if (!active || suspended || stopping || thread.isRunning()) return;
+    const auto epoch=++generation;
     auto *context = new QObject;
     context->moveToThread(&thread);
     connect(&thread,&QThread::finished,context,&QObject::deleteLater);
-    connect(&thread,&QThread::started,context,[this,context] {
+    connect(&thread,&QThread::started,context,[this,context,epoch] {
         auto *worker = new Worker;
         worker->setParent(context);
         connect(this,&LinkController::dispatch,worker,&Worker::perform);
-        connect(worker,&Worker::updated,this,[this](const QVariantMap &state) {
-            if (active) { view = state; emit changed(); }
+        connect(worker,&Worker::updated,this,[this,epoch](const QVariantMap &state) {
+            if (active && generation==epoch) { view = state; emit changed(); }
         });
         connect(worker,&Worker::imported,&host,&Player::linkImported);
-        QMetaObject::invokeMethod(this,[this] { if (active) emit dispatch("on",{}); });
+        QMetaObject::invokeMethod(this,[this,epoch] { if (active && generation==epoch) emit dispatch("on",{}); });
     });
-    thread.start();
+    thread.start(QThread::LowPriority);
+}
+
+void LinkController::stop()
+{
+    ++generation;
+    view.clear();
+    if (thread.isRunning()) {
+        stopping=true;
+        thread.requestInterruption();
+        thread.quit();
+    }
+    emit changed();
 }
 
 LinkController::~LinkController()
 {
+    thread.requestInterruption();
     thread.quit();
     thread.wait();
 }
@@ -359,15 +395,14 @@ void LinkController::setEnabled(bool enabled)
     if (active==enabled) return;
     active = enabled;
     QSettings().setValue("link/enabled",enabled);
-    if (!active) view.clear();
-    if (enabled && !thread.isRunning()) start();
-    else emit dispatch(enabled ? "on" : "off",{});
+    if (!active) return stop();
+    start();
     emit changed();
 }
 
 void LinkController::command(const QString &action,const QVariantMap &args)
 {
-    if (active && action!="on" && action!="off") emit dispatch(action,args);
+    if (active && !stopping && !suspended && action!="on" && action!="off") emit dispatch(action,args);
 }
 }
 #include "LinkController.moc"

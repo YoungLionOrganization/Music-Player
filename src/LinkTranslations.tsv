@@ -134,3 +134,5 @@ Share indexed title, artist and album	Dizindeki başlık, sanatçı ve albümü 
 Metadata copy	Üst veri kopyası	Metadata surəti
 Limit per transfer (MiB)	Aktarım başına sınır (MiB)	Hər ötürmə üçün limit (MiB)
 Download queue (%1)	İndirme kuyruğu (%1)	Endirmə növbəsi (%1)
+%1 MiB stored · %2 MiB free	%1 MiB depolandı · %2 MiB boş	%1 MiB saxlanılıb · %2 MiB boş
+Refresh storage	Depolama bilgilerini yenile	Yaddaş məlumatını yenilə
