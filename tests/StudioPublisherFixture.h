@@ -7,14 +7,19 @@
 #include <QNetworkProxy>
 
 // Exercise the receiver against portable publisher messages without using
-// LinkExchange to construct the offers. Only the test certificate UUID varies.
+// LinkExchange to construct the offers. Reuse the same synthetic media to check Player copy retries.
 inline int studioPublisherFixture(QCoreApplication &app,const QString &path)
 {
     using namespace younglion::link;
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) return 1;
     const auto fixture=QJsonDocument::fromJson(file.readAll()).object();
-    const auto offer=fixture.value("offer").toObject();
+    const bool copy=app.arguments().contains("--copy-retry");
+    auto offer=fixture.value("offer").toObject();
+    if (copy) {
+        offer.insert("mode","copy");
+        offer.insert("revision","1");
+    }
     const auto entry=offer.value("entries").toArray().first().toObject();
     const auto audio=QByteArray::fromHex(fixture.value("wavHex").toString().toLatin1());
     QTemporaryDir local,remote;
@@ -47,6 +52,10 @@ inline int studioPublisherFixture(QCoreApplication &app,const QString &path)
         if (socket.peerCertificate()!=player.certificate) return app.exit(5);
         auto hello=fixture.value("hello").toObject();
         hello.insert("installation",publisher.id);
+        if (copy) {
+            hello.insert("role","player");
+            hello.insert("caps",QJsonArray{"copy-v1","link-v1","audio-v1"});
+        }
         send(hello);
     });
     QObject::connect(&exchange,&LinkExchange::offer,&app,[&](const QJsonObject &) {
@@ -74,9 +83,12 @@ inline int studioPublisherFixture(QCoreApplication &app,const QString &path)
                       {"hash",entry.value("hash")},{"offset",0},{"length",audio.size()}});
                 socket.write(encode(2,audio));
             } else if (type=="ack") {
-                if (commits!=1 || packet.value("revision")!="2" || ++acks>2) return app.exit(9);
+                if (commits!=1 || packet.value("revision")!=offer.value("revision") || ++acks>2) return app.exit(9);
                 auto retry=offer;
-                if (acks==2) retry.insert("revision","1");
+                if (acks==2) {
+                    retry.insert("revision",copy ? "2" : "1");
+                    if (copy) retry.insert("name","Owner changed this later");
+                }
                 send(retry);
             } else if (type=="deny" && acks==2) {
                 auto invalid=offer;
@@ -88,6 +100,7 @@ inline int studioPublisherFixture(QCoreApplication &app,const QString &path)
                     PlaylistStore store;
                     if (!store.open(local.filePath("playlists.sqlite"),{},{},{}) ||
                         store.rows("Completed exports").size()!=1 || requests!=1 || commits!=1 ||
+                        store.mirror("Completed exports")==copy || store.contains("Owner changed this later") ||
                         approvals!=1 || !exchange.revoke(publisher.id) ||
                         !player.forget(publisher.id) || session.authorized()) return app.exit(10);
                     const auto url=store.rows("Completed exports").first().toMap().value("url").toUrl();
