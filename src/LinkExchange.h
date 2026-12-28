@@ -49,7 +49,7 @@ private:
     void publish();
     void reject(const QString &reason);
     bool store(QString &name,QString &former);
-    bool reviewing = false;
+    bool reviewing = false, reconnectPublication = false;
     LinkSession &session;
     QString root, connection;
     QSqlDatabase db;

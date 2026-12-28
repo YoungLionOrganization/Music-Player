@@ -179,6 +179,9 @@ bool LinkExchange::revoke(const QString &peer)
 
 void LinkExchange::reset()
 {
+    if (reconnectPublication && session.authorized())
+        QTimer::singleShot(0,this,&LinkExchange::refresh);
+    reconnectPublication=false;
     reviewing=false;
     emit queueChanged({});
     stage.close();
@@ -528,6 +531,15 @@ void LinkExchange::receive(const QJsonObject &packet)
         return;
     }
     if (type=="deny") { reset(); emit failure(tr("Transfer declined")); return; }
+    if (type=="offer" && receiving && incoming.isEmpty() && packet.value("mode")=="link" &&
+        outgoing.value("mode")=="link" && id!=outgoing.value("collection") && validOffer(packet)) {
+        // Both installations can publish on the same connection. Resolve crossed
+        // snapshots identically at each end. The losing snapshot stays unacked
+        // in the journal and resumes only after the winning receipt is durable.
+        if (outgoing.value("collection").toString()<id.toString()) return;
+        reset();
+        reconnectPublication=true;
+    }
     if (type=="offer" && receiving && incoming.isEmpty() && outgoing.isEmpty() && validOffer(packet)) {
         QSqlQuery q(db);
         const bool linked = packet.value("mode")=="link";
@@ -556,6 +568,7 @@ void LinkExchange::receive(const QJsonObject &packet)
                 if (!once) {
                     session.send({{"type","ack"},{"collection",id},{"revision",packet.value("revision")}});
                     policy=0;
+                    if (reconnectPublication) reset();
                     return;
                 }
             }

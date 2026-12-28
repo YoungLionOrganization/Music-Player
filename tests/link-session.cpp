@@ -35,6 +35,7 @@ int main(int argc, char **argv)
     QCoreApplication app(argc, argv);
     if (app.arguments().value(1)=="--publisher")
         return studioPublisherFixture(app,app.arguments().value(2));
+    const bool duplex=app.arguments().contains("--duplex");
     const bool interrupt=app.arguments().contains("--interrupt");
     const bool refuse=app.arguments().contains("--refuse");
     const bool unauthorized=app.arguments().contains("--unauthorized");
@@ -124,7 +125,7 @@ int main(int argc, char **argv)
     });
     LinkExchange exchange(session, temp.path());
     if (!exchange.open()) return 15;
-    exchange.allowReceiving(!client);
+    exchange.allowReceiving(!client || duplex);
     if (edits && !client && (!owner.open(temp.filePath("playlists.sqlite"),{},{},{}) ||
         !owner.store("Offline test",{QUrl::fromLocalFile(temp.filePath("personal.wav"))},false,
                      [](const QUrl &){return QStringLiteral("Personal");}))) return 43;
@@ -192,6 +193,14 @@ int main(int argc, char **argv)
         else exchange.approve(!metadataOnly);
     });
     int commits = 0;
+    auto finishDuplex=[&] {
+        if (!acks || !commits) return;
+        const auto rows=owner.rows(client ? "Receiver mix" : "Sender mix");
+        if (acks!=1 || commits!=1 || approvals!=1 || rows.size()!=1 || transferred!=640088 ||
+            describe(rows.first().toMap().value("url").toUrl().toLocalFile()).hash!=expected)
+            return app.exit(63);
+        if (client) QTimer::singleShot(100,&app,[&]{app.exit(0);});
+    };
     int maxQueued=0,queued=0;
     QObject::connect(&exchange,&LinkExchange::queueChanged,&app,[&](const QStringList &titles) {
         queued=int(titles.size());
@@ -204,6 +213,10 @@ int main(int argc, char **argv)
             qInfo() << "Cumulative audio bytes" << transferred << "delivery ms" << transferMs
                     << "receiver CPU ms" << 1000.*(std::clock()-cpu)/CLOCKS_PER_SEC
                     << "decoded buffers" << buffers << "largest callback gap ms" << largestGap;
+        }
+        if (duplex) {
+            ++commits;
+            return finishDuplex();
         }
         if (queued || (metadataOnly && maxQueued) || (!metadataOnly && !demand && !maxQueued)) return app.exit(59);
         if (metadataOnly) {
@@ -283,6 +296,10 @@ int main(int argc, char **argv)
             }
             return app.exit(transferred == 320044 ? 0 : 36);
         }
+        if (duplex) {
+            ++acks;
+            return finishDuplex();
+        }
         if (tags) {
             if (++acks==2) return app.exit(transferred==320044 ? 0 : 55);
             if (!writeTags("New album")) return app.exit(56);
@@ -335,12 +352,21 @@ int main(int argc, char **argv)
     });
     QObject::connect(&session, &LinkSession::connected, &app, [&] {
         if (!identity.trusted(session.peer(), session.peerPin())) return app.exit(5);
-        if (!client || acks) return;
+        if ((!client && !duplex) || acks) return;
         const auto source = temp.filePath("tone.wav");
         QFile file(source);
         if (!file.open(QIODevice::WriteOnly)) return app.exit(17);
         writeTone(file);
+        if (duplex && !client && (!file.seek(128) || file.write("b")!=1)) return app.exit(64);
         file.close();
+        if (duplex) {
+            const auto name=client ? "Sender mix" : "Receiver mix";
+            if (!owner.open(temp.filePath("playlists.sqlite"),{},{},{}) ||
+                !owner.store(name,{QUrl::fromLocalFile(source)},false,
+                             [](const QUrl &url){return url.fileName();})) return app.exit(65);
+            exchange.publishPlaylist(name,true);
+            return;
+        }
         if (linked) {
             if (studio) {
                 if (!complete(source)) return app.exit(32);
@@ -392,11 +418,12 @@ int main(int argc, char **argv)
         other.start(app.applicationFilePath(), {QString::number(session.port()), identity.pin(),linked ? "--link" : "--copy", reconnect ? "--reconnect" : "--stay",studio ? "--studio" : "--player", demand ? "--demand" : "--normal",
                 assets ? "--assets" : "--basic", deny ? "--deny" : "--allow", metadataOnly ? "--metadata" : "--audio", edits ? "--edits" : "--normal",
                 interrupt ? "--interrupt" : "--normal", refuse ? "--refuse" : "--normal",
-                unauthorized ? "--unauthorized" : "--normal",tags ? "--tags" : "--normal"});
+                unauthorized ? "--unauthorized" : "--normal",tags ? "--tags" : "--normal",duplex ? "--duplex" : "--normal"});
     }
     const int result = app.exec();
     if (result || client) return result;
     session.stop();
+    if (duplex) return commits==1 && acks==1 ? 0 : 66;
     if (refuse || unauthorized) {
         if (!owner.open(temp.filePath("playlists.sqlite"),{},{},{}) || owner.contains("Offline test") ||
             transferred || !QDir(temp.filePath("LinkMedia")).entryList(QDir::Files).isEmpty()) return 51;
