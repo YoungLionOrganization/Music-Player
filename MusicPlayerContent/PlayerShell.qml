@@ -2342,6 +2342,13 @@ Item {
                                                     onClicked: savedLink.manage("download")
                                                 }
                                                 ThemeButton {
+                                                    visible: !savedLink.modelData.deleted && !savedLink.modelData.paused
+                                                    enabled: linkPanel.info.peer === savedLink.modelData.peer
+                                                             && (savedLink.modelData.owner || !!linkPanel.info.receive)
+                                                    text: qsTr("Retry")
+                                                    onClicked: savedLink.manage("retry")
+                                                }
+                                                ThemeButton {
                                                     visible: !savedLink.modelData.deleted
                                                     text: savedLink.modelData.paused ? qsTr("Resume") : qsTr("Pause")
                                                     onClicked: savedLink.manage(savedLink.modelData.paused ? "resume" : "pause")
@@ -2454,7 +2461,6 @@ Item {
                                             onClicked: linkPanel.run("link", {peer: linkPanel.info.peer, name: linkPanel.playlist, studio: linkPanel.playlist === shell.player.resonancePlaylistName, audio: includeAudio.checked})
                                         }
                                         ThemeButton { text: qsTr("Cancel transfer"); onClicked: linkPanel.run("cancel") }
-                                        ThemeButton { text: qsTr("Retry"); onClicked: linkPanel.run("refresh") }
                                         ThemeButton { text: qsTr("Clear selection"); onClicked: { linkPanel.chosen = []; linkPanel.playlist = "" } }
                                     }
                                 }

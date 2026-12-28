@@ -38,6 +38,8 @@ int main(int argc, char **argv)
     if (app.arguments().value(1)=="--trust") return verifyLinkTrust(app,app.arguments().value(2));
     if (app.arguments().value(1)=="--publisher")
         return studioPublisherFixture(app,app.arguments().value(2));
+    const bool quota=app.arguments().contains("--quota");
+    bool retried=false;
     const bool duplex=app.arguments().contains("--duplex");
     const bool interrupt=app.arguments().contains("--interrupt");
     const bool refuse=app.arguments().contains("--refuse");
@@ -221,6 +223,7 @@ int main(int argc, char **argv)
             ++commits;
             return finishDuplex();
         }
+        if (quota && ++commits==1) exchange.setBudget(1);
         if (queued || (metadataOnly && maxQueued) || (!metadataOnly && !demand && !maxQueued)) return app.exit(59);
         if (metadataOnly) {
             const auto copies=exchange.links();
@@ -245,6 +248,19 @@ int main(int argc, char **argv)
             return app.exit(34);
     });
     QObject::connect(&exchange,&LinkExchange::failure,&app,[&](const QString &error) {
+        if (quota && !retried) {
+            retried=true;
+            if (client && error=="Transfer declined") return;
+            if (!client && error=="Insufficient space or unsafe destination") {
+                const auto links=exchange.links();
+                if (links.size()!=1 || links.first().toMap().value("revision").toInt()!=1 ||
+                    transferred!=320044) return app.exit(70);
+                exchange.setBudget(1000000);
+                if (!exchange.manage(links.first().toMap().value("collection").toString(),"retry"))
+                    return app.exit(71);
+                return;
+            }
+        }
         if ((refuse || unauthorized) && client && !transferred &&
             error==(refuse ? "Transfer declined" : "Media access denied")) return app.exit(0);
         if (unauthorized && !client && error=="Transfer declined") return;
@@ -439,7 +455,7 @@ int main(int argc, char **argv)
         QStringList options{QString::number(session.port()), identity.pin(),linked ? "--link" : "--copy", reconnect ? "--reconnect" : "--stay",studio ? "--studio" : "--player", demand ? "--demand" : "--normal",
                 assets ? "--assets" : "--basic", deny ? "--deny" : "--allow", metadataOnly ? "--metadata" : "--audio", edits ? "--edits" : "--normal",
                 interrupt ? "--interrupt" : "--normal", refuse ? "--refuse" : "--normal",
-                unauthorized ? "--unauthorized" : "--normal",tags ? "--tags" : "--normal",duplex ? "--duplex" : "--normal"};
+                unauthorized ? "--unauthorized" : "--normal",tags ? "--tags" : "--normal",duplex ? "--duplex" : "--normal",quota ? "--quota" : "--normal"};
         if (netns)
             other.start("nsenter",QStringList{"-t",QString::number(netns),"-n",app.applicationFilePath()}+options);
         else other.start(app.applicationFilePath(),options);
@@ -447,6 +463,7 @@ int main(int argc, char **argv)
     const int result = app.exec();
     discovery.changed={};
     discovery.stop();
+    if (quota && !retried) return 72;
     if (result || client) return result;
     session.stop();
     if (duplex) return commits==1 && acks==1 ? 0 : 66;

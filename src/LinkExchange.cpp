@@ -121,6 +121,20 @@ QVariantList LinkExchange::links() const
 
 bool LinkExchange::manage(const QString &id,const QString &action)
 {
+    if (action=="retry") {
+        if (!session.authorized() || !incoming.isEmpty() || !outgoing.isEmpty()) return false;
+        QSqlQuery q(db);
+        if (!run(q,"SELECT 1 FROM link_publish WHERE peer=? AND collection=? AND paused=0",
+                 {session.peer(),id})) return false;
+        if (q.next()) {
+            q.finish();
+            refresh();
+            return true;
+        }
+        if (!receiving || !run(q,"SELECT 1 FROM link_subscriptions WHERE peer=? AND collection=? "
+                                "AND policy>=0 AND paused=0",{session.peer(),id}) || !q.next()) return false;
+        return session.send({{"type","reconcile"},{"collection",id}});
+    }
     if (action=="download") {
         QSqlQuery q(db);
         if (!receiving || !session.authorized() || !incoming.isEmpty() || !outgoing.isEmpty() ||

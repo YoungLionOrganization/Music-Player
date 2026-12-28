@@ -6,6 +6,7 @@
 #include <QStandardPaths>
 #include <QGuiApplication>
 #include <QStorageInfo>
+#include <QRandomGenerator>
 #include <QDirIterator>
 #ifdef Q_OS_ANDROID
 #include <QJniObject>
@@ -35,7 +36,6 @@ public:
             status(tr("Network changed. Select a trusted interface."));
         });
         retry.setSingleShot(true);
-        retry.setInterval(3000);
         connect(&retry,&QTimer::timeout,this,[this] { connectSaved(); });
         connect(&session,&LinkSession::compare,this,[this](const QString &pins) {
             view["compare"] = pins;
@@ -43,7 +43,7 @@ public:
         });
         connect(&session,&LinkSession::connected,this,[this] {
             retry.stop();
-            retry.setInterval(3000);
+            retryDelay=3000;
             QSettings settings;
             settings.setValue("link/address",local.toString());
             settings.setValue("link/remote",outbound ? peer.toString() : QString());
@@ -57,8 +57,9 @@ public:
         connect(&session,&LinkSession::disconnected,this,[this] {
             clearSession();
             if (running && outbound) {
-                retry.start();
-                retry.setInterval(qMin(60000,retry.interval()*2));
+                const int jitter=QRandomGenerator::global()->bounded(retryDelay/4);
+                retry.start(retryDelay-jitter);
+                retryDelay=qMin(60000,retryDelay*2);
             }
             status(tr("Disconnected"));
         });
@@ -201,7 +202,7 @@ public:
             if (!exchange.manage(args.value("id").toString(),args.value("operation").toString()))
                 return status(tr("Could not change this link"));
             view["links"] = exchange.links();
-            emit imported({},{});
+            if (args.value("operation")=="unlink") emit imported({},{});
             status(tr("Link updated"));
         } else if (action=="disconnect") {
             QSettings().remove("link/address");
@@ -312,6 +313,7 @@ private:
     LinkSession session;
     LinkExchange exchange;
     QTimer retry, watch;
+    int retryDelay=3000;
     QElapsedTimer progress;
     QVariantMap view;
     QHostAddress local, peer;
