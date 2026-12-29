@@ -1,5 +1,13 @@
 # Music-Player · agent instructions
 
+## Standing owner authorization
+
+For every current and future development goal in this repository, regardless of name, ID, version, milestone or filename, the owner authorizes autonomous execution through completion. Within the assigned scope, create and update goal files, implementation, tests, architecture, roadmap, progress and completion records. Resolve implementation and CI failures, make incremental Conventional Commits and push completed changes directly to `main` where branch protections permit. Do not ask again for these actions.
+
+Follow [the completion procedure](RULES.md#close-exactly-once) automatically. Verify the delivered work, tests and remote CI. Preserve evidence outside the active goal file. Check remote `main` again before clearing only the completed assignment to its prescribed idle state. Commit and push the reset, verify it remotely and wait for applicable CI to pass. Mark the native Codex goal complete, report the result and stop. Preserve unrelated work, history, manual test records and any newer assignment. Never overwrite a replacement goal.
+
+This authority excludes force pushes, destructive history rewrites, deletion of repositories or unrelated user data, release publication, production deployment changes, secret or signing credential changes, bypassing branch protections or platform restrictions, weakening tests and falsifying evidence. Report the exact cause of any technical blocker and continue independent work in scope.
+
 ## Current assignment and handoff
 
 Read [RULES.md](RULES.md) and [GOAL.md](GOAL.md) before selecting work. For a file-driven `/goal`, use the named outcomes to limit roadmap selection. Follow explicit owner requests independently. An idle goal authorizes no backlog work.
@@ -7,7 +15,6 @@ Read [RULES.md](RULES.md) and [GOAL.md](GOAL.md) before selecting work. For a fi
 Follow AGENT.md. Trace user intent across queue, deck, audio focus and output. Preserve the smallest playable regression fixture.
 
 On every resume compare remote main, your working revision and existing evidence. Record the next unmet check before yielding. Preserve the goal on failure or interruption. Verify the reset on main before marking the Codex goal complete. Stop there, even if more roadmap items remain.
-
 
 For MP-02, keep [physical acceptance](MANUAL_TESTS.md) separate from development. Preserve MP-01 evidence and continue software work while device results are pending. Only hardware-dependent observations may be deferred. Require implementation, regression tests, measurements, current architecture and roadmap, verified remote delivery and green applicable CI before reset. Preserve the manual record across reset and leave device-dependent issues open until verified.
 
@@ -26,7 +33,7 @@ Read the [architecture](ARCHITECTURE.md) preamble once. Pick the smallest releva
 3. Identify resource/thread ownership and trust boundary, user behavior and measurable acceptance. Write targeted regression where feasible, preserve working paths, use smallest maintainable increment, review diff and run relevant tests. Root CMake runtime is authoritative; QDS generated project is separate.
 4. Record exact revision, source/test path, environment, command, expected/actual result and coverage gap. Real audio, synthetic PCM/empty media fixtures, desktop build, Android emulator/physical device/TV, installed artifact, catalog signature and release qualification are separate evidence. Do not label gain math as audible artifact fix or build as real device pass.
 5. Keep ARCHITECTURE.md/ROADMAP.md and specialized library, Android, integration, SDK, catalog and release docs consistent. Run `python3 tools/sync_roadmap_refs.py`, `python3 tools/sync_roadmap_refs.py --check`, and `python3 tests/test_roadmap_refs.py`. Commit coupled requirements/references together. Reopen failed leaves, parent complete only with every child checked.
-6. Report requirement IDs, commits, actual tests, unresolved issues and platform gaps. Respect explicit main instruction for this task series; otherwise use existing branch policy. No force push or inferred permission to publish.
+6. Report requirement IDs, commits, actual tests, unresolved issues and platform gaps. Use the standing authorization above for delivery to `main`. Release publication requires separate authorization.
 
 ## Music Player engineering constraints
 
@@ -46,7 +53,7 @@ These defaults apply to every personal and organization project unless the owner
 - Review the diff, run relevant checks and commit each meaningful increment promptly during development. Never save the entire task for a final batch. Prefer a single file when independent. Keep coupled changes together so each commit remains coherent, reviewable, traceable, reversible, testable and buildable. Never split just to increase the count.
 - Separate features (`feat`), fixes (`fix`), architecture and restructuring (`refactor`), formatting and visual changes (`style`), optimization (`perf`), tests (`test`), documentation (`docs`), build and packaging (`build`), automation (`ci`), maintenance (`chore`) and reversions (`revert`) when independent. Isolate dependencies, cleanup, security, platform compatibility and newly discovered defects by purpose. Update tests and documentation alongside behavior.
 - Use short, specific English Conventional Commits. Add a scope, explanation of why or breaking change notice where useful. Check staged files for unrelated edits, secrets, temporary files and unnecessary build output.
-- Use a suitable branch for substantial changes. Respect permissions and branch protections. Before a PR review changes, build status and relevant test results. Preserve the incremental history in review. Avoid unnecessary squash. Rewrite history only on explicit request or when repository policy requires it.
+- Use a development branch when needed for review or branch protection. Before a PR review changes, build status and relevant test results. Preserve the incremental history in review. Avoid unnecessary squash. Keep delivery updates fast-forward only.
 
 ## Working with the engineering plugins
 
