@@ -70,11 +70,36 @@ bool waitFor(Predicate ready, int timeout = 4000)
 {
     QElapsedTimer clock;
     clock.start();
-    while (!ready() && clock.elapsed() < timeout) {
+    // A successful attempt may have committed a file. Never repeat it.
+    while (!ready()) {
+        if (clock.elapsed() >= timeout) return false;
         QCoreApplication::processEvents();
         QThread::msleep(5);
     }
-    return ready();
+    return true;
+}
+
+// Simulate a transient replacement failure without relying on OS-specific sharing
+// flags. The first commit cannot replace a directory. Release it on the next event.
+bool publicationRetry(const QTemporaryDir &data)
+{
+    const auto path = data.filePath("blocked.json");
+    if (!QDir().mkdir(path)) return false;
+    int failures = 0;
+    int commits = 0;
+    QTimer::singleShot(0, [path] { QDir().rmdir(path); });
+    const bool published = waitFor([&] {
+        QSaveFile file(path);
+        if (!file.open(QIODevice::WriteOnly) || file.write("[]") != 2 || !file.commit()) {
+            ++failures;
+            return false;
+        }
+        ++commits;
+        return true;
+    }, 1500);
+    QFile result(path);
+    return published && failures > 0 && commits == 1 &&
+           result.open(QIODevice::ReadOnly) && result.readAll() == "[]";
 }
 
 bool taggedDetails(const QTemporaryDir &data, const QString &ffmpeg)
@@ -1066,6 +1091,7 @@ int main(int argc, char **argv)
                          qPrintable(player.resonanceStatus()), int(player.libraryBusy()));
         return satisfied;
     };
+    ok &= check(publicationRetry(data), "Atomic publication must stop after the first successful commit");
     QDir().mkpath(QFileInfo(studioHistory).absolutePath());
     const auto studioSong = data.filePath("studio/generated.wav");
     const auto studioSecond = data.filePath("studio/second.wav");
@@ -1074,10 +1100,17 @@ int main(int argc, char **argv)
         const auto bytes = QJsonDocument(records).toJson();
         // Windows may transiently deny replacement while a reader has the
         // previous snapshot open. Retry only the atomic publication.
-        return ::waitFor([&] {
+        QString error;
+        const bool published = ::waitFor([&] {
             QSaveFile file(studioHistory);
-            return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.commit();
+            if (file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.commit())
+                return true;
+            error = file.errorString();
+            return false;
         }, 1500);
+        if (!published)
+            std::fprintf(stderr, "Cannot publish Studio fixture: %s\n", qPrintable(error));
+        return published;
     };
     const QJsonObject one{{"title","Studio title"},{"path",studioSong},
                           {"project",QJsonObject{{"prompt","private draft"}}}};
