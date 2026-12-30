@@ -142,6 +142,12 @@ if(BUILD_TESTING AND NOT ANDROID AND NOT IOS)
     add_test(NAME player-watch COMMAND PlayerQueueTest --watch)
     add_test(NAME player-lazy-library COMMAND PlayerQueueTest --measure-library 10000)
     add_test(NAME player-details COMMAND PlayerQueueTest --details)
+    target_sources(MusicPlayerApp PRIVATE tests/shell-session.cpp)
+    target_compile_definitions(MusicPlayerApp PRIVATE MUSICPLAYER_SHELL_TEST)
+    add_test(NAME shell-session COMMAND $<TARGET_FILE:MusicPlayerApp> --verify-shell-session
+        ${CMAKE_CURRENT_SOURCE_DIR}/plugins/compact/manifest.json)
+    set_tests_properties(shell-session PROPERTIES TIMEOUT 35
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_MEDIA_BACKEND=ffmpeg")
     add_test(NAME playlist-ui COMMAND $<TARGET_FILE:MusicPlayerApp> --verify-playlist-ui)
     add_test(NAME theme-ui COMMAND $<TARGET_FILE:MusicPlayerApp> --verify-theme)
     set_tests_properties(playlist-ui theme-ui PROPERTIES

@@ -7,7 +7,7 @@ ApplicationWindow {
     id: window
     required property var player
     required property var plugins
-    readonly property bool shellReady: shell.status === Loader.Ready
+    readonly property bool shellReady: shell.status === Loader.Ready && shell.item instanceof Item
     width: Math.min(1220, Screen.desktopAvailableWidth)
     height: Math.min(820, Screen.desktopAvailableHeight)
     minimumWidth: 320
@@ -42,10 +42,15 @@ ApplicationWindow {
             setSource(window.plugins.shell, { player: window.player, plugins: window.plugins })
         }
         Component.onCompleted: reload()
-        onStatusChanged: {
-            if (status === Loader.Error && window.plugins.shell !== window.plugins.defaultShell)
-                Qt.callLater(function() { window.plugins.shell = window.plugins.defaultShell })
+        function recover() {
+            // Another selection may have loaded while the failure was queued.
+            if (window.plugins.shell !== window.plugins.defaultShell
+                    && (status === Loader.Error || (status === Loader.Ready && !window.shellReady)))
+                window.plugins.shell = window.plugins.defaultShell
         }
+        onStatusChanged: if (status === Loader.Error) Qt.callLater(recover)
+        // A synchronous replacement can stay Ready throughout the switch.
+        onLoaded: if (!(item instanceof Item)) Qt.callLater(recover)
     }
 
     Connections {

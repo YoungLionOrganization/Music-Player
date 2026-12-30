@@ -17,6 +17,7 @@
 #include <QEventLoop>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFileInfo>
 #include <QKeyEvent>
 #include <QQmlApplicationEngine>
 #include <QQmlComponent>
@@ -112,6 +113,10 @@ public:
     }
 };
 
+#ifdef MUSICPLAYER_SHELL_TEST
+int verifyShellSession(Player &, Plugins &, QObject *, const QTemporaryDir &, const QString &);
+#endif
+
 int main(int argc, char **argv)
 {
     PlayerApplication app(argc, argv);
@@ -121,8 +126,13 @@ int main(int argc, char **argv)
 #endif
     const bool verifyPlaylistUi = app.arguments().contains("--verify-playlist-ui");
     const bool verifyTheme = app.arguments().contains("--verify-theme");
+#ifdef MUSICPLAYER_SHELL_TEST
+    const bool verifyShell = app.arguments().size() == 3 && app.arguments().at(1) == "--verify-shell-session";
+#else
+    constexpr bool verifyShell = false;
+#endif
     std::unique_ptr<QTemporaryDir> testSettings;
-    if (verifyPlaylistUi || verifyTheme) {
+    if (verifyPlaylistUi || verifyTheme || verifyShell) {
         testSettings = std::make_unique<QTemporaryDir>();
         if (!testSettings->isValid())
             return 1;
@@ -131,7 +141,8 @@ int main(int argc, char **argv)
         QStandardPaths::setTestModeEnabled(true);
     }
     app.setOrganizationName(verifyTheme ? "YoungLionThemeTest" : verifyPlaylistUi ? "YoungLionUiTest" : "YoungLion");
-    app.setApplicationName("YoungLion Music Player");
+    app.setApplicationName(verifyShell ? "ShellTest-" + QFileInfo(testSettings->path()).fileName()
+                                       : QStringLiteral("YoungLion Music Player"));
     app.setApplicationVersion(QStringLiteral(MUSICPLAYER_RELEASE));
     app.setDesktopFileName("xyz.younglion.musicplayer");
     app.setWindowIcon(QIcon(QString::fromLatin1(logoResource)));
@@ -180,7 +191,7 @@ int main(int argc, char **argv)
     }
 #endif
     const bool verifyPlayback = args.size() == 4 && args.at(1) == "--verify-playback";
-    if (!verify && !verifyPlayback && !verifyPlaylistUi && !verifyTheme && !args.contains("--safe-mode"))
+    if (!verify && !verifyPlayback && !verifyPlaylistUi && !verifyTheme && !verifyShell && !args.contains("--safe-mode"))
         plugins.restore();
     if (args.contains("--verify-restored-plugin"))
         return plugins.items().size() == 2 ? 0 : 1;
@@ -209,6 +220,10 @@ int main(int argc, char **argv)
     engine.loadFromModule("MusicPlayer", "App");
     if (engine.rootObjects().isEmpty())
         return 1;
+#ifdef MUSICPLAYER_SHELL_TEST
+    if (verifyShell)
+        return verifyShellSession(player, plugins, engine.rootObjects().constFirst(), *testSettings, args.at(2));
+#endif
     if (verifyTheme) {
         auto *window = engine.rootObjects().constFirst();
         auto *scene = window->findChild<QObject *>("visualSceneSurface");

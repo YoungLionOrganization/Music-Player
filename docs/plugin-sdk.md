@@ -1,6 +1,6 @@
 # Extension SDK
 
-The host owns one player session. A shell is a QML item that receives the player and registry as required properties. Changing the shell destroys its visual objects and leaves the session in place. The host reloads its bundled shell when an alternate component fails to load.
+The host owns one player session. A shell is a QML item that receives the player and registry as required properties. Changing the shell destroys its visual objects and leaves the session in place. A shell root must derive from Qt Quick `Item`. If the selected entry disappears, object creation fails or the root is nonvisual, the host restores the bundled shell. A successful selection made before recovery runs takes precedence. Press Ctrl+Shift+R to return manually.
 
 | Entry path | Contract |
 |---|---|
