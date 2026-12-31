@@ -8,6 +8,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QQuickItem>
+#include <QKeyEvent>
 #include <QTemporaryDir>
 #include <QThread>
 #include <cmath>
@@ -118,6 +119,22 @@ int verifyShellSession(Player &player, Plugins &plugins, QObject *window,
             outputs[0]->volume() == 0.375f && outputs[1]->volume() == 0.f && player.error().isEmpty();
     };
     if (!verify("reference", bundled, 0)) return 3;
+    auto *shell = window->findChild<QQuickItem *>("defaultPlayerShell");
+    shell->setProperty("settingsOpen", true);
+    auto *speed = shell->findChild<QQuickItem *>("playbackSpeed");
+    if (!speed || !waitFor([&] { return speed->isVisible() && speed->isEnabled(); })) {
+        qCritical() << "Playback speed control unavailable";
+        return 10;
+    }
+    QKeyEvent faster(QEvent::KeyPress, Qt::Key_Right, Qt::NoModifier);
+    QCoreApplication::sendEvent(speed, &faster);
+    if (player.property("preferredPlaybackRate").toDouble() != 1.25 ||
+        player.property("playbackRate").toDouble() != 1.25 || player.entryGeneration() != generation)
+        return 11;
+    QKeyEvent normal(QEvent::KeyPress, Qt::Key_Left, Qt::NoModifier);
+    QCoreApplication::sendEvent(speed, &normal);
+    if (player.property("playbackRate").toDouble() != 1.) return 12;
+    shell->setProperty("settingsOpen", false);
     auto change = [&](const char *step, const QUrl &selection, const QUrl &expected) {
         const auto before = player.position();
         plugins.setShell(selection);

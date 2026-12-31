@@ -2957,6 +2957,41 @@ Item {
                                     currentIndex: shell.player.outputIndex
                                     onActivated: shell.player.outputIndex = currentIndex
                                 }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    Label {
+                                        id: speedLabel
+                                        Layout.fillWidth: true
+                                        wrapMode: Text.WordWrap
+                                        text: qsTr("Playback speed")
+                                        font.pixelSize: 18
+                                        font.weight: Font.DemiBold
+                                    }
+                                    Label {
+                                        text: shell.player.playbackRate.toLocaleString(Qt.locale(), "f", 2) + "×"
+                                        color: Constants.textSecondary
+                                    }
+                                }
+                                Slider {
+                                    id: speedControl
+                                    objectName: "playbackSpeed"
+                                    Layout.fillWidth: true
+                                    Accessible.name: speedLabel.text
+                                    from: shell.player.minimumPlaybackRate
+                                    to: shell.player.maximumPlaybackRate
+                                    enabled: to > from
+                                    stepSize: 0.25
+                                    snapMode: Slider.SnapAlways
+                                    value: shell.player.playbackRate
+                                    onMoved: shell.player.preferredPlaybackRate = value
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    visible: !speedControl.enabled
+                                    wrapMode: Text.WordWrap
+                                    color: Constants.textSecondary
+                                    text: qsTr("This source plays at normal speed. Your saved speed applies to supported recordings.")
+                                }
                                 Label { text: qsTr("Audio transitions"); font.pixelSize: 18; font.weight: Font.DemiBold }
                                 Label {
                                     Layout.fillWidth: true
