@@ -3388,7 +3388,10 @@ void Player::recoverStream(bool checkServer)
         if (reply != m_streamProbe || generation != m_entryGeneration) return;
         m_streamProbe = nullptr;
         const int code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        const bool transient = code ? (code >= 200 && code < 300) || code == 408 || code == 429 ||
+        // Some live servers support GET only. A rejected HEAD says nothing
+        // about the availability of a stream that already delivered audio.
+        const bool getOnly = (code == 405 || code == 501) && (m_firstPcm || m_firstPosition);
+        const bool transient = code ? getOnly || (code >= 200 && code < 300) || code == 408 || code == 429 ||
                                       code == 500 || code == 502 || code == 503 || code == 504
                                     : reply->error() != QNetworkReply::SslHandshakeFailedError &&
                                       reply->error() != QNetworkReply::AuthenticationRequiredError;
