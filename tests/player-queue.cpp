@@ -104,6 +104,28 @@ bool publicationRetry(const QTemporaryDir &data)
            result.open(QIODevice::ReadOnly) && result.readAll() == "[]";
 }
 
+bool restoreCase(const QTemporaryDir &data, const QString &scenario)
+{
+    const auto tone = QUrl::fromLocalFile(data.filePath("tone.wav"));
+    if (!writeWave(tone.toLocalFile())) return false;
+    QSettings settings;
+    const auto url = tone.toString(QUrl::FullyEncoded);
+    settings.setValue("queue", QStringList{scenario == "filtered" ? QString("https://") : url, url});
+    settings.setValue("index", scenario == "invalid-index" ? QVariant("invalid") : QVariant(0));
+    settings.setValue("position", scenario == "past-end" ? 5000 : 420);
+    Player player;
+    if (scenario == "previous") player.previous();
+    if (scenario == "stop") player.stop();
+    if (scenario == "next") player.next();
+    if (!check(waitFor([&] { return player.seekable(); }), "Restored WAV did not load")) return false;
+    player.save();
+    qInfo() << scenario << "index" << player.index() << "position" << player.position();
+    return check(player.index() == (scenario == "next" ? 1 : 0) && player.source() == tone &&
+                 !player.playRequested() && !player.playing() && player.position() == 0 &&
+                 settings.value("position").toLongLong() == 0,
+                 "Obsolete or invalid resume point survived restoration");
+}
+
 bool session(const QString &phase, const QString &path)
 {
     const auto url = QUrl::fromLocalFile(path);
@@ -877,6 +899,8 @@ int main(int argc, char **argv)
     QSettings::setDefaultFormat(QSettings::IniFormat);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, data.path());
 
+    if (app.arguments().value(1) == "--restore-case")
+        return restoreCase(data, app.arguments().value(2)) ? 0 : 1;
     if (app.arguments().value(1) == "--cold-restart") {
         const auto path = app.arguments().at(3);
         app.setApplicationName("MusicPlayerSessionTest-" + QFileInfo(path).dir().dirName());

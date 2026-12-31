@@ -388,14 +388,15 @@ Player::Player(QObject *parent)
             });
     });
     const auto storedQueue = m_settings.value("queue").toStringList();
-    const int storedIndex = m_settings.value("index", -1).toInt();
+    bool validIndex = false;
+    const int storedIndex = m_settings.value("index", -1).toInt(&validIndex);
     int restoredIndex = -1;
     int nextAvailable = -1;
     for (qsizetype i = 0; i < storedQueue.size(); ++i) {
         const QUrl url(storedQueue.at(i), QUrl::StrictMode);
         if (!supported(url))
             continue;
-        if (i == storedIndex)
+        if (validIndex && i == storedIndex)
             restoredIndex = int(m_queue.size());
         if (nextAvailable < 0 && i >= storedIndex)
             nextAvailable = int(m_queue.size());
@@ -550,7 +551,9 @@ void Player::restorePosition()
     case QMediaPlayer::LoadedMedia:
     case QMediaPlayer::BufferedMedia:
     case QMediaPlayer::BufferingMedia:
-        seek(m_resume);
+        // A completed or shortened track has no playable offset at the saved point.
+        if (m_resume >= duration()) m_resume = -1;
+        else seek(m_resume);
         break;
     default:
         break;
@@ -3079,10 +3082,12 @@ void Player::seekEntry(int generation, qint64 position)
 void Player::seek(qint64 position)
 {
     tracePlayback("seek");
+    // An explicit seek (including Previous on the first entry) supersedes
+    // a pending restore even before Qt advertises seekability.
+    m_resume = -1;
     if (seekable()) {
         cancelTransition();
         m_autoAttempted=false;
-        m_resume = -1;
         clearAnalysis();
         m_media->setPosition(qBound(qint64(0), position, duration()));
         if (m_transport == PlaybackState::Ended) {
