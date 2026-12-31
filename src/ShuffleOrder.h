@@ -35,12 +35,19 @@ public:
         const QSet<Id> live(after.cbegin(), after.cend());
         const QSet<Id> old(before.cbegin(), before.cend());
         remaining.removeIf([&](Id id) { return !live.contains(id); });
-        for (int i = int(history.size()) - 1; i >= 0; --i) {
-            if (!live.contains(history[i])) {
-                history.removeAt(i);
-                if (i <= cursor) --cursor;
-            }
+        // Removing B from A, B, A joins two visits to the same occurrence.
+        // Keep one stop, on the forward side if B itself was selected.
+        const bool removedCurrent = !live.contains(current());
+        int kept = 0, newCursor = -1;
+        for (int i = 0; i < history.size(); ++i) {
+            const Id id = history.at(i);
+            if (!live.contains(id)) continue;
+            if (!kept || history.at(kept - 1) != id) history[kept++] = id;
+            if (i <= cursor) newCursor = kept - 1;
+            else if (removedCurrent && newCursor == kept - 1) --newCursor;
         }
+        history.resize(kept);
+        cursor = newCursor;
         for (Id id : after)
             if (!old.contains(id)) append(id);
     }

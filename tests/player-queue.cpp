@@ -1272,6 +1272,72 @@ static bool lockedTransport(const QUrl &later)
     return ok;
 }
 
+static bool shuffleHistory(const QTemporaryDir &data)
+{
+    QList<quint64> ids;
+    for (int i = 1; i <= 1100; ++i) ids.append(i);
+    younglion::ShuffleOrder order(42);
+    order.reset(ids, ids.first());
+    QList<quint64> actual{ids.first()};
+    while (const auto id = order.next()) {
+        actual.append(id);
+        order.select(ids, id, false);
+    }
+    if (!check(actual.size() == ids.size(), "Incomplete seeded history")) return false;
+    for (int i = 1; i < 1024; ++i) {
+        const auto id = order.previous();
+        if (!check(id == actual.at(actual.size() - 1 - i), "Previous lost seeded history")) return false;
+        order.select(ids, id, true);
+    }
+    if (!check(!order.previous(), "Shuffle history exceeded 1024 selections")) return false;
+    for (int i = int(actual.size()) - 1023; i < actual.size(); ++i) {
+        if (!check(order.next() == actual.at(i), "Next lost seeded history")) return false;
+        order.select(ids, actual.at(i), false);
+    }
+
+    // Deleting the current B between visits to A must retain the forward A.
+    const QList<quint64> visits{1, 2, 3};
+    order.reset(visits, 1);
+    order.select(visits, 2, false);
+    order.select(visits, 1, false);
+    order.select(visits, 3, false);
+    order.select(visits, 1, true);
+    order.select(visits, 2, true);
+    order.reconcile(visits, {1, 3});
+    if (!check(order.next() == 1, "Deleted current entry lost its forward visit")) return false;
+    order.select({1, 3}, 1, false);
+    if (!check(!order.previous() && order.next() == 3, "Duplicate history survived selection")) return false;
+
+    const auto tone = QUrl::fromLocalFile(data.filePath("history.wav"));
+    if (!writeWave(tone.toLocalFile(), 5)) return false;
+    Player player;
+    player.clearQueue();
+    player.setShuffle(true);
+    player.setTransitionMode(0);
+    player.enqueueMany({tone, tone, tone, tone});
+    const auto first = player.entryId();
+    // A, B, C, B, D. Removing C must not trap the cursor on B in either direction.
+    player.playAt(1);
+    const auto middle = player.entryId();
+    player.playAt(2);
+    player.playAt(1);
+    player.playAt(3);
+    const auto last = player.entryId();
+    player.pause();
+    player.remove(2);
+    player.move(0, 2);
+    player.previous();
+    if (!check(player.entryId() == middle, "Previous ignored the moved history")) return false;
+    player.previous();
+    qInfo() << "history after deletion" << first << middle << last << "selected" << player.entryId();
+    if (!check(player.entryId() == first && player.paused(), "Previous stuck on repeated history")) return false;
+    player.next();
+    if (!check(player.entryId() == middle, "Next missed the surviving visit")) return false;
+    player.next();
+    return check(player.entryId() == last && player.paused() && !player.canGoNext(),
+                 "Next stuck on repeated history");
+}
+
 static bool shuffleQueue(const QTemporaryDir &data, const QUrl &tone)
 {
     Player player;
@@ -1574,6 +1640,7 @@ int main(int argc, char **argv)
     if (app.arguments().contains("--watch")) return watchedLibrary(data) ? 0 : 1;
     if (app.arguments().contains("--folder-link")) return folderLinkPlaylists(data) ? 0 : 1;
     if (app.arguments().contains("--locked")) return lockedTransport(later) ? 0 : 1;
+    if (app.arguments().contains("--shuffle-history")) return shuffleHistory(data) ? 0 : 1;
     if (app.arguments().contains("--shuffle")) return shuffleQueue(data, restored) ? 0 : 1;
     if (app.arguments().contains("--stream-recovery")) return streamRecovery(restored) ? 0 : 1;
     if (app.arguments().contains("--speed")) return playbackSpeed(data) ? 0 : 1;
