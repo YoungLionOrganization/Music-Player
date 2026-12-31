@@ -22,6 +22,8 @@ Read `player.playbackState` in QML. The host publishes `Stopped` for an idle sel
 
 Use `playRequested` for user intent, which survives transient focus loss. The existing `playing` flag reflects the decoder. Check `seekable` separately and pass the captured `entryGeneration` to `seekEntry` when completing a drag. The queue URL in `activeSource` stays fixed during provider fallback. The current decoder URL in `effectiveSource` can change. Keep both URLs private.
 
+For local MP3 files, duration can be zero while the host checks the selected track. A positive duration can coexist with `seekable` set to false. If an unindexed variable-rate track disagrees with the decoder by more than 150 ms, the host reports the counted length and supports sequential playback. Disable the seek control and allow pause and resume. The host skips saved offsets and automatic transitions for these tracks.
+
 ## Theme and menus
 
 QML contributions can import `MusicPlayer` and use its `Constants` singleton. Bind the theme and colors so already-open views follow changes. Keep a visible keyboard focus indicator and use text or an icon in addition to color for selected states. A visualizer may choose its own artwork colors.

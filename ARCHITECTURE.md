@@ -93,6 +93,14 @@ Generate temporary three-second WAV, FLAC, MP3, Ogg Vorbis and AAC/M4A tones. Re
 
 For [#71](https://github.com/YoungLionOrganization/Music-Player/issues/71), compare CBR and VBR with Xing, VBRI and missing headers against decoded duration. Measure seek landing at 10%, 50% and 90% on Android file and content sources. Keep the slider, media session and restored position consistent when the estimate is unreliable. Avoid full-library decoding, source rewrites and premature playback termination.
 
+#### 1.5.2.1 Verify selected local MP3 duration
+
+For the selected local .mp3 file, count complete Layer III frames on a cancellable worker. Limit the scan to 64 MiB and 250000 frames. Reject stale results and retain backend timing for indexed, constant-rate, oversized or unrecognized inputs. For confirmed unindexed VBR, publish the counted duration. A difference over 150 ms disables seeks, offset persistence and automatic transitions based on the estimate. Sequential playback and pause remain available.
+
+#### 1.5.2.2 Qualify Android MP3 sources and seek landing
+
+Keep [#71](https://github.com/YoungLionOrganization/Music-Player/issues/71) open for provider access and physical Android results. Compare actual decoded seek positions with requested positions for CBR, Xing, VBRI and unindexed VBR on file and content sources. Record unavailable seeks explicitly. Verify the slider, session and restored position together.
+
 ### 1.6 Preserve session restoration
 
 **Contract / acceptance:** Persist queue, selected entry, position, volume and modes safely; restore without unexpected autoplay or changing saved playlists.
