@@ -650,6 +650,8 @@ void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
             buffer.isValid() && media->playbackState()==QMediaPlayer::PlayingState)
             activateIncoming();
         if (media==m_media) {
+            // A queued buffer from the retired source can arrive during the next load.
+            if (buffer.isValid() && !playing()) return;
             if (buffer.isValid() && m_watchdog.isActive()) m_watchdog.start();
             if (!m_firstPcm && buffer.isValid()) {
                 m_firstPcm = true;
@@ -919,8 +921,8 @@ Player::PlaybackState Player::playbackState() const
     if ((m_focusRequired && !m_focusGranted) || status == QMediaPlayer::LoadingMedia ||
         status == QMediaPlayer::NoMedia)
         return PlaybackState::Loading;
-    if (!playing() || !m_firstPosition || status == QMediaPlayer::StalledMedia ||
-        status == QMediaPlayer::BufferingMedia)
+    // Qt can continue playback while filling the buffer in BufferingMedia.
+    if (!playing() || !m_firstPosition || status == QMediaPlayer::StalledMedia)
         return PlaybackState::Buffering;
     return PlaybackState::Playing;
 }
@@ -2792,6 +2794,11 @@ void Player::select(int index, bool backward)
     m_watchdog.stop();
     m_retryRequired = false;
     cancelTransition();
+    // setSource stops the old deck synchronously. Retire it before publishing
+    // the next occurrence, including when both entries share the same URL.
+    m_transitionGuard = true;
+    m_media->stop();
+    m_transitionGuard = false;
     m_autoAttempted=false;
     ++m_entryGeneration;
     m_firstPcm = m_firstPosition = false;
@@ -2802,13 +2809,8 @@ void Player::select(int index, bool backward)
     m_resume = -1;
     m_error.clear();
     clearAnalysis();
-    const QUrl source = index < 0 ? QUrl() : m_queue.at(index);
-    // QMediaPlayer ignores setSource when the URL is unchanged. A distinct
-    // queue entry pointing to the same file must still start from the beginning.
-    if (!source.isEmpty() && source == m_media->source())
-        m_media->stop();
-    else
-        m_media->setSource(source);
+    if (source() != effectiveSource()) m_media->setSource(source());
+    emit positionChanged();
     emit stateChanged();
 }
 

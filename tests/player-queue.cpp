@@ -311,7 +311,14 @@ bool playbackDeadline(const QUrl &tone)
                 timer->isActive() && timer->id() != armed && player.entryId() == entry &&
                 player.index() == 2 && player.error().isEmpty(), "Retry lost occurrence or did not refresh on progress");
     const auto previous = timer->id();
+    bool mixedSources = false;
+    const auto watch = QObject::connect(&player, &Player::stateChanged, [&] {
+        if (player.source() == tone && player.effectiveSource() == url) mixedSources = true;
+    });
     player.playAt(0);
+    QObject::disconnect(watch);
+    ok &= check(!mixedSources && player.effectiveSource() == tone,
+                "New selection published the previous decoder source");
     ok &= check(timer->isActive() && timer->id() != previous && player.source() == tone,
                 "A new source inherited the old deadline");
     player.stop();
