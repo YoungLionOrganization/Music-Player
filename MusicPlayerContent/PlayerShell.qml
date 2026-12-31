@@ -1596,6 +1596,7 @@ Item {
 
                         ListView {
                             id: tracks
+                            objectName: "browserTracks"
                             function focusTrack(index) {
                                 const row = Math.max(0, Math.min(count - 1, index))
                                 currentIndex = row
@@ -1668,13 +1669,15 @@ Item {
                                 required property int index
                                 readonly property bool inLibrary: shell.browserSection === 2
                                 readonly property bool currentTrack: !inLibrary && index === shell.player.index
+                                readonly property bool retryAvailable: !inLibrary && trackData.playbackFailed === true
+                                text: retryAvailable ? qsTr("Retry %1").arg(trackData.title) : trackData.title
                                 width: Math.max(0, ListView.view.width - 12)
                                 implicitHeight: shell.compact ? 56 : 48
                                 leftPadding: 10
                                 rightPadding: 6
                                 topPadding: 4
                                 bottomPadding: 4
-                                Accessible.name: qsTr("Play %1").arg(trackData.title)
+                                Accessible.name: retryAvailable ? text : qsTr("Play %1").arg(trackData.title)
                                 background: Rectangle {
                                     radius: 10
                                     color: track.currentTrack ? Constants.surfaceSelected
@@ -1703,7 +1706,7 @@ Item {
                                         horizontalAlignment: Text.AlignHCenter
                                     }
                                     Label {
-                                        text: track.trackData.title
+                                        text: track.text
                                         Layout.fillWidth: true
                                         Layout.minimumWidth: 0
                                         elide: Text.ElideRight

@@ -133,5 +133,46 @@ int verifyShellSession(Player &player, Plugins &plugins, QObject *window,
     player.pause();
     const auto paused = player.position();
     plugins.setShell(broken);
-    return verify("paused recovery", bundled, paused, true) && latest && visual ? 0 : 6;
+    if (!verify("paused recovery", bundled, paused, true) || !latest || !visual) return 6;
+
+    // Repair the selected file in place and retry from the bundled queue delegate.
+    const auto missing = QUrl::fromLocalFile(dir.filePath("missing.wav"));
+    player.clearQueue();
+    player.enqueue(missing);
+    player.play();
+    // Loader may still own hidden shells awaiting deferred deletion.
+    QQuickItem *tracks = nullptr;
+    for (auto *shell : window->findChildren<QQuickItem *>("defaultPlayerShell")) {
+        if (!shell->window() || !shell->isVisible()) continue;
+        shell->setProperty("section", 1);
+        tracks = shell->findChild<QQuickItem *>("browserTracks");
+        break;
+    }
+    if (!tracks) return 7;
+    tracks->setProperty("currentIndex", 0);
+    auto currentRow = [&] { return tracks->property("currentItem").value<QQuickItem *>(); };
+    if (!waitFor([&] {
+            auto *row = currentRow();
+            return player.playbackFailed() && row && row->isVisible() &&
+                   row->property("text").toString().startsWith("Retry ");
+        })) {
+        auto *row = currentRow();
+        qCritical() << "Failed queue row did not offer Retry" << player.playbackState()
+                    << "count" << tracks->property("count") << "visible" << tracks->isVisible()
+                    << "current" << tracks->property("currentIndex") << "item" << row
+                    << "text" << (row ? row->property("text") : QVariant());
+        return 7;
+    }
+    const auto failed = player.entryId();
+    if (!writeTone(missing.toLocalFile()) || !QMetaObject::invokeMethod(currentRow(), "click")) return 8;
+    if (!waitFor([&] {
+            auto *row = currentRow();
+            return row && player.position() > 0 && player.error().isEmpty() &&
+                   row->property("text").toString() == player.title();
+        }) || player.entryId() != failed || player.queueSize() != 1) {
+        qCritical() << "Queue retry did not restore the same row";
+        return 9;
+    }
+    player.stop();
+    return 0;
 }
