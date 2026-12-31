@@ -133,6 +133,14 @@ For [#69](https://github.com/YoungLionOrganization/Music-Player/issues/69), foll
 
 **Issue:** [#7](https://github.com/YoungLionOrganization/Music-Player/issues/7) — Recover interrupted HTTP(S) streams with bounded reconnection. Reproduce on current source before implementing; the original audit may be stale.
 
+#### 1.8.1 Recover HTTP streams in the host
+
+Keep the occurrence and focus through two delayed retries. Validate truncated range responses, live reconnects, rejected access, exhaustion and cancellation with loopback audio. See [SDK behavior](docs/plugin-sdk.md#playback-state).
+
+#### 1.8.2 Verify device playback across HTTPS interruptions
+
+Follow [physical acceptance](MANUAL_TESTS.md) on trusted endpoints. Confirm audible recovery, focus, cancellation and the distinction between seekable recordings and live playback.
+
 ### 1.9 Qualify playback speed
 
 **Contract / acceptance:** Expose supported range only; synchronize both decks and platform position/rate, reject unsupported backend or report effective fallback.

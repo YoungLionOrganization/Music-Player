@@ -393,6 +393,7 @@ OBS, AUR, AppImage, public Flathub and the mobile/desktop app stores are not cur
 ## Play music and try extensions
 
 - Open **Add music** to select files, scan a folder, or enter a stream URL. Select an item in the queue to play it.
+- If an HTTP(S) stream drops, the player keeps your place in the queue. It can retry twice, after one second and then two seconds. The player shows the attempt number. Seekable recordings resume near the last position. Live streams reconnect at the current broadcast. **Pause**, **Stop** or selecting another track cancels the wait. If the stream stays unavailable, check access and press **Play** to try again.
 - If a local file is missing, unreadable or corrupt, playback stops at that queue entry, even with Repeat enabled. Restore the file or its access, then select the **Retry** row or press **Play**. To skip it, select another track. Each copy in the queue has its own status. The player keeps the queue and saved playlists intact.
 - Select **Playlists** in the main navigation to browse, search, create and edit saved playlists independently of the queue. Play directly from a saved list, add tracks, create from a folder, and import/export standard playlist formats. See [playlist guide](docs/playlists.md).
 - Under **Settings → Appearance → Theme color**, choose a preset or custom global accent, or restore YoungLion Gold. The separate logo override is optional.

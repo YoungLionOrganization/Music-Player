@@ -220,3 +220,11 @@ The candidate source is `9e81dd9e27517a759fb765293281407a4bd74903` on the local 
 Use fresh test devices or profiles. The debug APK uses the normal app ID with a development signature. Do not uninstall a personal installation to resolve a signature conflict, since doing so may remove its data. A different build or signature needs its own evidence. Physical results above remain pending.
 
 The final local candidate ran all 43 Linux CTest cases in 95.88 seconds with zero failures and zero skips using `ctest --test-dir build -j1 --output-on-failure`. The prior 36-case run timed out in `linux-media-controls` after 20 seconds. With the local test audio service running, that case passed in 5.01 seconds in the 43-case run. Additional offscreen `theme-ui` runs passed in Turkish and Azerbaijani. Remote CI and physical device qualification are separate from these results.
+
+## MP-12 · HTTPS interruption checks · PENDING
+
+Use a build containing MP-12. Record the revision, device, OS, audio route and elapsed times. Use trusted test streams you control. Omit URLs, headers, credentials and private audio from evidence.
+
+1. Play a seekable HTTPS recording with a duplicate queue entry. After 10 seconds, interrupt the response once at the server and restore it. Record the selected row, last position, retry count and first audible position after recovery. Verify the same occurrence continues without touching the seek bar.
+2. Repeat with a live broadcast. Check that seeking stays disabled and audio returns at the live point. During separate interruptions use Stop from media controls, Pause in the app and a temporary focus loss. Check for unexpected playback while stopped, paused or without focus.
+3. Keep the endpoint unavailable with HTTP 503 for both GET and HEAD. Expect two retries and a stop. Check a denied endpoint (401 or 403) for immediate failure without a retry loop. Restore access and press Play once. Record actual output separately from elapsed time.
