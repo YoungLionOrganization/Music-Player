@@ -76,10 +76,21 @@ with TemporaryDirectory() as work, ThreadingHTTPServer(("127.0.0.1", 0), Live) a
         wait_for(lambda: get("CanSeek"))
         bus("call", "OpenUri", "s", tone.as_uri())
         wait_for(lambda: int(get("Position").split()[-1]) > 0)
+        assert get("MinimumRate") == "d 0.5" and get("MaximumRate") == "d 2"
+        bus("set-property", "Rate", "d", "1.5")
+        assert get("Rate") == "d 1.5"
+        bus("set-property", "Rate", "d", "3")
+        assert get("Rate") == "d 1.5"
+        bus("set-property", "Rate", "d", "0")
+        assert get("PlaybackStatus") == 's "Paused"' and get("Rate") == "d 1.5"
+        bus("call", "Play")
         bus("call", "OpenUri", "s", f"http://127.0.0.1:{server.server_port}/live")
         # MPRIS has no Loading status. Clients must hold the clock until progress.
         assert server.requested.wait(5)
         assert get("PlaybackStatus") == 's "Paused"'
+        assert get("MinimumRate") == get("MaximumRate") == get("Rate") == "d 1"
+        bus("set-property", "Rate", "d", "2")
+        assert get("Rate") == "d 1"
         server.ready.set()
         wait_for(lambda: "/live" in get("Metadata") and int(get("Position").split()[-1]) > 3100000)
         assert get("PlaybackStatus") == 's "Playing"'
@@ -87,6 +98,7 @@ with TemporaryDirectory() as work, ThreadingHTTPServer(("127.0.0.1", 0), Live) a
         assert get("CanGoPrevious") == "b true"
         bus("call", "Previous")
         wait_for(lambda: "reference.mp3" in get("Metadata") and get("PlaybackStatus") == 's "Playing"')
+        assert get("Rate") == "d 1.5"
         bus("call", "OpenUri", "s", f"http://127.0.0.1:{server.server_port}/interrupt")
         wait_for(lambda: "/interrupt" in get("Metadata") and int(get("Position").split()[-1]) > 500000)
         assert get("CanSeek") == "b false"

@@ -48,6 +48,17 @@ QVariantMap MprisPlayer::metadata() const
 }
 
 qlonglong MprisPlayer::position() const { return m_player->position() * 1000; }
+double MprisPlayer::rate() const { return m_player->playbackRate(); }
+double MprisPlayer::minimumRate() const { return m_player->minimumPlaybackRate(); }
+double MprisPlayer::maximumRate() const { return m_player->maximumPlaybackRate(); }
+void MprisPlayer::setRate(double value)
+{
+    // MPRIS defines zero as Pause. A fixed-speed source must not change
+    // the user's preferred recording speed.
+    if (value == 0.) m_player->pause();
+    else if (minimumRate() != maximumRate()) m_player->setPreferredPlaybackRate(value);
+}
+
 double MprisPlayer::volume() const { return m_player->volume(); }
 void MprisPlayer::setVolume(double value) { m_player->setVolume(value); }
 bool MprisPlayer::hasTrack() const { return m_player->index() >= 0; }
@@ -80,6 +91,7 @@ void MprisPlayer::OpenUri(const QString &uri)
 void MprisPlayer::publish()
 {
     const QVariantMap values{{"PlaybackStatus", playbackStatus()}, {"Metadata", metadata()},
+                             {"Rate", rate()}, {"MinimumRate", minimumRate()}, {"MaximumRate", maximumRate()},
                              {"Volume", volume()}, {"CanPlay", hasTrack()}, {"CanPause", hasTrack()},
                              {"CanGoNext", canGoNext()}, {"CanGoPrevious", canGoPrevious()}, {"CanSeek", canSeek()}};
     auto signal = QDBusMessage::createSignal(path, "org.freedesktop.DBus.Properties", "PropertiesChanged");

@@ -37,9 +37,9 @@ class MprisPlayer final : public QDBusAbstractAdaptor
     Q_PROPERTY(QVariantMap Metadata READ metadata)
     Q_PROPERTY(qlonglong Position READ position)
     Q_PROPERTY(double Volume READ volume WRITE setVolume)
-    Q_PROPERTY(double Rate READ rate CONSTANT)
-    Q_PROPERTY(double MinimumRate READ rate CONSTANT)
-    Q_PROPERTY(double MaximumRate READ rate CONSTANT)
+    Q_PROPERTY(double Rate READ rate WRITE setRate)
+    Q_PROPERTY(double MinimumRate READ minimumRate)
+    Q_PROPERTY(double MaximumRate READ maximumRate)
     Q_PROPERTY(bool CanControl READ yes CONSTANT)
     Q_PROPERTY(bool CanPlay READ hasTrack)
     Q_PROPERTY(bool CanPause READ hasTrack)
@@ -54,7 +54,10 @@ public:
     qlonglong position() const;
     double volume() const;
     void setVolume(double volume);
-    double rate() const { return 1.0; }
+    double rate() const;
+    double minimumRate() const;
+    double maximumRate() const;
+    void setRate(double value);
     bool yes() const { return true; }
     bool hasTrack() const;
     bool canGoNext() const;
