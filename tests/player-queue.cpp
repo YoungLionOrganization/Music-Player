@@ -1334,8 +1334,42 @@ static bool shuffleHistory(const QTemporaryDir &data)
     player.next();
     if (!check(player.entryId() == middle, "Next missed the surviving visit")) return false;
     player.next();
-    return check(player.entryId() == last && player.paused() && !player.canGoNext(),
-                 "Next stuck on repeated history");
+    if (!check(player.entryId() == last && player.paused() && !player.canGoNext(),
+               "Next stuck on repeated history")) return false;
+
+    player.setVisualizationActive(true);
+    player.setTransitionMode(1);
+    player.setTransitionDuration(800);
+    player.play();
+    const auto progressing = [&] {
+        return player.playing() && player.position() > 100 && player.scopeRms() > 0;
+    };
+    if (!check(waitFor(progressing), "History fixture never decoded")) return false;
+    const auto generation = player.entryGeneration();
+    player.previous();
+    if (!check(player.transitioning(), "Previous did not prepare a handoff")) return false;
+    const bool reversible = player.canGoNext();
+    player.next();
+    if (!check(reversible && !player.transitioning() && player.entryId() == last &&
+               player.entryGeneration() == generation && !player.canGoNext(),
+               "Next failed to reverse pending Previous at shuffle exhaustion")) return false;
+    player.setTransitionMode(0);
+    if (!check(waitFor([&] { return player.position() > 3100; }, 6000), "Clock stalled")) return false;
+    qInfo() << "history before restart" << last << player.position();
+    player.previous();
+    if (!check(waitFor([&] { return progressing() && player.position() < 1500; }) &&
+               player.entryId() == last && player.entryGeneration() == generation,
+               "Late Previous consumed history instead of restarting")) return false;
+    player.previous();
+    if (!check(player.entryId() == middle && waitFor(progressing),
+               "Early Previous missed the previous visit")) return false;
+    player.next();
+    if (!check(player.entryId() == last && waitFor(progressing), "Forward playback stalled")) return false;
+    if (!check(waitFor([&] { return player.playbackState() == Player::PlaybackState::Ended; }, 7500),
+               "Final history entry failed to end")) return false;
+    player.previous();
+    return check(player.entryId() == middle && !player.playRequested() && !player.playing(),
+                 "Previous at natural completion failed to return silently");
 }
 
 static bool shuffleQueue(const QTemporaryDir &data, const QUrl &tone)

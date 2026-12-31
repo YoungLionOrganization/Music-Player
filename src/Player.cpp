@@ -966,7 +966,7 @@ int Player::nextIndex()
     const int current = navigationIndex();
     if (m_queue.isEmpty()) return -1;
     if (m_shuffle) {
-        auto id = m_order.next(pendingId());
+        auto id = nextShuffleId();
         if (!id && m_repeat == 1 && !pendingId()) id = m_order.wrap(m_ids, m_order.current());
         return int(m_ids.indexOf(id));
     }

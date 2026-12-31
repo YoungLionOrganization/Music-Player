@@ -191,7 +191,7 @@ public:
     int queueSize() const { return int(m_queue.size()); }
     quint64 entryId() const { return m_ids.value(m_index); }
     bool canGoNext() const {
-        if (m_shuffle) return m_order.next(pendingId()) || (m_repeat == 1 && !pendingId() && !m_ids.isEmpty());
+        if (m_shuffle) return nextShuffleId() || (m_repeat == 1 && !pendingId() && !m_ids.isEmpty());
         return navigationIndex() + 1 < queueSize() || (!m_queue.isEmpty() && m_repeat == 1);
     }
     bool canGoPrevious() const {
@@ -399,6 +399,10 @@ private:
     int navigationIndex() const { return m_pendingIndex >= 0 && !m_automatic ? m_pendingIndex : m_index; }
     quint64 pendingId() const { return m_automatic ? 0 : m_ids.value(m_pendingIndex); }
     void appendIds();
+    quint64 nextShuffleId() const {
+        // Until a manual Previous commits, Next returns to the outgoing deck.
+        return m_pendingBackward && pendingId() ? entryId() : m_order.next(pendingId());
+    }
     int nextIndex();
     void navigate(int index, bool backward = false);
     // Playing records intent. Focus and decoder progress refine it in playbackState().
