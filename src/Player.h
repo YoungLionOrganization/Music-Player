@@ -235,8 +235,13 @@ public:
     Q_INVOKABLE bool renamePlaylist(const QString &name, const QString &newName);
     Q_INVOKABLE bool removePlaylist(const QString &name);
     Q_INVOKABLE QVariantList playlistTracks(const QString &name) const;
-    Q_INVOKABLE QString createFolderPlaylist(const QString &name, const QUrl &folder, bool recursive);
-    Q_INVOKABLE void createFolderPlaylistAsync(const QString &name, const QUrl &folder, bool recursive);
+    Q_INVOKABLE QString createFolderPlaylist(const QString &name, const QUrl &folder, bool recursive, bool liveLink = false);
+    Q_INVOKABLE void createFolderPlaylistAsync(const QString &name, const QUrl &folder, bool recursive, bool liveLink = false);
+    Q_INVOKABLE bool isFolderLinkedPlaylist(const QString &name) const;
+    Q_INVOKABLE QString playlistLinkedFolder(const QString &name) const;
+    Q_INVOKABLE bool unlinkFolderPlaylist(const QString &name);
+    Q_INVOKABLE void refreshFolderPlaylists();
+    Q_INVOKABLE void refreshFolderPlaylist(const QString &name);
     Q_INVOKABLE QString importPlaylist(const QString &name, const QUrl &file);
     Q_INVOKABLE bool exportPlaylist(const QString &name, const QUrl &file);
     QString watchRoot() const { return m_watchRoot; }
@@ -478,6 +483,17 @@ private:
     QString m_watchRoot;
     QSet<QString> m_changedFolders;
     QTimer m_folderDebounce;
+    QFileSystemWatcher m_playlistFolderWatcher;
+    QTimer m_playlistFolderDebounce;
+    QTimer m_playlistZeroByteRetry;
+    QTimer m_androidFolderTimer;
+    QHash<QString, QStringList> m_watchedPlaylistDirs;
+    QSet<QString> m_dirtyLinkedPlaylists;
+    bool m_playlistFolderScanActive = false;
+    int m_playlistZeroByteRetries = 0;
+    void rebuildPlaylistFolderWatchers();
+    void queueLinkedPlaylistSync(const QString &name);
+    void syncNextLinkedPlaylist();
     bool m_libraryBusy = false;
     std::shared_ptr<LibraryImportControl> m_importControl;
     QTimer m_importProgressTimer;

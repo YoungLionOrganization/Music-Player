@@ -142,6 +142,7 @@ int main(int argc, char **argv)
     }
     app.setOrganizationName(verifyTheme ? "YoungLionThemeTest" : verifyPlaylistUi ? "YoungLionUiTest" : "YoungLion");
     app.setApplicationName(verifyShell ? "ShellTest-" + QFileInfo(testSettings->path()).fileName()
+                         : verifyPlaylistUi ? "UiTest-" + QFileInfo(testSettings->path()).fileName()
                                        : QStringLiteral("YoungLion Music Player"));
     app.setApplicationVersion(QStringLiteral(MUSICPLAYER_RELEASE));
     app.setDesktopFileName("xyz.younglion.musicplayer");
@@ -541,25 +542,58 @@ int main(int argc, char **argv)
         auto *shell = window->findChild<QObject *>("defaultPlayerShell");
         auto *lists = window->findChild<QObject *>("savedPlaylistsList");
         auto *tracks = window->findChild<QObject *>("playlistTracksList");
-        if (!shell || !lists || !tracks)
+        if (!shell || !lists || !tracks) {
+            std::fprintf(stderr, "verifyPlaylistUi missing objects: shell=%d lists=%d tracks=%d\n", !!shell, !!lists, !!tracks);
             return 1;
+        }
         const int originalCount = lists->property("count").toInt();
         const QUrl track = QUrl::fromLocalFile(testSettings->filePath("song.mp3"));
         if (!player.createPlaylist("Visible playlist") ||
-            !player.addToPlaylist("Visible playlist", {track}))
+            !player.addToPlaylist("Visible playlist", {track})) {
+            std::fprintf(stderr, "verifyPlaylistUi setup failed: %s\n", player.error().toUtf8().constData());
             return 1;
+        }
         shell->setProperty("section", 3);
         shell->setProperty("selectedPlaylist", "Visible playlist");
         QTimer::singleShot(150, &app, [&] {
             QVariant geometry;
             const bool geometryOk = QMetaObject::invokeMethod(shell, "verifyPlaylistRowGeometry", Q_RETURN_ARG(QVariant, geometry))
                 && geometry.toBool();
+            auto *dialog = shell->findChild<QObject *>("createPlaylistDialog");
+            bool dialogOk = false;
+            if (dialog && QMetaObject::invokeMethod(dialog, "begin", Q_ARG(QVariant, QVariant(QStringLiteral("folder"))))) {
+                QCoreApplication::processEvents();
+                auto *content = dialog->property("contentItem").value<QObject *>();
+                auto *check = findVisual(content, QStringLiteral("playlistLiveLinkCheck"));
+                auto *toggle = findVisual(content, QStringLiteral("playlistLiveLinkInfoToggle"));
+                auto *infoBox = findVisual(content, QStringLiteral("playlistLiveLinkInfoBox"));
+                if (check && toggle && infoBox
+                    && !check->property("checked").toBool()
+                    && !infoBox->property("visible").toBool()
+                    && QMetaObject::invokeMethod(toggle, "click")) {
+                    QCoreApplication::processEvents();
+                    const bool expanded = infoBox->property("visible").toBool();
+                    if (QMetaObject::invokeMethod(toggle, "click")) {
+                        QCoreApplication::processEvents();
+                        dialogOk = expanded && !infoBox->property("visible").toBool();
+                    }
+                }
+                if (!dialogOk)
+                    std::fprintf(stderr, "dialogOk=false dialog=%d content=%d check=%d toggle=%d infoBox=%d\n",
+                                 !!dialog, !!content, !!check, !!toggle, !!infoBox);
+                QMetaObject::invokeMethod(dialog, "close");
+            } else {
+                std::fprintf(stderr, "dialog missing or begin failed: dialog=%d\n", !!dialog);
+            }
             const bool ok = lists->property("count").toInt() == originalCount + 1
                 && tracks->property("count").toInt() == 1
                 && tracks->property("visible").toBool()
-                && player.queueSize() == 0 && geometryOk;
+                && player.queueSize() == 0 && geometryOk && dialogOk;
             if (!ok)
-                qCritical() << "Saved playlist is not visible independently of the active queue";
+                std::fprintf(stderr, "verifyPlaylistUi failed: lists=%d/%d tracks=%d visible=%d queue=%d geom=%d dialog=%d\n",
+                             lists->property("count").toInt(), originalCount + 1,
+                             tracks->property("count").toInt(), tracks->property("visible").toBool(),
+                             player.queueSize(), geometryOk, dialogOk);
             app.exit(ok ? 0 : 1);
         });
         QTimer::singleShot(5000, &app, [&] { app.exit(1); });

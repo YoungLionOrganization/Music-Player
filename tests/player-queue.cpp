@@ -825,6 +825,106 @@ static bool watchedLibrary(const QTemporaryDir &data)
                  "Watcher failed to coalesce, stop, or isolate the queue");
 }
 
+static bool folderLinkPlaylists(const QTemporaryDir &data)
+{
+    Player player;
+    const auto emptyDir = data.filePath("empty-live");
+    const auto linkedDir = data.filePath("linked-live");
+    const auto linkedSub = linkedDir + "/sub";
+    const auto flatDir = data.filePath("flat-live");
+    const auto flatSub = flatDir + "/sub";
+    const auto snapDir = data.filePath("snapshot");
+    if (!QDir().mkpath(emptyDir) || !QDir().mkpath(linkedSub) || !QDir().mkpath(flatSub) || !QDir().mkpath(snapDir))
+        return false;
+    if (!writeWave(linkedDir + "/one.wav") || !writeWave(flatDir + "/a.wav") || !writeWave(snapDir + "/s1.wav"))
+        return false;
+
+    bool ok = true;
+    // Snapshot rejects empty folders; live link accepts an empty folder.
+    ok &= check(player.createFolderPlaylist("Empty snap", QUrl::fromLocalFile(emptyDir), true, false).isEmpty(),
+                "Snapshot folder playlist unexpectedly allowed empty folder");
+    ok &= check(player.createFolderPlaylist("Empty live", QUrl::fromLocalFile(emptyDir), true, true) == "Empty live",
+                "Live folder playlist rejected empty folder");
+    ok &= check(player.isFolderLinkedPlaylist("Empty live"),
+                "Empty live playlist not marked folder-linked");
+    ok &= check(player.playlistLinkedFolder("Empty live") == QFileInfo(emptyDir).canonicalFilePath(),
+                "Empty live linked folder path mismatch");
+    if (!writeWave(emptyDir + "/arrived.wav")) return false;
+    ok &= check(waitFor([&] { return player.playlistTracks("Empty live").size() == 1; }, 4000),
+                "New file in initially empty live folder was not added");
+
+    // Snapshot ignores later additions.
+    ok &= check(player.createFolderPlaylist("Snap", QUrl::fromLocalFile(snapDir), true, false) == "Snap",
+                "Snapshot folder playlist creation failed");
+    ok &= check(!player.isFolderLinkedPlaylist("Snap"), "Snapshot playlist marked folder-linked");
+    if (!writeWave(snapDir + "/s2.wav")) return false;
+    waitFor([] { return false; }, 750);
+    ok &= check(player.playlistTracks("Snap").size() == 1, "Snapshot playlist reacted to new file");
+
+    // Recursive live link detects root and new subdirectory files, keeps queue synced.
+    ok &= check(player.createFolderPlaylist("Live Rec", QUrl::fromLocalFile(linkedDir), true, true) == "Live Rec",
+                "Recursive live folder playlist creation failed");
+    ok &= check(player.loadPlaylist("Live Rec", false) && player.queueSize() == 1 && player.index() == 0,
+                "Loading live folder playlist failed");
+    const auto activeUrl = player.source();
+    if (!writeWave(linkedDir + "/two.wav")) return false;
+    ok &= check(waitFor([&] {
+        return player.playlistTracks("Live Rec").size() == 2 && player.queueSize() == 2;
+    }, 4000), "New root file did not update live playlist and linked queue group");
+    ok &= check(player.source() == activeUrl && player.index() == 0,
+                "Auto-adding file disturbed active queue selection");
+
+    const auto newSub = linkedDir + "/fresh";
+    if (!QDir().mkpath(newSub) || !writeWave(newSub + "/three.wav")) return false;
+    ok &= check(waitFor([&] {
+        return player.playlistTracks("Live Rec").size() == 3 && player.queueSize() == 3;
+    }, 4000), "New file inside newly created subdirectory was not added");
+
+    // Manual removal from the playlist must NOT be re-added when another file arrives.
+    ok &= check(player.removePlaylistTrack("Live Rec", 0) && player.playlistTracks("Live Rec").size() == 2,
+                "Manual removal from live folder playlist failed");
+    if (!writeWave(linkedDir + "/four.wav")) return false;
+    ok &= check(waitFor([&] { return player.playlistTracks("Live Rec").size() == 3; }, 4000),
+                "New file after manual removal was not added");
+    bool removedStillAbsent = true;
+    const auto oneUrl = QUrl::fromLocalFile(QFileInfo(linkedDir + "/one.wav").canonicalFilePath());
+    for (const auto &row : player.playlistTracks("Live Rec"))
+        if (row.toMap().value("url").toUrl() == oneUrl) removedStillAbsent = false;
+    ok &= check(removedStillAbsent, "Manually removed track was re-added by folder sync");
+
+    // Non-recursive live link ignores subdirectory files.
+    ok &= check(player.createFolderPlaylist("Live Flat", QUrl::fromLocalFile(flatDir), false, true) == "Live Flat",
+                "Non-recursive live folder playlist creation failed");
+    if (!writeWave(flatSub + "/nested.wav")) return false;
+    waitFor([] { return false; }, 750);
+    ok &= check(player.playlistTracks("Live Flat").size() == 1,
+                "Non-recursive live folder playlist included nested file");
+    if (!writeWave(flatDir + "/b.wav")) return false;
+    ok &= check(waitFor([&] { return player.playlistTracks("Live Flat").size() == 2; }, 4000),
+                "Non-recursive live folder playlist missed top-level file");
+
+    // Rename preserves link; unlink retains tracks and stops watching.
+    ok &= check(player.renamePlaylist("Live Flat", "Flat Renamed") && player.isFolderLinkedPlaylist("Flat Renamed"),
+                "Rename lost folder link");
+    ok &= check(player.unlinkFolderPlaylist("Flat Renamed") && !player.isFolderLinkedPlaylist("Flat Renamed"),
+                "Unlink folder failed");
+    if (!writeWave(flatDir + "/c.wav")) return false;
+    waitFor([] { return false; }, 750);
+    ok &= check(player.playlistTracks("Flat Renamed").size() == 2,
+                "Unlinked playlist continued watching folder");
+
+    // Delete removes linked playlist cleanly without deleting audio files.
+    ok &= check(player.removePlaylist("Empty live") && QFileInfo::exists(emptyDir + "/arrived.wav"),
+                "Deleting linked playlist failed or deleted source audio");
+
+    // Verify cold restart detects a file added while the app is closed.
+    player.save();
+    const int reopen = QProcess::execute(QCoreApplication::applicationFilePath(),
+        {"--reopen-folder-link", QCoreApplication::applicationName(), data.path(), "Live Rec", "4", linkedDir + "/five.wav"});
+    ok &= check(reopen == 0, "Cold restart did not detect file added to linked folder");
+    return ok;
+}
+
 static bool lockedTransport(const QUrl &later)
 {
     Player player;
@@ -983,6 +1083,18 @@ int main(int argc, char **argv)
         return decodeLocal(QUrl::fromLocalFile(app.arguments().value(2)),
                            app.arguments().contains("--malformed")) ? 0 : 1;
 
+    if (app.arguments().value(1) == "--reopen-folder-link") {
+        app.setApplicationName(app.arguments().at(2));
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, app.arguments().at(3));
+        const QString name = app.arguments().at(4);
+        const int expected = app.arguments().at(5).toInt();
+        const QString arriving = app.arguments().value(6);
+        if (!arriving.isEmpty() && !writeWave(arriving)) return 1;
+        Player player;
+        return check(waitFor([&] {
+            return player.isFolderLinkedPlaylist(name) && player.playlistTracks(name).size() == expected;
+        }, 4000), "Cold restart did not sync linked folder playlist") ? 0 : 1;
+    }
     if (app.arguments().value(1)=="--reopen-library") {
         app.setApplicationName(app.arguments().at(2));
         const int count=app.arguments().at(3).toInt();
@@ -1022,6 +1134,7 @@ int main(int argc, char **argv)
     if (app.arguments().value(1) == "--tagged") return taggedDetails(data, app.arguments().value(2)) ? 0 : 1;
     if (app.arguments().contains("--details")) return details(data, restored, later) ? 0 : 1;
     if (app.arguments().contains("--watch")) return watchedLibrary(data) ? 0 : 1;
+    if (app.arguments().contains("--folder-link")) return folderLinkPlaylists(data) ? 0 : 1;
     if (app.arguments().contains("--locked")) return lockedTransport(later) ? 0 : 1;
     if (app.arguments().contains("--shuffle")) return shuffleQueue(restored) ? 0 : 1;
     if (app.arguments().contains("--deadline")) return playbackDeadline(restored) ? 0 : 1;

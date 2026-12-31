@@ -155,6 +155,10 @@ if(BUILD_TESTING AND NOT ANDROID AND NOT IOS)
     add_test(NAME player-shuffle COMMAND PlayerQueueTest --shuffle)
     add_test(NAME player-locked COMMAND PlayerQueueTest --locked)
     add_test(NAME player-watch COMMAND PlayerQueueTest --watch)
+    add_test(NAME player-folder-link COMMAND PlayerQueueTest --folder-link)
+    set_tests_properties(player-folder-link PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_FORCE_STDERR_LOGGING=1"
+        TIMEOUT 60)
     add_test(NAME player-lazy-library COMMAND PlayerQueueTest --measure-library 10000)
     add_test(NAME player-details COMMAND PlayerQueueTest --details)
     target_sources(MusicPlayerApp PRIVATE tests/shell-session.cpp)

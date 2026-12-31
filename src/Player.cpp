@@ -38,6 +38,7 @@
 #include <QStandardPaths>
 #include <QTimer>
 #include <QUuid>
+#include <QPointer>
 
 #include <cmath>
 #ifdef Q_OS_ANDROID
@@ -53,6 +54,8 @@ Q_LOGGING_CATEGORY(playbackLog, "younglion.playback", QtWarningMsg)
 
 namespace {
 #ifdef Q_OS_ANDROID
+QMutex folderObserverMutex;
+QPointer<Player> s_folderObserverPlayer;
 QMutex documentNamesMutex;
 QCache<QString, QString> documentNames(50000);
 QCache<QString, QString> documentIdentities(50000);
@@ -259,6 +262,78 @@ QList<QUrl> folderTracks(const QUrl &folder, bool recursive, LibraryImportContro
     });
     return tracks;
 }
+
+QUrl canonicalFolderUrl(const QUrl &folder)
+{
+    if (folder.isLocalFile()) {
+        const QString canonical = QFileInfo(folder.toLocalFile()).canonicalFilePath();
+        return canonical.isEmpty() ? QUrl() : QUrl::fromLocalFile(canonical);
+    }
+#ifdef Q_OS_ANDROID
+    if (folder.scheme() == "content" && folder.isValid() && !folder.authority().isEmpty()) {
+        persistDocument(folder);
+        return folder;
+    }
+#endif
+    return {};
+}
+
+struct LinkedFolderScanResult {
+    QList<QUrl> tracks;
+    QSet<QString> directories;
+    bool sawZeroByte = false;
+};
+
+LinkedFolderScanResult scanLinkedFolder(const QUrl &folder, bool recursive)
+{
+    LinkedFolderScanResult result;
+#ifdef Q_OS_ANDROID
+    if (folder.scheme() == "content") {
+        result.tracks = androidFolderTracks(folder, recursive, nullptr);
+        return result;
+    }
+#endif
+    if (!folder.isLocalFile())
+        return result;
+    const QString root = QFileInfo(folder.toLocalFile()).canonicalFilePath();
+    if (root.isEmpty() || !QFileInfo(root).isDir())
+        return result;
+    result.directories.insert(root);
+    const QSet<QString> extensions{"mp3", "flac", "ogg", "oga", "opus", "wav", "wave",
+                                   "m4a", "aac", "wma", "aiff", "aif", "alac", "mka", "ac3", "ape", "wv"};
+    QSet<QString> seen;
+    auto filters = QDir::Files | QDir::Readable | QDir::NoSymLinks;
+    if (recursive) filters |= QDir::Dirs | QDir::NoDotAndDotDot;
+    QDirIterator it(root, filters,
+                    recursive ? QDirIterator::Subdirectories : QDirIterator::NoIteratorFlags);
+    while (it.hasNext()) {
+        const QFileInfo info(it.next());
+        if (info.isDir()) {
+            if (recursive && result.directories.size() < 256) {
+                const QString canonicalDir = info.canonicalFilePath();
+                if (!canonicalDir.isEmpty()) result.directories.insert(canonicalDir);
+            }
+            continue;
+        }
+        if (!extensions.contains(info.suffix().toLower()))
+            continue;
+        if (info.size() == 0) {
+            result.sawZeroByte = true;
+            continue;
+        }
+        const QString path = info.canonicalFilePath();
+        if (path.isEmpty() || seen.contains(path))
+            continue;
+        seen.insert(path);
+        result.tracks.append(QUrl::fromLocalFile(path));
+    }
+    std::sort(result.tracks.begin(), result.tracks.end(), [](const QUrl &a, const QUrl &b) {
+        const QString left = a.toLocalFile(), right = b.toLocalFile();
+        const int order = QString::compare(left, right, Qt::CaseInsensitive);
+        return order == 0 ? left < right : order < 0;
+    });
+    return result;
+}
 }
 
 #ifdef Q_OS_ANDROID
@@ -269,6 +344,18 @@ Java_xyz_younglion_musicplayer_AudioDocuments_reportScanProgress(JNIEnv *, jclas
     if (!control) return JNI_TRUE;
     control->found.store(found);
     return control->cancelled() ? JNI_FALSE : JNI_TRUE;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_xyz_younglion_musicplayer_AudioDocuments_folderContentsChanged(JNIEnv *, jclass)
+{
+    QPointer<Player> target;
+    {
+        QMutexLocker lock(&folderObserverMutex);
+        target = s_folderObserverPlayer;
+    }
+    if (target)
+        QMetaObject::invokeMethod(target, "refreshFolderPlaylists", Qt::QueuedConnection);
 }
 #endif
 
@@ -331,7 +418,15 @@ Player::Player(QObject *parent)
             if (state == Qt::ApplicationActive) {
                 // Some platforms suspend device notifications in background.
                 syncSystemAudioOutput();
+                refreshFolderPlaylists();
+#ifdef Q_OS_ANDROID
+                bool hasContent = false;
+                for (const auto &link : m_playlistStore.folderLinks())
+                    if (link.folder.scheme() == "content") { hasContent = true; break; }
+                if (hasContent && !m_androidFolderTimer.isActive()) m_androidFolderTimer.start();
+#endif
             } else {
+                m_androidFolderTimer.stop();
                 if (state == Qt::ApplicationSuspended) closeTrackDetails();
                 save();
                 m_settings.sync();
@@ -437,10 +532,53 @@ Player::Player(QObject *parent)
     const auto watched = m_settings.value("library/watchRoot").toString();
     if (!watched.isEmpty() && m_libraryDb.isOpen() && QFileInfo(watched).canonicalFilePath() == watched)
         watchFolder(QUrl::fromLocalFile(watched));
+
+    m_playlistFolderDebounce.setSingleShot(true);
+    m_playlistFolderDebounce.setInterval(350);
+    connect(&m_playlistFolderDebounce, &QTimer::timeout, this, &Player::syncNextLinkedPlaylist);
+    m_playlistZeroByteRetry.setSingleShot(true);
+    m_playlistZeroByteRetry.setInterval(1500);
+    connect(&m_playlistZeroByteRetry, &QTimer::timeout, this, &Player::syncNextLinkedPlaylist);
+    m_androidFolderTimer.setInterval(15000);
+    connect(&m_androidFolderTimer, &QTimer::timeout, this, &Player::refreshFolderPlaylists);
+    connect(&m_playlistFolderWatcher, &QFileSystemWatcher::directoryChanged, this, [this](const QString &path) {
+        m_playlistZeroByteRetries = 0;
+        const auto direct = m_watchedPlaylistDirs.value(path);
+        for (const auto &name : direct)
+            queueLinkedPlaylistSync(name);
+        const QString cleanPath = QDir::cleanPath(path);
+        for (const auto &link : m_playlistStore.folderLinks()) {
+            if (!link.recursive || !link.folder.isLocalFile()) continue;
+            const QString root = QDir::cleanPath(link.folder.toLocalFile());
+            if (!root.isEmpty() && (cleanPath == root || cleanPath.startsWith(root + '/')))
+                queueLinkedPlaylistSync(link.playlist);
+        }
+    });
+#ifdef Q_OS_ANDROID
+    {
+        QMutexLocker lock(&folderObserverMutex);
+        s_folderObserverPlayer = this;
+    }
+#endif
+    rebuildPlaylistFolderWatchers();
+    QTimer::singleShot(0, this, &Player::refreshFolderPlaylists);
 }
 
 Player::~Player()
 {
+#ifdef Q_OS_ANDROID
+    {
+        QMutexLocker lock(&folderObserverMutex);
+        if (s_folderObserverPlayer == this) s_folderObserverPlayer.clear();
+    }
+    const auto context = QNativeInterface::QAndroidApplication::context();
+    if (context.isValid())
+        QJniObject::callStaticMethod<void>("xyz/younglion/musicplayer/AudioDocuments",
+            "clearFolderWatchers", "(Landroid/content/Context;)V", context.object());
+#endif
+    m_playlistFolderDebounce.stop();
+    m_playlistZeroByteRetry.stop();
+    m_androidFolderTimer.stop();
     if (m_mp3Probe) m_mp3Probe->cancel();
     if (m_importControl) m_importControl->cancel();
     m_transitionTimer.stop();
@@ -1641,7 +1779,7 @@ QStringList Player::playlists() const
 QVariantList Player::playlistSummaries() const
 {
     auto summaries = m_playlistStore.summaries();
-    summaries.prepend(QVariantMap{{"name",m_resonancePlaylistName},{"count",resonancePlaylistCount()},{"smart",true}});
+    summaries.prepend(QVariantMap{{"name",m_resonancePlaylistName},{"count",resonancePlaylistCount()},{"smart",true},{"folderLinked",false}});
     return summaries;
 }
 
@@ -1875,6 +2013,8 @@ bool Player::renamePlaylist(const QString &name, const QString &newName)
         if (group.playlist == name) { group.playlist = title; linked = true; }
     }
     if (linked) { emit queueChanged(); save(); }
+    if (m_dirtyLinkedPlaylists.remove(name)) m_dirtyLinkedPlaylists.insert(title);
+    rebuildPlaylistFolderWatchers();
     return playlistEdited(title);
 }
 
@@ -1883,10 +2023,12 @@ bool Player::removePlaylist(const QString &name)
     if (isSmartPlaylist(name)) return playlistError(tr("This automatic playlist is read-only."));
     if (!m_playlistStore.remove(name))
         return playlistError(tr("Select an existing playlist."));
+    m_dirtyLinkedPlaylists.remove(name);
+    rebuildPlaylistFolderWatchers();
     return playlistEdited(name);
 }
 
-QString Player::createFolderPlaylist(const QString &name, const QUrl &folder, bool recursive)
+QString Player::createFolderPlaylist(const QString &name, const QUrl &folder, bool recursive, bool liveLink)
 {
     if (!accessibleFolder(folder)) {
         playlistError(tr("Select an accessible local music folder."));
@@ -1897,10 +2039,21 @@ QString Player::createFolderPlaylist(const QString &name, const QUrl &folder, bo
         title = folderTitle(folder);
     if (title.isEmpty())
         title = tr("Music folder");
-    return storePlaylist(title, folderTracks(folder, recursive), false) ? title : QString();
+    const auto tracks = folderTracks(folder, recursive);
+    if (!storePlaylist(title, tracks, false, liveLink))
+        return {};
+    if (liveLink) {
+        const auto canonical = canonicalFolderUrl(folder);
+        if (canonical.isValid()) {
+            m_playlistStore.setFolderLink(title, canonical, recursive, tracks);
+            rebuildPlaylistFolderWatchers();
+            emit playlistsChanged();
+        }
+    }
+    return title;
 }
 
-void Player::createFolderPlaylistAsync(const QString &name, const QUrl &folder, bool recursive)
+void Player::createFolderPlaylistAsync(const QString &name, const QUrl &folder, bool recursive, bool liveLink)
 {
     if (m_playlistBusy)
         return;
@@ -1924,11 +2077,19 @@ void Player::createFolderPlaylistAsync(const QString &name, const QUrl &folder, 
     emit playlistBusyChanged();
     auto promise = std::make_shared<QPromise<QList<QUrl>>>();
     auto *watcher = new QFutureWatcher<QList<QUrl>>(this);
-    connect(watcher, &QFutureWatcher<QList<QUrl>>::finished, this, [this, watcher, title] {
+    connect(watcher, &QFutureWatcher<QList<QUrl>>::finished, this, [this, watcher, title, folder, recursive, liveLink] {
         const auto future = watcher->future();
         const auto tracks = future.resultCount() > 0 ? future.result() : QList<QUrl>();
         watcher->deleteLater();
-        const bool saved = storePlaylist(title, tracks, false);
+        const bool saved = storePlaylist(title, tracks, false, liveLink);
+        if (saved && liveLink) {
+            const auto canonical = canonicalFolderUrl(folder);
+            if (canonical.isValid()) {
+                m_playlistStore.setFolderLink(title, canonical, recursive, tracks);
+                rebuildPlaylistFolderWatchers();
+                emit playlistsChanged();
+            }
+        }
         m_playlistBusy = false;
         emit playlistBusyChanged();
         emit folderPlaylistCreated(saved ? title : QString());
@@ -1939,6 +2100,150 @@ void Player::createFolderPlaylistAsync(const QString &name, const QUrl &folder, 
     // playback queue are touched exclusively by the application thread.
     QThreadPool::globalInstance()->start([promise, folder, recursive] {
         promise->addResult(folderTracks(folder, recursive));
+        promise->finish();
+    });
+}
+
+bool Player::isFolderLinkedPlaylist(const QString &name) const
+{
+    return !name.isEmpty() && !isSmartPlaylist(name) && m_playlistStore.hasFolderLink(name);
+}
+
+QString Player::playlistLinkedFolder(const QString &name) const
+{
+    if (name.isEmpty() || isSmartPlaylist(name)) return {};
+    const auto link = m_playlistStore.folderLink(name);
+    if (!link.folder.isValid()) return {};
+    return link.folder.isLocalFile() ? link.folder.toLocalFile() : link.folder.toDisplayString();
+}
+
+bool Player::unlinkFolderPlaylist(const QString &name)
+{
+    if (isSmartPlaylist(name)) return playlistError(tr("This automatic playlist is read-only."));
+    if (!m_playlistStore.clearFolderLink(name)) return false;
+    m_dirtyLinkedPlaylists.remove(name);
+    rebuildPlaylistFolderWatchers();
+    emit playlistsChanged();
+    emit stateChanged();
+    return true;
+}
+
+void Player::refreshFolderPlaylists()
+{
+    for (const auto &link : m_playlistStore.folderLinks())
+        queueLinkedPlaylistSync(link.playlist);
+}
+
+void Player::refreshFolderPlaylist(const QString &name)
+{
+    if (!isFolderLinkedPlaylist(name)) return;
+    m_playlistZeroByteRetries = 0;
+    queueLinkedPlaylistSync(name);
+}
+
+void Player::rebuildPlaylistFolderWatchers()
+{
+    const auto existing = m_playlistFolderWatcher.directories();
+    if (!existing.isEmpty()) m_playlistFolderWatcher.removePaths(existing);
+    m_watchedPlaylistDirs.clear();
+
+    constexpr int maxWatches = 256;
+    QSet<QString> registered;
+    QJsonArray contentUrls;
+    for (const auto &link : m_playlistStore.folderLinks()) {
+        if (link.folder.isLocalFile()) {
+            const QString root = QFileInfo(link.folder.toLocalFile()).canonicalFilePath();
+            if (root.isEmpty() || !QFileInfo(root).isDir() || !QFileInfo(root).isReadable()) continue;
+            QStringList dirs{root};
+            if (link.recursive) {
+                QDirIterator it(root, QDir::Dirs | QDir::Readable | QDir::NoDotAndDotDot | QDir::NoSymLinks,
+                                QDirIterator::Subdirectories);
+                while (it.hasNext() && registered.size() + dirs.size() < maxWatches) {
+                    const QString sub = QFileInfo(it.next()).canonicalFilePath();
+                    if (!sub.isEmpty()) dirs.append(sub);
+                }
+            }
+            for (const auto &dir : dirs) {
+                auto &owners = m_watchedPlaylistDirs[dir];
+                if (!owners.contains(link.playlist)) owners.append(link.playlist);
+                if (!registered.contains(dir) && registered.size() < maxWatches && m_playlistFolderWatcher.addPath(dir))
+                    registered.insert(dir);
+            }
+        } else if (link.folder.scheme() == "content") {
+            contentUrls.append(link.folder.toString(QUrl::FullyEncoded));
+        }
+    }
+#ifdef Q_OS_ANDROID
+    const auto context = QNativeInterface::QAndroidApplication::context();
+    if (context.isValid()) {
+        const auto json = QString::fromUtf8(QJsonDocument(contentUrls).toJson(QJsonDocument::Compact));
+        QJniObject::callStaticMethod<void>("xyz/younglion/musicplayer/AudioDocuments",
+            "watchFolders", "(Landroid/content/Context;Ljava/lang/String;)V",
+            context.object(), QJniObject::fromString(json).object<jstring>());
+    }
+    const auto *gui = qobject_cast<QGuiApplication *>(QCoreApplication::instance());
+    const bool active = !gui || gui->applicationState() == Qt::ApplicationActive;
+    if (!contentUrls.isEmpty() && active) {
+        if (!m_androidFolderTimer.isActive()) m_androidFolderTimer.start();
+    } else {
+        m_androidFolderTimer.stop();
+    }
+#endif
+}
+
+void Player::queueLinkedPlaylistSync(const QString &name)
+{
+    if (name.isEmpty() || !m_playlistStore.hasFolderLink(name)) return;
+    m_dirtyLinkedPlaylists.insert(name);
+    if (!m_playlistFolderScanActive && !m_playlistFolderDebounce.isActive())
+        m_playlistFolderDebounce.start();
+}
+
+void Player::syncNextLinkedPlaylist()
+{
+    if (m_playlistFolderScanActive || m_dirtyLinkedPlaylists.isEmpty()) return;
+    const QString name = *m_dirtyLinkedPlaylists.cbegin();
+    m_dirtyLinkedPlaylists.remove(name);
+    const auto link = m_playlistStore.folderLink(name);
+    if (!link.folder.isValid() || !accessibleFolder(link.folder)) {
+        if (!m_dirtyLinkedPlaylists.isEmpty()) m_playlistFolderDebounce.start();
+        return;
+    }
+    m_playlistFolderScanActive = true;
+    auto promise = std::make_shared<QPromise<LinkedFolderScanResult>>();
+    auto *watcher = new QFutureWatcher<LinkedFolderScanResult>(this);
+    connect(watcher, &QFutureWatcher<LinkedFolderScanResult>::finished, this, [this, watcher, name, link] {
+        const auto future = watcher->future();
+        const auto result = future.resultCount() > 0 ? future.result() : LinkedFolderScanResult{};
+        watcher->deleteLater();
+        m_playlistFolderScanActive = false;
+        const auto current = m_playlistStore.folderLink(name);
+        if (current.folder.isValid() && current.folder == link.folder && current.recursive == link.recursive) {
+            constexpr int maxWatches = 256;
+            const auto watchedNow = m_playlistFolderWatcher.directories();
+            QSet<QString> watchedSet(watchedNow.cbegin(), watchedNow.cend());
+            for (const auto &dir : result.directories) {
+                auto &owners = m_watchedPlaylistDirs[dir];
+                if (!owners.contains(name)) owners.append(name);
+                if (!watchedSet.contains(dir) && watchedSet.size() < maxWatches && m_playlistFolderWatcher.addPath(dir))
+                    watchedSet.insert(dir);
+            }
+            int added = 0;
+            if (m_playlistStore.syncFolderLink(name, result.tracks, labelFor, added) && added > 0)
+                playlistEdited(name);
+            if (result.sawZeroByte && m_playlistZeroByteRetries < 3) {
+                ++m_playlistZeroByteRetries;
+                m_dirtyLinkedPlaylists.insert(name);
+                m_playlistZeroByteRetry.start();
+                return;
+            }
+        }
+        if (!m_dirtyLinkedPlaylists.isEmpty()) m_playlistFolderDebounce.start();
+    });
+    promise->start();
+    watcher->setFuture(promise->future());
+    QThreadPool::globalInstance()->start([promise, link] {
+        promise->addResult(scanLinkedFolder(link.folder, link.recursive));
         promise->finish();
     });
 }

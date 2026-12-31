@@ -6,6 +6,7 @@
 #include <QVariantList>
 #include <QUrl>
 #include <QUuid>
+#include <QSet>
 #include <functional>
 
 // Dedicated connection: playlist edits never wait for library import transactions.
@@ -34,6 +35,8 @@ public:
             !q.exec("CREATE INDEX IF NOT EXISTS link_summary_url ON link_summaries(url)") ||
             !q.exec("CREATE INDEX IF NOT EXISTS link_assets_url ON link_assets(url)") ||
             !q.exec("CREATE TABLE IF NOT EXISTS link_mirrors(playlist INTEGER PRIMARY KEY REFERENCES playlists(id) ON DELETE CASCADE)") ||
+            !q.exec("CREATE TABLE IF NOT EXISTS folder_links(playlist_id INTEGER PRIMARY KEY REFERENCES playlists(id) ON DELETE CASCADE, folder_url TEXT NOT NULL, recursive INTEGER NOT NULL DEFAULT 1)") ||
+            !q.exec("CREATE TABLE IF NOT EXISTS folder_link_seen(playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE, url TEXT NOT NULL, PRIMARY KEY(playlist_id, url))") ||
             !q.exec("CREATE TABLE IF NOT EXISTS playlist_meta(key TEXT PRIMARY KEY)")) return false;
         if (!q.exec("SELECT key FROM playlist_meta WHERE key='qsettings-v1'")) return false;
         if (q.next()) { ready = true; return true; }
@@ -57,13 +60,33 @@ public:
         ready = true;
         return true;
     }
+    struct FolderLink {
+        QString playlist;
+        QUrl folder;
+        bool recursive = true;
+    };
     bool available() const { return ready; }
     QVariantList summaries() const {
         QVariantList result;
         if (!ready) return result;
         QSqlQuery q(db);
-        if (q.exec("SELECT name, track_count, m.playlist IS NOT NULL FROM playlists p LEFT JOIN link_mirrors m ON m.playlist=p.id ORDER BY name COLLATE BINARY"))
-            while (q.next()) result.append(QVariantMap{{"name", q.value(0)}, {"count", q.value(1)}, {"mirror",q.value(2).toBool()}});
+        if (q.exec("SELECT p.name, p.track_count, m.playlist IS NOT NULL, f.folder_url, f.recursive "
+                   "FROM playlists p "
+                   "LEFT JOIN link_mirrors m ON m.playlist=p.id "
+                   "LEFT JOIN folder_links f ON f.playlist_id=p.id "
+                   "ORDER BY p.name COLLATE BINARY")) {
+            while (q.next()) {
+                const QString folderUrl = q.value(3).toString();
+                result.append(QVariantMap{
+                    {"name", q.value(0)},
+                    {"count", q.value(1)},
+                    {"mirror", q.value(2).toBool()},
+                    {"folderLinked", !folderUrl.isEmpty()},
+                    {"folderUrl", folderUrl},
+                    {"folderRecursive", folderUrl.isEmpty() ? false : q.value(4).toInt() != 0}
+                });
+            }
+        }
         return result;
     }
     QStringList names(bool editableOnly=false) const {
@@ -174,6 +197,116 @@ public:
         if (!ready || mirror(name)) return false;
         QSqlQuery q(db);
         return run(q,"DELETE FROM playlists WHERE name=?", {name}) && q.numRowsAffected()==1;
+    }
+    bool setFolderLink(const QString &name, const QUrl &folder, bool recursive, const QList<QUrl> &initialSeen) {
+        if (!ready || mirror(name) || !folder.isValid() || folder.isEmpty() || !db.transaction()) return false;
+        const auto id = idFor(name);
+        if (id < 0) return rollback();
+        QSqlQuery q(db);
+        if (!run(q, "INSERT OR REPLACE INTO folder_links(playlist_id, folder_url, recursive) VALUES(?,?,?)",
+                 {id, folder.toString(QUrl::FullyEncoded), recursive ? 1 : 0}) ||
+            !run(q, "DELETE FROM folder_link_seen WHERE playlist_id=?", {id})) return rollback();
+        if (!q.prepare("INSERT OR IGNORE INTO folder_link_seen(playlist_id, url) VALUES(?,?)")) return rollback();
+        for (const auto &url : initialSeen) {
+            q.bindValue(0, id);
+            q.bindValue(1, url.toString(QUrl::FullyEncoded));
+            if (!q.exec()) return rollback();
+        }
+        q.finish();
+        return commit();
+    }
+    bool clearFolderLink(const QString &name) {
+        if (!ready || mirror(name) || !db.transaction()) return false;
+        const auto id = idFor(name);
+        if (id < 0) return rollback();
+        QSqlQuery q(db);
+        if (!run(q, "DELETE FROM folder_link_seen WHERE playlist_id=?", {id}) ||
+            !run(q, "DELETE FROM folder_links WHERE playlist_id=?", {id})) return rollback();
+        const bool removed = q.numRowsAffected() > 0;
+        q.finish();
+        return commit() && removed;
+    }
+    bool hasFolderLink(const QString &name) const {
+        if (!ready) return false;
+        QSqlQuery q(db);
+        return run(q, "SELECT 1 FROM folder_links f JOIN playlists p ON p.id=f.playlist_id WHERE p.name=?", {name}) && q.next();
+    }
+    FolderLink folderLink(const QString &name) const {
+        FolderLink result;
+        if (!ready) return result;
+        QSqlQuery q(db);
+        if (run(q, "SELECT p.name, f.folder_url, f.recursive FROM folder_links f JOIN playlists p ON p.id=f.playlist_id WHERE p.name=?", {name}) && q.next()) {
+            result.playlist = q.value(0).toString();
+            result.folder = QUrl(q.value(1).toString(), QUrl::StrictMode);
+            result.recursive = q.value(2).toInt() != 0;
+        }
+        return result;
+    }
+    QList<FolderLink> folderLinks() const {
+        QList<FolderLink> result;
+        if (!ready) return result;
+        QSqlQuery q(db);
+        if (q.exec("SELECT p.name, f.folder_url, f.recursive FROM folder_links f JOIN playlists p ON p.id=f.playlist_id ORDER BY p.name COLLATE BINARY")) {
+            while (q.next()) {
+                result.append(FolderLink{
+                    q.value(0).toString(),
+                    QUrl(q.value(1).toString(), QUrl::StrictMode),
+                    q.value(2).toInt() != 0
+                });
+            }
+        }
+        return result;
+    }
+    bool syncFolderLink(const QString &name, const QList<QUrl> &scannedUrls, const Label &label, int &addedCount) {
+        addedCount = 0;
+        if (!ready || mirror(name) || !db.transaction()) return false;
+        const auto id = idFor(name);
+        if (id < 0) return rollback();
+        QSqlQuery q(db);
+        if (!run(q, "SELECT 1 FROM folder_links WHERE playlist_id=?", {id}) || !q.next()) return rollback();
+        q.finish();
+        QSet<QString> seen;
+        if (!run(q, "SELECT url FROM folder_link_seen WHERE playlist_id=?", {id})) return rollback();
+        while (q.next()) seen.insert(q.value(0).toString());
+        q.finish();
+        QSet<QString> existing;
+        if (!run(q, "SELECT url FROM playlist_tracks WHERE playlist_id=?", {id})) return rollback();
+        while (q.next()) existing.insert(q.value(0).toString());
+        q.finish();
+        QSet<QString> currentScanned;
+        QList<QUrl> toAdd;
+        for (const auto &url : scannedUrls) {
+            const auto key = url.toString(QUrl::FullyEncoded);
+            currentScanned.insert(key);
+            if (!seen.contains(key) && !existing.contains(key)) {
+                toAdd.append(url);
+                existing.insert(key);
+            }
+        }
+        // Prune removed files from folder_link_seen so re-adding the same file later is detected,
+        // without ever deleting tracks from playlist_tracks.
+        if (!q.prepare("DELETE FROM folder_link_seen WHERE playlist_id=? AND url=?")) return rollback();
+        for (const auto &oldKey : seen) {
+            if (currentScanned.contains(oldKey)) continue;
+            q.bindValue(0, id);
+            q.bindValue(1, oldKey);
+            if (!q.exec()) return rollback();
+        }
+        q.finish();
+        if (!q.prepare("INSERT OR IGNORE INTO folder_link_seen(playlist_id, url) VALUES(?,?)")) return rollback();
+        for (const auto &key : currentScanned) {
+            if (seen.contains(key)) continue;
+            q.bindValue(0, id);
+            q.bindValue(1, key);
+            if (!q.exec()) return rollback();
+        }
+        q.finish();
+        if (!toAdd.isEmpty()) {
+            const int count = countFor(id);
+            if (count < 0 || !appendRows(id, count, toAdd, label)) return rollback();
+            addedCount = int(toAdd.size());
+        }
+        return commit();
     }
 private:
     static bool run(QSqlQuery &q, const QString &sql, const QVariantList &values) {

@@ -5,15 +5,20 @@ import android.content.ContentUris;
 import android.os.Build;
 import android.provider.MediaStore;
 import android.content.Intent;
+import android.database.ContentObserver;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.DocumentsContract;
 import android.provider.DocumentsContract.Document;
 import android.util.Log;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
 /** Enumerate a user-selected SAF tree with one projected query per directory. */
@@ -171,6 +176,67 @@ public final class AudioDocuments {
         } catch (Exception error) {
             Log.w("YoungLionMusicPlayer", "Unable to enumerate selected audio folder", error);
             return null;
+        }
+    }
+
+    private static native void folderContentsChanged();
+    private static final List<ContentObserver> folderObservers = new ArrayList<>();
+
+    public static synchronized void clearFolderWatchers(Context context) {
+        if (context == null) {
+            folderObservers.clear();
+            return;
+        }
+        for (ContentObserver observer : folderObservers) {
+            try {
+                context.getContentResolver().unregisterContentObserver(observer);
+            } catch (RuntimeException ignored) {
+            }
+        }
+        folderObservers.clear();
+    }
+
+    public static synchronized void watchFolders(Context context, String jsonUrls) {
+        clearFolderWatchers(context);
+        if (context == null || jsonUrls == null || jsonUrls.isEmpty()) return;
+        try {
+            JSONArray urls = new JSONArray(jsonUrls);
+            if (urls.length() == 0) return;
+            final Handler handler = new Handler(Looper.getMainLooper());
+            final ContentObserver observer = new ContentObserver(handler) {
+                @Override
+                public void onChange(boolean selfChange) {
+                    folderContentsChanged();
+                }
+                @Override
+                public void onChange(boolean selfChange, Uri uri) {
+                    folderContentsChanged();
+                }
+            };
+            boolean registered = false;
+            try {
+                context.getContentResolver().registerContentObserver(
+                    MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, true, observer);
+                registered = true;
+            } catch (RuntimeException ignored) {
+            }
+            for (int i = 0; i < urls.length(); ++i) {
+                try {
+                    Uri selected = Uri.parse(urls.getString(i));
+                    if (!DocumentsContract.isTreeUri(selected)) continue;
+                    String treeId = DocumentsContract.getTreeDocumentId(selected);
+                    Uri tree = DocumentsContract.buildTreeDocumentUri(selected.getAuthority(), treeId);
+                    String root = DocumentsContract.isDocumentUri(context, selected)
+                        ? DocumentsContract.getDocumentId(selected) : treeId;
+                    Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, root);
+                    context.getContentResolver().registerContentObserver(children, true, observer);
+                    registered = true;
+                } catch (RuntimeException ignored) {
+                }
+            }
+            if (registered) folderObservers.add(observer);
+        } catch (Exception error) {
+            Log.w("YoungLionMusicPlayer", "Unable to register folder observers", error);
         }
     }
 }

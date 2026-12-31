@@ -130,6 +130,12 @@ Item {
     readonly property bool showingQueue: section === 1 && !settingsOpen
     readonly property bool showingPlaylists: section === 3 && !settingsOpen
     property string selectedPlaylist: ""
+    readonly property bool selectedPlaylistFolderLinked: {
+        const name = shell.selectedPlaylist
+        if (!name.length) return false
+        const item = shell.player.playlistSummaries.find(p => p.name === name)
+        return !!item && item.folderLinked === true
+    }
     readonly property color currentThemeAccent: Constants.accent
     onSelectedPlaylistChanged: player.selectPlaylistModel(selectedPlaylist)
     function verifyPlaylistRowGeometry() {
@@ -776,14 +782,20 @@ Item {
     }
     ThemeDialog {
         id: createPlaylistDialog
+        objectName: "createPlaylistDialog"
         property string mode: "empty"
+        property bool liveLinkInfoOpen: false
         anchors.centerIn: parent
         width: Math.min(parent.width - 24, 400)
+        contentWidth: Math.max(1, width - leftPadding - rightPadding)
         title: mode === "folder" ? qsTr("Playlist from folder") : mode === "import" ? qsTr("Import playlist") : qsTr("New playlist")
         standardButtons: Dialog.Ok | Dialog.Cancel
         function begin(nextMode) {
             mode = nextMode
             newPlaylistName.clear()
+            playlistRecursive.checked = true
+            playlistLiveLink.checked = false
+            liveLinkInfoOpen = false
             open()
         }
         onOpened: newPlaylistName.forceActiveFocus()
@@ -801,12 +813,52 @@ Item {
                 text: qsTr("Include subfolders")
                 checked: true
             }
+            CheckBox {
+                id: playlistLiveLink
+                objectName: "playlistLiveLinkCheck"
+                visible: createPlaylistDialog.mode === "folder"
+                text: qsTr("Keep linked with folder")
+                checked: false
+            }
+            ToolButton {
+                id: liveLinkInfoToggle
+                objectName: "playlistLiveLinkInfoToggle"
+                visible: createPlaylistDialog.mode === "folder"
+                flat: true
+                Layout.alignment: Qt.AlignLeft
+                icon.source: shell.artwork("info")
+                icon.width: 16
+                icon.height: 16
+                icon.color: Constants.accent
+                text: createPlaylistDialog.liveLinkInfoOpen ? qsTr("Hide details") : qsTr("What does this do?")
+                onClicked: createPlaylistDialog.liveLinkInfoOpen = !createPlaylistDialog.liveLinkInfoOpen
+            }
+            Rectangle {
+                id: liveLinkInfoBox
+                objectName: "playlistLiveLinkInfoBox"
+                visible: createPlaylistDialog.mode === "folder" && createPlaylistDialog.liveLinkInfoOpen
+                Layout.fillWidth: true
+                implicitHeight: liveLinkInfoLabel.implicitHeight + 16
+                radius: 8
+                color: Constants.surfaceSunken
+                border.color: Constants.borderSubtle
+                Label {
+                    id: liveLinkInfoLabel
+                    anchors.fill: parent
+                    anchors.margins: 8
+                    wrapMode: Text.WordWrap
+                    color: Constants.textSecondary
+                    font.pixelSize: 13
+                    text: qsTr("New audio files added to this folder are detected automatically and added to the playlist without adding them manually. Existing tracks and files are never deleted.")
+                }
+            }
         }
         onAccepted: {
             const name = newPlaylistName.text.trim()
             if (mode === "folder") {
                 folderPlaylistDialog.pendingName = name
                 folderPlaylistDialog.recursive = playlistRecursive.checked
+                folderPlaylistDialog.liveLink = playlistLiveLink.checked
                 folderPlaylistDialog.open()
             } else if (mode === "import") {
                 importPlaylistDialog.pendingName = name
@@ -821,8 +873,9 @@ Item {
         id: folderPlaylistDialog
         property string pendingName
         property bool recursive: true
+        property bool liveLink: false
         title: qsTr("Choose a music folder")
-        onAccepted: shell.player.createFolderPlaylistAsync(pendingName, selectedFolder, recursive)
+        onAccepted: shell.player.createFolderPlaylistAsync(pendingName, selectedFolder, recursive, liveLink)
     }
     FileDialog {
         id: importPlaylistDialog
@@ -1923,7 +1976,14 @@ Item {
                                                     Layout.fillWidth: true
                                                     spacing: 2
                                                     Label { Layout.fillWidth: true; text: playlistCard.modelData.name; font.weight: Font.DemiBold; elide: Text.ElideRight }
-                                                    Label { Layout.fillWidth: true; text: playlistCard.modelData.smart ? qsTr("Automatic · %1 tracks").arg(playlistCard.modelData.count) : qsTr("%1 tracks").arg(playlistCard.modelData.count); color: Constants.textSecondary; elide: Text.ElideRight }
+                                                    Label {
+                                                        Layout.fillWidth: true
+                                                        text: playlistCard.modelData.smart ? qsTr("Automatic · %1 tracks").arg(playlistCard.modelData.count)
+                                                            : playlistCard.modelData.folderLinked ? qsTr("Linked folder · %1 tracks").arg(playlistCard.modelData.count)
+                                                            : qsTr("%1 tracks").arg(playlistCard.modelData.count)
+                                                        color: Constants.textSecondary
+                                                        elide: Text.ElideRight
+                                                    }
                                                 }
                                                 Label { text: "›"; color: Constants.accent; font.pixelSize: 22 }
                                             }
@@ -1967,6 +2027,23 @@ Item {
                                                 x: playlistHeaderAction.width - width
                                                 y: playlistHeaderAction.height
                                                 ThemeMenuItem {
+                                                    text: qsTr("Check linked folder now")
+                                                    icon.source: shell.artwork("refresh")
+                                                    visible: shell.selectedPlaylistFolderLinked
+                                                    height: visible ? implicitHeight : 0
+                                                    onTriggered: {
+                                                        shell.player.refreshFolderPlaylist(shell.selectedPlaylist)
+                                                        shell.playlistResult(true, qsTr("Checking linked folder…"))
+                                                    }
+                                                }
+                                                ThemeMenuItem {
+                                                    text: qsTr("Unlink folder")
+                                                    icon.source: shell.artwork("link-broken")
+                                                    visible: shell.selectedPlaylistFolderLinked
+                                                    height: visible ? implicitHeight : 0
+                                                    onTriggered: shell.playlistResult(shell.player.unlinkFolderPlaylist(shell.selectedPlaylist), qsTr("Folder unlinked"))
+                                                }
+                                                ThemeMenuItem {
                                                     text: qsTr("Share via Local Link…")
                                                     icon.source: shell.artwork("link-share")
                                                     enabled: shell.player.selectedPlaylistCount <= 256
@@ -1980,7 +2057,9 @@ Item {
                                         }
                                     }
                                     Label {
-                                        text: shell.player.readOnlyPlaylist(shell.selectedPlaylist) ? qsTr("Automatically synchronized · %1 tracks").arg(shell.player.selectedPlaylistCount) : qsTr("%1 tracks").arg(shell.player.selectedPlaylistCount)
+                                        text: shell.player.readOnlyPlaylist(shell.selectedPlaylist) ? qsTr("Automatically synchronized · %1 tracks").arg(shell.player.selectedPlaylistCount)
+                                            : shell.selectedPlaylistFolderLinked ? qsTr("Linked to folder · %1 tracks").arg(shell.player.selectedPlaylistCount)
+                                            : qsTr("%1 tracks").arg(shell.player.selectedPlaylistCount)
                                         color: Constants.textSecondary
                                     }
                                     RowLayout {
