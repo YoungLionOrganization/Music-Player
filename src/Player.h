@@ -10,6 +10,7 @@
 #include <QSettings>
 #include <QTimer>
 #include <QFileSystemWatcher>
+#include <QFutureWatcher>
 #include <QSet>
 #include <QVector>
 #include "TrackTransition.h"
@@ -191,9 +192,9 @@ public:
     int entryGeneration() const { return m_entryGeneration; }
     Q_INVOKABLE void seekEntry(int generation, qint64 position);
     void stop();
-    bool seekable() const { return m_media->isSeekable() && duration() > 0; }
+    bool seekable() const { return m_media->isSeekable() && duration() > 0 && !unsafeMp3Seek(); }
     qint64 position() const { return m_media->position(); }
-    qint64 duration() const { return m_media->duration(); }
+    qint64 duration() const;
     qreal volume() const { return m_masterVolume; }
     QVariantList waveform() const { return m_waveform; }
     QVariantMap scopeFrame() const { return m_scopeFrame; }
@@ -364,6 +365,10 @@ private:
     bool m_firstPcm = false, m_firstPosition = false;
     void connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap);
     void syncSystemAudioOutput();
+    void checkMp3Duration();
+    bool unsafeMp3Seek() const;
+    QFutureWatcher<qint64> *m_mp3Probe = nullptr;
+    qint64 m_mp3Duration = 0; // -1 pending, 0 use backend, positive counted frame duration
     int navigationIndex() const { return m_pendingIndex >= 0 && !m_automatic ? m_pendingIndex : m_index; }
     quint64 pendingId() const { return m_automatic ? 0 : m_ids.value(m_pendingIndex); }
     void appendIds();

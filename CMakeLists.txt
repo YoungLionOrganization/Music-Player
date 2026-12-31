@@ -173,6 +173,11 @@ if(BUILD_TESTING AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     find_program(BUSCTL_EXECUTABLE busctl)
     find_program(PYTHON3_EXECUTABLE python3)
     if(FFMPEG_EXECUTABLE AND PYTHON3_EXECUTABLE)
+        add_test(NAME player-mp3-timeline COMMAND ${PYTHON3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/mp3-timeline.py
+            $<TARGET_FILE:PlayerQueueTest> ${FFMPEG_EXECUTABLE})
+        set_tests_properties(player-mp3-timeline PROPERTIES TIMEOUT 60
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_MEDIA_BACKEND=ffmpeg")
         foreach(format IN ITEMS wav flac mp3 ogg m4a malformed)
             add_test(NAME player-format-${format} COMMAND ${PYTHON3_EXECUTABLE}
                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/local-formats.py

@@ -104,6 +104,52 @@ bool publicationRetry(const QTemporaryDir &data)
            result.open(QIODevice::ReadOnly) && result.readAll() == "[]";
 }
 
+bool mp3Timeline(const QTemporaryDir &data, const QUrl &url, qint64 expected, const QString &kind)
+{
+    const bool unsafe = kind == "over" || kind == "under";
+    QSettings settings;
+    settings.setValue("queue", QStringList{url.toString(QUrl::FullyEncoded)});
+    settings.setValue("index", 0);
+    settings.setValue("position", 900);
+    Player player;
+    if (!check(waitFor([&] { return player.duration() > 0; }), "No MP3 duration")) return false;
+    qInfo() << kind << "decoded ms" << expected << "player ms" << player.duration();
+    if (!check(qAbs(player.duration() - expected) < 100, "MP3 duration disagrees with PCM")) return false;
+    if (!unsafe)
+        return check(waitFor([&] { return player.seekable() && player.position() == 900; }) &&
+                     !player.playRequested(), "Ordinary MP3 lost its saved seek");
+
+    const auto next = QUrl::fromLocalFile(data.filePath("next.wav"));
+    if (!writeWave(next.toLocalFile())) return false;
+    player.enqueue(next);
+    player.setTransitionMode(2);
+    player.setAutoTransitions(true);
+    if (!check(!player.seekable() && player.position() == 0 && !player.playRequested(),
+               "Restored an unsafe MP3 offset")) return false;
+    player.play();
+    if (!check(waitFor([&] { return player.position() > 100; }), "MP3 did not advance")) return false;
+    player.pause();
+    const auto paused = player.position();
+    player.seekEntry(player.entryGeneration(), 2000);
+    if (!check(player.position() == paused && settings.value("position").toLongLong() == 0,
+               "Unsafe MP3 seek was applied or saved")) return false;
+    player.play();
+    if (!check(waitFor([&] { return player.position() > paused; }), "MP3 did not resume")) return false;
+    if (kind == "under") {
+        QElapsedTimer elapsed;
+        elapsed.start();
+        if (!check(waitFor([&] { return player.index() == 1; }, 10000) &&
+                   elapsed.elapsed() + paused >= expected - 500,
+                   "Underestimated MP3 advanced the queue early or stalled")) return false;
+    }
+    player.setTransitionMode(0);
+    player.playAt(0);
+    player.playAt(1);
+    return check(waitFor([&] { return player.source() == next && player.seekable() &&
+                                       player.duration() == 1000 && player.position() > 100; }),
+                 "Superseded MP3 timeline leaked into the next WAV");
+}
+
 // Each format runs in a fresh session with one local queue entry.
 bool decodeLocal(const QUrl &url, bool malformed)
 {
@@ -778,6 +824,10 @@ int main(int argc, char **argv)
     QStandardPaths::setTestModeEnabled(true);
     QSettings::setDefaultFormat(QSettings::IniFormat);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, data.path());
+
+    if (app.arguments().value(1) == "--mp3-timeline")
+        return mp3Timeline(data, QUrl::fromLocalFile(app.arguments().value(2)),
+                           app.arguments().value(3).toLongLong(), app.arguments().value(4)) ? 0 : 1;
 
     if (app.arguments().value(1) == "--decode-local")
         return decodeLocal(QUrl::fromLocalFile(app.arguments().value(2)),

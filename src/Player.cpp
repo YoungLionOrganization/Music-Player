@@ -1,4 +1,5 @@
 #include "Player.h"
+#include "Mp3Duration.h"
 #include "LibrarySearch.h"
 #include "LibrarySources.h"
 #include "TrackMetadata.h"
@@ -439,6 +440,7 @@ Player::Player(QObject *parent)
 
 Player::~Player()
 {
+    if (m_mp3Probe) m_mp3Probe->cancel();
     if (m_importControl) m_importControl->cancel();
     m_transitionTimer.stop();
     m_deckA.disconnect(this);
@@ -490,8 +492,58 @@ void Player::syncSystemAudioOutput()
     }
 }
 
+qint64 Player::duration() const
+{
+    if (m_mp3Duration < 0) return 0;
+    if (m_mp3Duration > 0 && m_media->duration() > 0) return m_mp3Duration;
+    return m_media->duration();
+}
+
+bool Player::unsafeMp3Seek() const
+{
+    // Frame counting corrects length, but cannot repair the decoder's byte
+    // mapping. Allow for encoder padding and small rounding differences.
+    return m_mp3Duration > 0 && qAbs(m_media->duration() - m_mp3Duration) > 150;
+}
+
+void Player::checkMp3Duration()
+{
+    const auto url = source();
+    m_mp3Duration = url.isLocalFile() && url.path().endsWith(".mp3", Qt::CaseInsensitive) ? -1 : 0;
+    if (m_mp3Probe) {
+        // Coalesce rapid skips. The finished handler starts only the latest selection.
+        m_mp3Probe->cancel();
+        return;
+    }
+    if (m_mp3Duration == 0) return;
+
+    auto *watcher = m_mp3Probe = new QFutureWatcher<qint64>(this);
+    connect(watcher, &QFutureWatcher<qint64>::finished, this,
+            [this, watcher, generation=m_entryGeneration] {
+        m_mp3Probe = nullptr;
+        watcher->deleteLater();
+        if (generation != m_entryGeneration || watcher->isCanceled()) {
+            if (m_mp3Duration < 0) checkMp3Duration();
+            return;
+        }
+        m_mp3Duration = watcher->result();
+        restorePosition();
+        if (playing()) queuePlaybackMetadata();
+        emit positionChanged();
+        emit stateChanged();
+    });
+    auto job = std::make_shared<QPromise<qint64>>();
+    job->start();
+    watcher->setFuture(job->future());
+    QThreadPool::globalInstance()->start([job, path=url.toLocalFile()] {
+        job->addResult(younglion::unindexedMp3Duration(path, *job));
+        job->finish();
+    });
+}
+
 void Player::restorePosition()
 {
+    if (m_media->duration() > 0 && unsafeMp3Seek()) m_resume = -1;
     // Qt can announce seekability while the decoder is still loading.
     if (m_resume <= 0 || !seekable() || duration() <= 0) return;
     switch (m_media->mediaStatus()) {
@@ -748,6 +800,7 @@ void Player::activateIncoming()
     m_resume=-1;
     m_error.clear();
     m_media=incoming;
+    checkMp3Duration();
     armPlaybackDeadline();
     queuePlaybackMetadata();
     m_audio=output;
@@ -2811,6 +2864,7 @@ void Player::select(int index, bool backward)
     m_resume = -1;
     m_error.clear();
     clearAnalysis();
+    checkMp3Duration();
     if (source() != effectiveSource()) m_media->setSource(source());
     emit positionChanged();
     emit stateChanged();
@@ -2927,6 +2981,7 @@ void Player::play()
         ++m_entryGeneration;
         m_error.clear();
         m_failedSources.clear();
+        checkMp3Duration();
         m_media->setSource({});
         m_media->setSource(m_queue.at(m_index));
     }
@@ -3082,7 +3137,8 @@ void Player::save()
         m_queueDirty = false;
     }
     m_settings.setValue("index", m_index);
-    m_settings.setValue("position", m_resume < 0 ? position() : m_resume);
+    const auto offset = m_resume < 0 ? position() : m_resume;
+    m_settings.setValue("position", unsafeMp3Seek() ? 0 : offset);
     m_settings.setValue("volume", volume());
     m_settings.setValue("shuffle", shuffle());
     m_settings.setValue("repeat", repeat());
