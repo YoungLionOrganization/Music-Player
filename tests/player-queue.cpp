@@ -505,6 +505,73 @@ bool playbackDeadline(const QUrl &tone)
     return ok;
 }
 
+bool queueFailures(const QTemporaryDir &data, const QUrl &tone)
+{
+    const auto missing = QUrl::fromLocalFile(data.filePath("missing.wav"));
+    const auto corrupt = QUrl::fromLocalFile(data.filePath("corrupt.wav"));
+    QFile bad(corrupt.toLocalFile());
+    if (!bad.open(QIODevice::WriteOnly) || bad.write("not audio") != 9) return false;
+    bad.close();
+
+    Player player;
+    player.clearQueue();
+    auto *model = player.queueModel();
+    const auto marked = [&](int row) {
+        return model->index(row, 0).data(TrackListModel::TrackDataRole).toMap()
+            .value("playbackFailed").toBool();
+    };
+    const auto stoppedAt = [&](int row) {
+        if (!waitFor([&] { return player.playbackFailed() && player.index() == row; })) return false;
+        const int generation = player.entryGeneration();
+        return !player.error().isEmpty() && !waitFor([&] {
+            return player.playRequested() || player.playing() || player.index() != row ||
+                   player.entryGeneration() != generation;
+        }, 300);
+    };
+
+    player.enqueueMany({tone, corrupt, tone});
+    player.setRepeat(1);
+    player.play();
+    if (!check(stoppedAt(1), "Automatic advance did not stop at the corrupt entry")) return false;
+    bool ok = check(marked(1) && !marked(0) && !marked(2), "Corrupt entry not marked separately");
+    player.next();
+    ok &= check(player.index() == 2 && !player.playRequested() && marked(1),
+                "Next after failure resumed automatically or lost the marker");
+    player.play();
+    ok &= check(waitFor([&] { return player.position() > 0; }) && marked(1),
+                "Playing another row cleared the failure");
+    player.stop();
+    player.clearQueue();
+    player.enqueueMany({missing, missing, corrupt});
+    if (!player.savePlaylist("Repair")) return false;
+    player.setRepeat(2);
+    player.playAt(1);
+    if (!check(stoppedAt(1), "Repeat One or all-invalid queue did not terminate")) return false;
+    const auto failedId = player.entryId();
+    ok &= check(marked(1) && !marked(0) && !marked(2), "Failure leaked across duplicate URLs");
+    const int before = player.entryGeneration();
+    player.playAt(1);
+    ok &= check(stoppedAt(1) && player.entryGeneration() == before + 1 && marked(1),
+                "Explicit retry did not reopen exactly once and remain marked");
+    player.move(1, 0);
+    ok &= check(player.entryId() == failedId && marked(0) && !marked(1),
+                "Moving identical URLs detached the failure from its occurrence");
+    if (!QFile::copy(tone.toLocalFile(), missing.toLocalFile())) return false;
+    player.playAt(0);
+    ok &= check(waitFor([&] { return player.position() > 0; }) && player.error().isEmpty() &&
+                !marked(0) && player.entryId() == failedId && player.queueSize() == 3,
+                "Repaired occurrence did not recover in place");
+    player.stop();
+    player.playAt(2);
+    if (!check(stoppedAt(2) && marked(2), "Manual corrupt selection was not retained")) return false;
+    player.remove(2);
+    player.enqueue(corrupt);
+    ok &= check(!marked(2) && player.playlistTracks("Repair").size() == 3 &&
+                bad.open(QIODevice::ReadOnly) && bad.readAll() == "not audio",
+                "Removal retained failure state or mutated the saved playlist or file");
+    return ok;
+}
+
 bool transport(const QTemporaryDir &data, const QUrl &tone)
 {
     QSettings settings;
@@ -958,6 +1025,7 @@ int main(int argc, char **argv)
     if (app.arguments().contains("--locked")) return lockedTransport(later) ? 0 : 1;
     if (app.arguments().contains("--shuffle")) return shuffleQueue(restored) ? 0 : 1;
     if (app.arguments().contains("--deadline")) return playbackDeadline(restored) ? 0 : 1;
+    if (app.arguments().contains("--queue-failures")) return queueFailures(data, restored) ? 0 : 1;
     if (app.arguments().contains("--transport")) return transport(data, restored) ? 0 : 1;
     Player player;
     bool ok = check(player.queueSize() == 2 && player.index() == 0 && player.source() == restored,

@@ -601,6 +601,7 @@ void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
         }
         if (!m_firstPosition && position() > 0 && playing()) {
             m_firstPosition = true;
+            if (playRequested()) m_queueModel.setFailed(entryId(), false);
             tracePlayback("first-position");
             emit stateChanged();
         }
@@ -666,7 +667,13 @@ void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
         m_transport = PlaybackState::Failed;
         m_watchdog.stop();
         m_retryRequired = true;
-        m_error=error; clearAnalysis(); emit stateChanged();
+        // Stop on the failed occurrence after any provider fallback is exhausted.
+        // Only an explicit command may retry or move past it, even under repeat.
+        m_error = error;
+        if (source().isLocalFile() || source().scheme() == "content")
+            m_queueModel.setFailed(entryId(), true);
+        clearAnalysis();
+        emit stateChanged();
     });
     connect(media,&QMediaPlayer::mediaStatusChanged,this,[this,media](auto status) {
         if (m_transitionGuard) return;
@@ -712,6 +719,7 @@ void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
             if (buffer.isValid() && m_watchdog.isActive()) m_watchdog.start();
             if (!m_firstPcm && buffer.isValid()) {
                 m_firstPcm = true;
+                if (playRequested()) m_queueModel.setFailed(entryId(), false);
                 tracePlayback("first-pcm", &buffer);
             }
             analyze(buffer);
@@ -1407,7 +1415,7 @@ void Player::refreshQueueModel()
         keys.append(QString::number(i) + "|" + (group.playlist.isEmpty() ? tr("Individual tracks") : group.playlist));
         ends.append(end);
     }
-    m_queueModel.setUrls(m_queue);
+    m_queueModel.setUrls(m_queue, m_ids);
     m_queueModel.setGroups(keys, ends);
 }
 

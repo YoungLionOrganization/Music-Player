@@ -3,6 +3,7 @@
 #include <QVariantList>
 #include <QVariantMap>
 #include <QCache>
+#include <QSet>
 #include <QUrl>
 #include <functional>
 #include <algorithm>
@@ -81,7 +82,8 @@ public:
         if (role == TrackListModel::UrlRole) return url;
         if (role == TrackListModel::TitleRole || role == Qt::DisplayRole) return label ? label(url) : url.fileName();
         if (role == TrackListModel::TrackDataRole)
-            return QVariantMap{{"url",url},{"title",label ? label(url) : url.fileName()}};
+            return QVariantMap{{"url",url},{"title",label ? label(url) : url.fileName()},
+                               {"playbackFailed", failed.contains(ids.value(index.row()))}};
         return {};
     }
     void setLabel(Label source) { label = std::move(source); }
@@ -92,27 +94,49 @@ public:
         groupEnds = ends;
         if (rowCount() > 0) emit dataChanged(index(0,0),index(rowCount()-1,0),{GroupRole});
     }
-    void setUrls(const QList<QUrl> &next) {
+    void setFailed(quint64 id, bool value) {
+        if (!id || failed.contains(id) == value) return;
+        if (value) failed.insert(id);
+        else failed.remove(id);
+        const int row = int(ids.indexOf(id));
+        if (row >= 0) emit dataChanged(index(row,0), index(row,0), {TrackListModel::TrackDataRole});
+    }
+    void setUrls(const QList<QUrl> &next, const QList<quint64> &nextIds = {}) {
         const int oldSize = rowCount(), newSize = int(next.size());
+        // A move or replacement can change the occurrence without changing its URL.
+        const auto same = [&](int a, int b) {
+            return urls.at(a) == next.at(b) && ids.value(a) == nextIds.value(b);
+        };
+        const auto update = [&] {
+            urls = next;
+            ids = nextIds;
+            if (failed.isEmpty()) return;
+            QSet<quint64> retained;
+            for (const auto id : nextIds)
+                if (failed.contains(id)) retained.insert(id);
+            failed = std::move(retained);
+        };
         int prefix = 0;
-        while (prefix < oldSize && prefix < newSize && urls.at(prefix) == next.at(prefix)) ++prefix;
+        while (prefix < oldSize && prefix < newSize && same(prefix, prefix)) ++prefix;
         if (prefix == oldSize && prefix == newSize) return;
         int suffix = 0;
         while (suffix < oldSize-prefix && suffix < newSize-prefix &&
-               urls.at(oldSize-1-suffix) == next.at(newSize-1-suffix)) ++suffix;
+               same(oldSize-1-suffix, newSize-1-suffix)) ++suffix;
         const int removed = oldSize-prefix-suffix, inserted = newSize-prefix-suffix;
         if (removed == 0 && inserted > 0) {
-            beginInsertRows({},prefix,prefix+inserted-1); urls = next; endInsertRows();
+            beginInsertRows({},prefix,prefix+inserted-1); update(); endInsertRows();
         } else if (inserted == 0 && removed > 0) {
-            beginRemoveRows({},prefix,prefix+removed-1); urls = next; endRemoveRows();
+            beginRemoveRows({},prefix,prefix+removed-1); update(); endRemoveRows();
         } else if (oldSize == newSize) {
-            urls = next; emit dataChanged(index(prefix,0),index(newSize-suffix-1,0));
+            update(); emit dataChanged(index(prefix,0),index(newSize-suffix-1,0));
         } else {
-            beginResetModel(); urls = next; endResetModel();
+            beginResetModel(); update(); endResetModel();
         }
     }
 private:
     QList<QUrl> urls;
+    QList<quint64> ids;
+    QSet<quint64> failed;
     QStringList groupKeys;
     QList<int> groupEnds;
     Label label;
