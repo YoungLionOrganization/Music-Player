@@ -69,7 +69,11 @@ unnecessary playlist/queue refreshes.
 
 Shuffle gives each queue occurrence one turn per cycle, including repeated files. Repeat off stops at exhaustion. Repeat all starts a new cycle with a different item when possible. Repeat one affects automatic completion. Turning shuffle off and back on, replacing the queue or restoring a session starts a fresh cycle from the selected entry.
 
-Previous uses the existing restart threshold on seekable media, then walks up to 1,024 recent selections. Next follows forward history before the remaining bag. Moving a track or group retains its session identity. Removing an entry drops it from navigation. A speculative preload consumes no entry until handoff.
+On a seekable track, Previous restarts the track after more than three seconds of playback. Press it again near the start to go back. On a live stream without seeking or after the queue ends, Previous goes straight to the preceding selection when one exists. Going back from the end leaves playback stopped.
+
+Shuffle remembers up to 1,024 recent selections. Next retraces your steps before choosing another unplayed track. Moving a track or group preserves its history. If you visit A, B, A and then remove B, the two visits to A become one stop. Separate queue copies of the same file still count as distinct tracks.
+
+A preload consumes no turn until handoff. If you press Previous and then Next before the switch, the current track keeps playing at its existing position.
 
 If you remove the current track or its linked group, playback follows the same order as Next. A paused player stays paused. With Repeat off and no turns left, playback stops. You can press Play to hear the last surviving selection again.
 

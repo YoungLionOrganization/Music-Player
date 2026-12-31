@@ -335,7 +335,7 @@ The C++ session gives each occurrence a monotonic ID. ShuffleOrder previews with
 
 **Contract / acceptance:** Bound visited entry IDs and cursor; Previous respects actual sequence and restart-current threshold; reconcile deleted entries.
 
-**Issue:** [#4](https://github.com/YoungLionOrganization/Music-Player/issues/4) — Shuffle playback: make Previous follow actual playback history. Reproduce on current source before implementing; the original audit may be stale.
+**Issue:** [#4](https://github.com/YoungLionOrganization/Music-Player/issues/4) — Shuffle playback: make Previous follow actual playback history. ShuffleOrder coalesces adjacent visits to the same ID after deletion and preserves the next surviving visit if the active entry disappears. Player commits a manual transition at handoff. Until then Next can reverse a pending Previous. See [navigation](docs/playlists.md#shuffle-and-navigation).
 
 ### 5.3 Define stable queue-entry identity
 
