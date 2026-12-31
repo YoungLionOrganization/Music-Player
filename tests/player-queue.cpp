@@ -417,6 +417,7 @@ bool streamRecovery(const QUrl &tone)
     QList<qint64> failures;
     int status = 200;
     bool truncated = true;
+    QList<QTcpSocket *> responses;
     int probes = 0;
     bool holdProbe = false;
     QObject::connect(&server, &QTcpServer::newConnection, &server, [&] {
@@ -441,7 +442,15 @@ bool streamRecovery(const QUrl &tone)
                               + "-" + QByteArray::number(wav.size() - 1) + "/" + QByteArray::number(wav.size())
                               + "\r\nContent-Length: " + QByteArray::number(wav.size() - offset)
                               + "\r\nConnection: close\r\n\r\n");
-                if (!head) socket->write(wav.left(truncated ? 160044 : wav.size()).mid(offset));
+                if (!head) {
+                    socket->write(wav.left(truncated ? 160044 : wav.size()).mid(offset));
+                    // Wait for audible data to progress. Qt 6.8.3 reports a short
+                    // response during read-ahead, before the buffer drains.
+                    if (truncated) {
+                        responses.append(socket);
+                        return;
+                    }
+                }
             }
             socket->disconnectFromHost();
         });
@@ -459,8 +468,10 @@ bool streamRecovery(const QUrl &tone)
     const auto focus = player.focusRequest();
     player.resolveAudioFocus(focus, true);
     const auto pending = [&] { return player.playRequested() && player.error().contains("1/2"); };
-    if (!check(waitFor([&] { return player.position() > 500 && player.scopeRms() > 0; }),
+    if (!check(waitFor([&] { return player.position() > 4200 && player.scopeRms() > 0; }, 7500),
                "Truncated stream did not play real PCM")) return false;
+    for (auto *socket : responses)
+        socket->disconnectFromHost();
     if (!check(waitFor(pending, 7000) && player.entryId() == entry && player.buffering() && !player.seekable(),
                "Premature EOF did not enter backoff on the same entry")) return false;
     truncated = false;
@@ -482,6 +493,7 @@ bool streamRecovery(const QUrl &tone)
         player.resolveAudioFocus(player.focusRequest(), true);
     };
     status = 503;
+    probes = 0;
     start();
     if (!check(waitFor([&] { return player.playbackFailed(); }, 6500) &&
                failures.size() == 3 && failures[1] - failures[0] >= 990 &&
