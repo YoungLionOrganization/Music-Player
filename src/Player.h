@@ -351,6 +351,7 @@ signals:
 
 private:
     void select(int index, bool backward = false);
+    void selectAfterRemoval(int fallback);
     void restorePosition();
     void refreshLibrary();
     void refreshPlaylistCache();

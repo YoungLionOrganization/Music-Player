@@ -45,6 +45,7 @@ public:
             if (!old.contains(id)) append(id);
     }
 
+    Id current() const { return history.value(cursor); }
     Id previous() const { return history.value(cursor - 1); }
 
     Id next(Id pending = 0) const

@@ -1272,7 +1272,7 @@ static bool lockedTransport(const QUrl &later)
     return ok;
 }
 
-static bool shuffleQueue(const QUrl &tone)
+static bool shuffleQueue(const QTemporaryDir &data, const QUrl &tone)
 {
     Player player;
     player.clearQueue();
@@ -1324,6 +1324,49 @@ static bool shuffleQueue(const QUrl &tone)
     const int before = player.index();
     player.next();
     ok &= check(player.index() != before && !player.playing(), "Shuffle wrap restarted the same entry or resumed playback");
+    // The same URL occupies every row. Move the first visited occurrence
+    // next to the active one, leaving the only unvisited entry at row zero.
+    const auto recording = QUrl::fromLocalFile(data.filePath("shuffle.wav"));
+    if (!writeWave(recording.toLocalFile(), 2)) return false;
+    player.setRepeat(0);
+    player.setVisualizationActive(true);
+    const auto progressing = [&] {
+        return player.playing() && player.position() > 100 && player.scopeRms() > 0;
+    };
+    for (bool linked : {false, true}) {
+        player.clearQueue();
+        player.enqueueMany({recording, recording});
+        const auto visited = player.entryId();
+        if (linked) {
+            if (!player.createPlaylist("Shuffle") || !player.addToPlaylist("Shuffle", {recording}) ||
+                !player.appendPlaylist("Shuffle")) return false;
+        } else {
+            player.enqueue(recording);
+        }
+        player.playAt(2);
+        if (!check(waitFor(progressing), "Active duplicate never decoded")) return false;
+        const auto removed = player.entryId();
+        player.move(0, 1);
+        if (linked) {
+            player.pause();
+            player.removeQueueGroup(1);
+        } else {
+            player.remove(2);
+        }
+        qInfo() << "Group removal" << linked << "visited, removed, selected"
+                << visited << removed << player.entryId() << "row" << player.index();
+        ok &= check(player.index() == 0 && player.entryId() != visited && player.entryId() != removed &&
+                    !player.canGoNext(), "Removal replayed a visited neighbor instead of the remaining occurrence");
+        if (linked) {
+            ok &= check(player.paused() && !player.playRequested() && !player.playing() &&
+                        player.playlistTracks("Shuffle").size() == 1, "Group removal changed pause or playlist");
+        } else {
+            ok &= check(waitFor(progressing), "Shuffle replacement lost decoder progress");
+            player.remove(player.index());
+            ok &= check(!player.playRequested() && !player.playing() && !player.canGoNext() &&
+                        player.entryId() == visited, "Removing the final turn restarted an exhausted cycle");
+        }
+    }
     return ok;
 }
 
@@ -1468,7 +1511,7 @@ int main(int argc, char **argv)
     if (app.arguments().contains("--watch")) return watchedLibrary(data) ? 0 : 1;
     if (app.arguments().contains("--folder-link")) return folderLinkPlaylists(data) ? 0 : 1;
     if (app.arguments().contains("--locked")) return lockedTransport(later) ? 0 : 1;
-    if (app.arguments().contains("--shuffle")) return shuffleQueue(restored) ? 0 : 1;
+    if (app.arguments().contains("--shuffle")) return shuffleQueue(data, restored) ? 0 : 1;
     if (app.arguments().contains("--stream-recovery")) return streamRecovery(restored) ? 0 : 1;
     if (app.arguments().contains("--speed")) return playbackSpeed(data) ? 0 : 1;
     if (app.arguments().contains("--deadline")) return playbackDeadline(restored) ? 0 : 1;

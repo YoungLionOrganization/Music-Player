@@ -960,7 +960,7 @@ int Player::nextIndex()
     if (m_queue.isEmpty()) return -1;
     if (m_shuffle) {
         auto id = m_order.next(pendingId());
-        if (!id && m_repeat == 1 && !pendingId()) id = m_order.wrap(m_ids, entryId());
+        if (!id && m_repeat == 1 && !pendingId()) id = m_order.wrap(m_ids, m_order.current());
         return int(m_ids.indexOf(id));
     }
     if (current+1<m_queue.size()) return current+1;
@@ -1745,7 +1745,6 @@ void Player::rebuildQueueGroups(const QString &playlist, int removedGroup)
     groups.reserve(m_queueGroups.size());
     int oldStart = 0, newIndex = -1, fallback = -1;
     bool changed = false, retainedCurrent = false;
-    const bool wasPlaying = playRequested();
     for (int i = 0; i < m_queueGroups.size(); ++i) {
         const auto &group = m_queueGroups.at(i);
         const bool target = removedGroup >= 0 ? i == removedGroup : group.playlist == playlist;
@@ -1804,8 +1803,7 @@ void Player::rebuildQueueGroups(const QString &playlist, int removedGroup)
         m_autoAttempted = false;
         emit stateChanged();
     } else {
-        select(m_queue.isEmpty() ? -1 : qBound(0, fallback, int(m_queue.size())-1));
-        if (wasPlaying && m_index >= 0) play();
+        selectAfterRemoval(fallback);
     }
     emit queueChanged();
     save();
@@ -3406,21 +3404,37 @@ void Player::move(int from, int to)
     save();
 }
 
+void Player::selectAfterRemoval(int fallback)
+{
+    int target = m_queue.isEmpty() ? -1 : qBound(0, fallback, int(m_queue.size()) - 1);
+    // The old row can now name an unrelated occurrence. Use the reconciled
+    // order for both individual edits and changes to linked groups.
+    if (m_shuffle && m_index >= 0 && !m_queue.isEmpty()) {
+        const int next = nextIndex();
+        if (next >= 0) {
+            target = next;
+        } else {
+            // Leave the last surviving selection available for explicit Play.
+            if (playRequested()) m_transport = PlaybackState::Stopped;
+            if (m_order.current()) target = int(m_ids.indexOf(m_order.current()));
+        }
+    }
+    select(target);
+    if (playRequested()) play();
+}
+
 void Player::remove(int index)
 {
     if (!canRemoveQueueTrack(index)) return;
     const int group = queueGroupIndex(index);
     cancelTransition();
-    const bool wasPlaying = playRequested();
     m_queue.removeAt(index);
     const auto before = m_ids;
     m_ids.removeAt(index);
     if (m_shuffle) m_order.reconcile(before, m_ids);
     if (--m_queueGroups[group].count == 0) m_queueGroups.removeAt(group);
     if (index == m_index) {
-        select(m_queue.isEmpty() ? -1 : qMin(index, int(m_queue.size()) - 1));
-        if (wasPlaying)
-            play();
+        selectAfterRemoval(index);
     } else if (index < m_index) {
         --m_index;
         emit stateChanged();
