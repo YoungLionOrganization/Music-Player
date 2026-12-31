@@ -18,6 +18,8 @@
 #include <QJsonObject>
 #include <QElapsedTimer>
 #include <QThread>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QGuiApplication>
 #include <QSettings>
 #include <QProcess>
@@ -230,6 +232,106 @@ bool details(const QTemporaryDir &data, const QUrl &a, const QUrl &b)
             << "rich reads/releases/stale" << totals.reads << totals.releases << totals.stale;
     qInfo() << "100 switches and detail cycles, ms" << clock.elapsed();
     player.stop();
+    return ok;
+}
+
+// Hold a real decoder request open without delivering any audio. An unrelated
+// Play command must not buy another 15 seconds for the same stalled entry.
+bool playbackDeadline(const QUrl &tone)
+{
+    QFile file(tone.toLocalFile());
+    QTcpServer server;
+    if (!file.open(QIODevice::ReadOnly) || !server.listen(QHostAddress::LocalHost)) return false;
+    const auto wav = file.readAll();
+    const QByteArray response = "HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\nContent-Length: "
+                                + QByteArray::number(wav.size()) + "\r\nConnection: close\r\n\r\n" + wav;
+    const auto nextRequest = [&]() -> QTcpSocket * {
+        if (!waitFor([&] { return server.hasPendingConnections(); })) return nullptr;
+        auto *socket = server.nextPendingConnection();
+        return waitFor([&] { return socket->bytesAvailable() > 0; }) ? socket : nullptr;
+    };
+    const QUrl url(QString("http://127.0.0.1:%1/stall.wav").arg(server.serverPort()));
+    Player player;
+    auto *timer = player.findChild<QTimer *>("playbackWatchdog");
+    player.requireAudioFocus();
+    player.clearQueue();
+    player.enqueueMany({tone, url, url});
+    player.playAt(2);
+    const auto entry = player.entryId();
+    const auto request = player.focusRequest();
+    if (!check(timer && !timer->isActive() && request, "Deadline started before focus")) return false;
+    QElapsedTimer elapsed;
+    elapsed.start();
+    player.resolveAudioFocus(request, true);
+    if (!check(timer->isActive() && timer->interval() == 15000, "Missing 15-second deadline")) return false;
+    auto *first = nextRequest();
+    if (!check(first, "Decoder never requested audio")) return false;
+    // Keep the HTTP transport alive past FFmpeg's network read timeout,
+    // without completing the headers or delivering any PCM.
+    int sent = 0;
+    QTimer drip;
+    QObject::connect(&drip, &QTimer::timeout, first, [&] {
+        if (first->isOpen() && sent < 32 && first->write(response.constData() + sent, 1) == 1) ++sent;
+    });
+    drip.start(1000);
+    if (!waitFor([&] { return elapsed.elapsed() >= 3000; })) return false;
+    const auto original = timer->id();
+    player.play();
+    const bool unchanged = timer->id() == original;
+    const auto remaining = timer->remainingTime();
+    const bool expired = waitFor([&] { return !player.playRequested(); }, 17000);
+    const auto deadline = elapsed.elapsed();
+    qInfo() << "Play repeated at 3s, remaining ms" << remaining << "expired at ms" << deadline;
+    bool ok = check(unchanged && expired && deadline >= 15000 && deadline < 17500 && !timer->isActive() &&
+                    !player.playing() && player.playbackFailed() && !player.error().isEmpty() &&
+                    !player.focusRequest() && player.entryId() == entry && player.index() == 2 &&
+                    player.source() == url && player.queueSize() == 3, "Repeated Play postponed or lost the timeout");
+
+    drip.stop();
+    first->write(response.mid(sent));
+    first->disconnectFromHost();
+    ok &= check(waitFor([&] { return player.duration() > 0; }) &&
+                !waitFor([&] { return player.playing() || player.position() > 0; }, 500) &&
+                player.playbackFailed() && !player.playRequested(), "Late audio restarted a timed-out entry");
+    player.play();
+    const auto retry = player.focusRequest();
+    ok &= check(retry && retry != request && !timer->isActive(), "Retry did not wait for fresh focus");
+    player.resolveAudioFocus(retry, true);
+    auto *second = nextRequest();
+    if (!check(second, "Retry did not reopen the source")) return false;
+    const auto armed = timer->id();
+    second->write(response);
+    second->disconnectFromHost();
+    ok &= check(waitFor([&] { return player.playing() && player.position() > 0; }) &&
+                timer->isActive() && timer->id() != armed && player.entryId() == entry &&
+                player.index() == 2 && player.error().isEmpty(), "Retry lost occurrence or did not refresh on progress");
+    const auto previous = timer->id();
+    player.playAt(0);
+    ok &= check(timer->isActive() && timer->id() != previous && player.source() == tone,
+                "A new source inherited the old deadline");
+    player.stop();
+    ok &= check(!timer->isActive(), "Stop left deadline armed");
+
+    // LoadingMedia can hide a queued Play even when playing() is false.
+    for (const bool interrupt : {false, true}) {
+        player.playAt(2);
+        const auto focus = player.focusRequest();
+        player.resolveAudioFocus(focus, true);
+        auto *pending = nextRequest();
+        if (!check(pending && timer->isActive(), "Expected another loading request")) return false;
+        if (interrupt) player.interruptAudioFocus(focus);
+        else player.pause();
+        pending->write(response);
+        pending->disconnectFromHost();
+        ok &= check(waitFor([&] { return player.duration() > 0; }) &&
+                    !waitFor([&] { return player.playing() || player.position() > 0; }, 300) &&
+                    !timer->isActive() && player.entryId() == entry &&
+                    (interrupt ? player.interrupted() : player.paused()),
+                    "Cancelled load played or kept its deadline");
+        player.stop();
+        player.playAt(0);
+        player.stop();
+    }
     return ok;
 }
 
@@ -645,6 +747,7 @@ int main(int argc, char **argv)
     if (app.arguments().contains("--watch")) return watchedLibrary(data) ? 0 : 1;
     if (app.arguments().contains("--locked")) return lockedTransport(later) ? 0 : 1;
     if (app.arguments().contains("--shuffle")) return shuffleQueue(restored) ? 0 : 1;
+    if (app.arguments().contains("--deadline")) return playbackDeadline(restored) ? 0 : 1;
     if (app.arguments().contains("--transport")) return transport(data, restored) ? 0 : 1;
     Player player;
     bool ok = check(player.queueSize() == 2 && player.index() == 0 && player.source() == restored,

@@ -406,7 +406,10 @@ private:
     QMediaPlayer *m_media = &m_deckA;
     QAudioOutput *m_audio = &m_outputA;
     QTimer m_transitionTimer;
+    void armPlaybackDeadline();
+    void suspendPlayback();
     QTimer m_watchdog{this};
+    qint64 m_watchdogPosition = 0;
     bool m_timedOut = false;
     QElapsedTimer m_transitionClock;
     QElapsedTimer m_pendingClock;

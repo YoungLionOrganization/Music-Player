@@ -295,6 +295,7 @@ Player::Player(QObject *parent)
     m_manualTransitions = m_settings.value("transition/manual",true).toBool();
     m_watchdog.setObjectName("playbackWatchdog");
     m_watchdog.setSingleShot(true);
+    m_watchdog.setTimerType(Qt::PreciseTimer);
     m_watchdog.setInterval(15000);
     connect(&m_watchdog, &QTimer::timeout, this, [this] {
         if (!playRequested() || (m_focusRequired && !m_focusGranted)) return;
@@ -303,7 +304,7 @@ Player::Player(QObject *parent)
         m_timedOut = true;
         m_intent = Stopped;
         m_error = tr("Playback stopped responding. Press Play to retry.");
-        if (playing()) m_media->pause();
+        suspendPlayback();
         cancelTransition();
         clearAnalysis();
         emit stateChanged();
@@ -534,7 +535,11 @@ void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
                 activateIncoming();
             return;
         }
-        if (position() > 0 && m_watchdog.isActive()) m_watchdog.start();
+        if (m_watchdog.isActive()) {
+            const auto current = position();
+            if (current > m_watchdogPosition) m_watchdog.start();
+            m_watchdogPosition = current;
+        }
         if (!m_firstPosition && position() > 0 && playing()) {
             m_firstPosition = true;
             tracePlayback("first-position");
@@ -587,9 +592,10 @@ void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
                     if (generation != m_entryGeneration || m_media->source() != failed) return;
                     ++m_entryGeneration;
                     m_firstPcm = m_firstPosition = false;
+                    m_watchdog.stop();
                     m_media->setSource(alternate);
                     if (playRequested() && (!m_focusRequired || m_focusGranted)) {
-                        m_watchdog.start();
+                        armPlaybackDeadline();
                         m_media->play();
                     }
                     emit stateChanged();
@@ -734,7 +740,7 @@ void Player::activateIncoming()
     m_resume=-1;
     m_error.clear();
     m_media=incoming;
-    m_watchdog.start();
+    armPlaybackDeadline();
     queuePlaybackMetadata();
     m_audio=output;
     m_fading=true;
@@ -2849,9 +2855,27 @@ void Player::toggle()
     m_intent == Playing ? pause() : play();
 }
 
+void Player::armPlaybackDeadline()
+{
+    m_watchdogPosition = position();
+    m_watchdog.start();
+}
+
+void Player::suspendPlayback()
+{
+    // Qt can queue Play during LoadingMedia while reporting StoppedState.
+    // Cancel that request before late data arrives, even without a playing deck.
+    if (m_media->mediaStatus() == QMediaPlayer::LoadingMedia)
+        m_media->stop();
+    else if (playing())
+        m_media->pause();
+}
+
 void Player::play()
 {
     if (m_index < 0) return;
+    // Repeated media-control requests are not evidence of decoder progress.
+    if (playRequested() && m_watchdog.isActive()) return;
     if (m_focusRequired && !playRequested()) {
         ++m_focusSerial;
         m_interrupted = false;
@@ -2877,7 +2901,7 @@ void Player::play()
         m_media->setSource({});
         m_media->setSource(m_queue.at(m_index));
     }
-    m_watchdog.start();
+    armPlaybackDeadline();
     m_media->play();
 }
 
@@ -2889,7 +2913,7 @@ void Player::interruptAudioFocus(qint64 request)
     m_focusGranted = false;
     tracePlayback("focus-interrupted");
     // Retain the existing request and user intent until gain or explicit pause.
-    if (playing()) m_media->pause();
+    suspendPlayback();
     cancelTransition();
     m_autoAttempted = false;
     emit stateChanged();
@@ -2915,7 +2939,7 @@ void Player::pause()
     m_watchdog.stop();
     m_intent = Paused;
     tracePlayback("pause");
-    if (playing()) m_media->pause();
+    suspendPlayback();
     cancelTransition();
     m_autoAttempted=false;
     emit stateChanged();
