@@ -119,6 +119,14 @@ Follow [manual acceptance](MANUAL_TESTS.md) for [#68](https://github.com/YoungLi
 
 **Issue:** [#8](https://github.com/YoungLionOrganization/Music-Player/issues/8) — Handle missing or corrupt queue entries without stalling playback. Reproduce on current source before implementing; the original audit may be stale.
 
+#### 1.7.1 Stop on local decoder failure and retry by occurrence
+
+Keep the failed entry selected after an active local decoder error and any provider fallback. Stop even under Repeat One or Repeat All. Preserve the outgoing track on speculative failure. Mark the affected occurrence in the [queue model](docs/plugin-sdk.md#playback-state) and expose Retry in the bundled shell. A user can retry or choose another entry. Clear the marker on decoded audio or playback progress, removal or session replacement. Preserve independent playlists and source files.
+
+#### 1.7.2 Verify Android provider recovery
+
+For [#69](https://github.com/YoungLionOrganization/Music-Player/issues/69), follow [manual acceptance](MANUAL_TESTS.md) with disposable MediaStore and SAF entries. Check unavailable and restored access, duplicate URIs, a failed retry without looping and audible playback after one explicit retry. Record actual providers and permission changes.
+
 ### 1.8 Recover interrupted HTTP(S) streams
 
 **Contract / acceptance:** Classify transient/permanent failure, bounded cancelable retry and backoff; preserve user stop and seekability semantics.
