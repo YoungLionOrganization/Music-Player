@@ -132,7 +132,7 @@ public:
         }
         refreshLibrary();
         syncQueuedPlaylist(name);
-        emit playlistsChanged();
+        notifyPlaylistsChanged();
         emit stateChanged();
     }
     QVariantList queue() const;
@@ -152,9 +152,9 @@ public:
     Q_INVOKABLE void setLibraryFilter(const QString &query);
     Q_INVOKABLE void selectPlaylistModel(const QString &name);
     QStringList playlists() const;
-    QStringList editablePlaylists() const { return m_playlistStore.names(true); }
+    QStringList editablePlaylists() const { return m_cachedEditablePlaylists; }
     Q_INVOKABLE bool readOnlyPlaylist(const QString &name) const {
-        return isSmartPlaylist(name) || m_playlistStore.mirror(name);
+        return isSmartPlaylist(name) || m_cachedMirrorPlaylists.contains(name);
     }
     QString resonancePlaylistName() const { return m_resonancePlaylistName; }
     Q_INVOKABLE bool isSmartPlaylist(const QString &name) const { return name == m_resonancePlaylistName; }
@@ -344,6 +344,8 @@ private:
     void select(int index, bool backward = false);
     void restorePosition();
     void refreshLibrary();
+    void refreshPlaylistCache();
+    void notifyPlaylistsChanged();
     void initializeResonanceDiscovery();
     void rebuildResonanceCandidates();
     void setResonanceStatus(const QString &status);
@@ -462,6 +464,12 @@ private:
     QSettings m_settings;
     QSqlDatabase m_libraryDb;
     PlaylistStore m_playlistStore;
+    QStringList m_cachedPlaylists;
+    QStringList m_cachedEditablePlaylists;
+    QVariantList m_cachedPlaylistSummaries;
+    QSet<QString> m_cachedMirrorPlaylists;
+    QSet<QString> m_cachedFolderLinkedPlaylists;
+    bool m_hasContentFolderLinks = false;
     QueueTrackModel m_queueModel;
     PagedTrackModel m_playlistModel, m_libraryModel;
     int m_libraryField = 0;

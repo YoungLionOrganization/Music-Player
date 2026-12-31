@@ -644,15 +644,25 @@ int main(int argc, char **argv)
             } else {
                 std::fprintf(stderr, "dialog missing or begin failed: dialog=%d\n", !!dialog);
             }
+            auto hasRowPopup = [](QObject *list) {
+                if (!list) return true;
+                for (auto *child : list->findChildren<QObject *>()) {
+                    if (child->inherits("QQuickMenu") || child->inherits("QQuickToolTip"))
+                        return true;
+                }
+                return false;
+            };
+            auto *browserTracks = window->findChild<QObject *>("browserTracks");
+            const bool leanDelegates = !hasRowPopup(tracks) && !hasRowPopup(browserTracks);
             const bool ok = lists->property("count").toInt() == originalCount + 1
                 && tracks->property("count").toInt() == 1
                 && tracks->property("visible").toBool()
-                && player.queueSize() == 0 && geometryOk && dialogOk;
+                && player.queueSize() == 0 && geometryOk && dialogOk && leanDelegates;
             if (!ok)
-                std::fprintf(stderr, "verifyPlaylistUi failed: lists=%d/%d tracks=%d visible=%d queue=%d geom=%d dialog=%d\n",
+                std::fprintf(stderr, "verifyPlaylistUi failed: lists=%d/%d tracks=%d visible=%d queue=%d geom=%d dialog=%d lean=%d\n",
                              lists->property("count").toInt(), originalCount + 1,
                              tracks->property("count").toInt(), tracks->property("visible").toBool(),
-                             player.queueSize(), geometryOk, dialogOk);
+                             player.queueSize(), geometryOk, dialogOk, leanDelegates);
             app.exit(ok ? 0 : 1);
         });
         QTimer::singleShot(5000, &app, [&] { app.exit(1); });

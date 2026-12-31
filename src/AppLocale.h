@@ -59,7 +59,9 @@ public:
 
     QString translate(const char *, const char *source, const char *, int) const override
     {
-        return values.value(source);
+        if (!source || values.isEmpty())
+            return {};
+        return values.value(QByteArray::fromRawData(source, qstrlen(source)));
     }
 
 private:

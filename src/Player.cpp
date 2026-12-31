@@ -470,10 +470,7 @@ Player::Player(QObject *parent)
                 syncSystemAudioOutput();
                 refreshFolderPlaylists();
 #ifdef Q_OS_ANDROID
-                bool hasContent = false;
-                for (const auto &link : m_playlistStore.folderLinks())
-                    if (link.folder.scheme() == "content") { hasContent = true; break; }
-                if (hasContent && !m_androidFolderTimer.isActive()) m_androidFolderTimer.start();
+                if (m_hasContentFolderLinks && !m_androidFolderTimer.isActive()) m_androidFolderTimer.start();
 #endif
             } else {
                 m_androidFolderTimer.stop();
@@ -518,6 +515,7 @@ Player::Player(QObject *parent)
         }
         refreshLibrary();
     }
+    refreshPlaylistCache();
     m_metadataTimeout.setSingleShot(true);
     m_metadataTimeout.setInterval(5000);
     connect(&m_metadataTimeout, &QTimer::timeout, this, [this] { finishMetadataProbe(false); });
@@ -589,7 +587,7 @@ Player::Player(QObject *parent)
     m_playlistZeroByteRetry.setSingleShot(true);
     m_playlistZeroByteRetry.setInterval(1500);
     connect(&m_playlistZeroByteRetry, &QTimer::timeout, this, &Player::syncNextLinkedPlaylist);
-    m_androidFolderTimer.setInterval(15000);
+    m_androidFolderTimer.setInterval(30000);
     connect(&m_androidFolderTimer, &QTimer::timeout, this, &Player::refreshFolderPlaylists);
     connect(&m_playlistFolderWatcher, &QFileSystemWatcher::directoryChanged, this, [this](const QString &path) {
         m_playlistZeroByteRetries = 0;
@@ -1238,7 +1236,7 @@ void Player::retranslate()
     refreshQueueModel();
     emit outputsChanged();
     emit queueChanged();
-    emit playlistsChanged();
+    notifyPlaylistsChanged();
     emit metadataIndexingChanged();
     emit libraryImportProgressChanged();
     emit stateChanged();
@@ -1903,18 +1901,58 @@ void Player::enqueueStream(const QString &address)
     enqueue(url);
 }
 
+void Player::refreshPlaylistCache()
+{
+    QStringList names;
+    QStringList editable;
+    QVariantList summaries = m_playlistStore.summaries();
+    QSet<QString> mirrors;
+    QSet<QString> folderLinked;
+    bool hasContentLinks = false;
+
+    names.reserve(summaries.size() + 1);
+    editable.reserve(summaries.size());
+    names.append(m_resonancePlaylistName);
+    for (const auto &entry : std::as_const(summaries)) {
+        const auto map = entry.toMap();
+        const QString name = map.value("name").toString();
+        names.append(name);
+        if (map.value("mirror").toBool())
+            mirrors.insert(name);
+        else
+            editable.append(name);
+        if (map.value("folderLinked").toBool()) {
+            folderLinked.insert(name);
+            if (QUrl(map.value("folderUrl").toString()).scheme() == QLatin1String("content"))
+                hasContentLinks = true;
+        }
+    }
+    summaries.prepend(QVariantMap{{"name", m_resonancePlaylistName},
+                                  {"count", resonancePlaylistCount()},
+                                  {"smart", true},
+                                  {"folderLinked", false}});
+    m_cachedPlaylists = std::move(names);
+    m_cachedEditablePlaylists = std::move(editable);
+    m_cachedPlaylistSummaries = std::move(summaries);
+    m_cachedMirrorPlaylists = std::move(mirrors);
+    m_cachedFolderLinkedPlaylists = std::move(folderLinked);
+    m_hasContentFolderLinks = hasContentLinks;
+}
+
+void Player::notifyPlaylistsChanged()
+{
+    refreshPlaylistCache();
+    emit playlistsChanged();
+}
+
 QStringList Player::playlists() const
 {
-    auto names = m_playlistStore.names();
-    names.prepend(m_resonancePlaylistName);
-    return names;
+    return m_cachedPlaylists;
 }
 
 QVariantList Player::playlistSummaries() const
 {
-    auto summaries = m_playlistStore.summaries();
-    summaries.prepend(QVariantMap{{"name",m_resonancePlaylistName},{"count",resonancePlaylistCount()},{"smart",true},{"folderLinked",false}});
-    return summaries;
+    return m_cachedPlaylistSummaries;
 }
 
 int Player::resonancePlaylistCount() const
@@ -1949,7 +1987,7 @@ bool Player::playlistEdited(const QString &name)
 {
     m_error.clear();
     syncQueuedPlaylist(name);
-    emit playlistsChanged();
+    notifyPlaylistsChanged();
     emit libraryChanged(); // Retain compatibility with existing extensions.
     emit stateChanged();
     return true;
@@ -2181,7 +2219,7 @@ QString Player::createFolderPlaylist(const QString &name, const QUrl &folder, bo
         if (canonical.isValid()) {
             m_playlistStore.setFolderLink(title, canonical, recursive, tracks);
             rebuildPlaylistFolderWatchers();
-            emit playlistsChanged();
+            notifyPlaylistsChanged();
         }
     }
     return title;
@@ -2221,7 +2259,7 @@ void Player::createFolderPlaylistAsync(const QString &name, const QUrl &folder, 
             if (canonical.isValid()) {
                 m_playlistStore.setFolderLink(title, canonical, recursive, tracks);
                 rebuildPlaylistFolderWatchers();
-                emit playlistsChanged();
+                notifyPlaylistsChanged();
             }
         }
         m_playlistBusy = false;
@@ -2240,7 +2278,7 @@ void Player::createFolderPlaylistAsync(const QString &name, const QUrl &folder, 
 
 bool Player::isFolderLinkedPlaylist(const QString &name) const
 {
-    return !name.isEmpty() && !isSmartPlaylist(name) && m_playlistStore.hasFolderLink(name);
+    return !name.isEmpty() && !isSmartPlaylist(name) && m_cachedFolderLinkedPlaylists.contains(name);
 }
 
 QString Player::playlistLinkedFolder(const QString &name) const
@@ -2257,7 +2295,7 @@ bool Player::unlinkFolderPlaylist(const QString &name)
     if (!m_playlistStore.clearFolderLink(name)) return false;
     m_dirtyLinkedPlaylists.remove(name);
     rebuildPlaylistFolderWatchers();
-    emit playlistsChanged();
+    notifyPlaylistsChanged();
     emit stateChanged();
     return true;
 }
@@ -3154,7 +3192,7 @@ void Player::startLibraryImport(std::function<QList<QUrl>(LibraryImportControl *
                         m_resonanceDirty = true; // Cover changes between enumeration and registration.
                 if (control->resonanceMembershipChanged) syncQueuedPlaylist(m_resonancePlaylistName);
                 if (control->resonanceTitlesChanged) m_queueModel.refreshLabels();
-                if (control->resonanceMembershipChanged || control->resonanceTitlesChanged) emit playlistsChanged();
+                if (control->resonanceMembershipChanged || control->resonanceTitlesChanged) notifyPlaylistsChanged();
                 setResonanceStatus(tr("Resonance Studio: %1 tracks, %2 unavailable, %3 invalid histories.")
                     .arg(control->found.load()).arg(control->resonanceSkipped).arg(control->resonanceInvalid));
             }
@@ -3291,6 +3329,7 @@ void Player::refreshLibrary()
     }
     m_libraryCount = result.count;
     refreshLibraryModel();
+    refreshPlaylistCache();
     emit libraryChanged();
 }
 

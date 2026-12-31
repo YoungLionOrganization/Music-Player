@@ -130,12 +130,9 @@ Item {
     readonly property bool showingQueue: section === 1 && !settingsOpen
     readonly property bool showingPlaylists: section === 3 && !settingsOpen
     property string selectedPlaylist: ""
-    readonly property bool selectedPlaylistFolderLinked: {
-        const name = shell.selectedPlaylist
-        if (!name.length) return false
-        const item = shell.player.playlistSummaries.find(p => p.name === name)
-        return !!item && item.folderLinked === true
-    }
+    readonly property bool hasEditablePlaylists: shell.player.editablePlaylists.length > 0
+    readonly property bool selectedPlaylistReadOnly: shell.selectedPlaylist.length > 0 && shell.player.readOnlyPlaylist(shell.selectedPlaylist)
+    readonly property bool selectedPlaylistFolderLinked: shell.selectedPlaylist.length > 0 && shell.player.isFolderLinkedPlaylist(shell.selectedPlaylist)
     readonly property color currentThemeAccent: Constants.accent
     onSelectedPlaylistChanged: player.selectPlaylistModel(selectedPlaylist)
     function verifyPlaylistRowGeometry() {
@@ -518,8 +515,8 @@ Item {
     }
 
     // List rows have tighter geometry than transport controls. Draw the
-    // ellipsis at its intended size instead of scaling a large PNG asset.
-    component RowMenuButton: ArtworkButton {
+    // ellipsis directly without allocating a Tooltip popup or Repeater per row.
+    component RowMenuButton: ToolButton {
         id: rowMenuButton
         readonly property int targetSize: shell.compact ? 44 : 36
         implicitWidth: targetSize
@@ -531,18 +528,33 @@ Item {
         padding: 0
         topInset: 0
         bottomInset: 0
+        display: AbstractButton.IconOnly
+
+        background: Rectangle {
+            radius: 12
+            color: !rowMenuButton.enabled ? "transparent"
+                 : rowMenuButton.down ? Constants.surfacePressed
+                 : rowMenuButton.checked ? Constants.surfaceSelected
+                 : rowMenuButton.hovered ? Constants.surfaceHover : "transparent"
+            border.width: rowMenuButton.visualFocus ? 2 : rowMenuButton.checked ? 1 : 0
+            border.color: rowMenuButton.visualFocus ? Constants.focusRing : Constants.accent
+        }
+
         contentItem: Item {
             Row {
                 anchors.centerIn: parent
                 spacing: 3
-                Repeater {
-                    model: 3
-                    Rectangle {
-                        width: 4
-                        height: 4
-                        radius: 2
-                        color: rowMenuButton.enabled ? Constants.textSecondary : Constants.textDisabled
-                    }
+                Rectangle {
+                    width: 4; height: 4; radius: 2
+                    color: rowMenuButton.enabled ? Constants.textSecondary : Constants.textDisabled
+                }
+                Rectangle {
+                    width: 4; height: 4; radius: 2
+                    color: rowMenuButton.enabled ? Constants.textSecondary : Constants.textDisabled
+                }
+                Rectangle {
+                    width: 4; height: 4; radius: 2
+                    color: rowMenuButton.enabled ? Constants.textSecondary : Constants.textDisabled
                 }
             }
         }
@@ -616,6 +628,7 @@ Item {
                 Image {
                     visible: action.hasArtwork
                     source: action.icon.source
+                    sourceSize: Qt.size(48, 48)
                     Layout.preferredWidth: action.artworkSize
                     Layout.preferredHeight: action.artworkSize
                     fillMode: Image.PreserveAspectFit
@@ -1087,7 +1100,7 @@ Item {
 
             Image {
                 source: "image://musicplayer-logo/" + shell.logoColor.toString().slice(1)
-                sourceSize: Qt.size(96, 96)
+                sourceSize: Qt.size(72, 72)
                 Layout.preferredWidth: shell.compact ? 30 : 36
                 Layout.preferredHeight: shell.compact ? 30 : 36
                 fillMode: Image.PreserveAspectFit
@@ -1311,6 +1324,7 @@ Item {
 
                             Image {
                                 source: shell.artwork(Constants.isDark ? "music" : "music-ink")
+                                sourceSize: Qt.size(96, 96)
                                 Layout.alignment: Qt.AlignHCenter
                                 Layout.preferredWidth: 44
                                 Layout.preferredHeight: 44
@@ -1396,6 +1410,7 @@ Item {
                                 width: Math.min(parent.width, parent.height, 112)
                                 height: width
                                 source: shell.artwork(Constants.isDark ? "music" : "music-ink")
+                                sourceSize: Qt.size(192, 192)
                                 fillMode: Image.PreserveAspectFit
                                 visible: visualStack.stageActive && preferences.lowPowerMode
                             }
@@ -1654,6 +1669,76 @@ Item {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
 
+                        ThemeMenu {
+                            id: libraryTrackMenu
+                            property url trackUrl
+                            property string trackTitle: ""
+                            function openFor(anchor, data) {
+                                trackUrl = data.url
+                                trackTitle = data.title
+                                const menuWidth = Math.max(width, implicitWidth, 208)
+                                popup(anchor, anchor.width - menuWidth, anchor.height)
+                            }
+                            ThemeMenuItem {
+                                text: qsTr("Select for Local Link…")
+                                icon.source: shell.artwork("link")
+                                onTriggered: linkPanel.select("", (linkPanel.playlist ? [] : linkPanel.chosen).concat(
+                                    [{url: libraryTrackMenu.trackUrl, title: libraryTrackMenu.trackTitle}]))
+                            }
+                            ThemeMenuItem { text: qsTr("Add to queue"); icon.source: shell.artwork("plus"); onTriggered: shell.enqueueFromLibrary(libraryTrackMenu.trackUrl) }
+                            ThemeMenuItem { text: qsTr("Track information…"); icon.source: shell.artwork("info"); onTriggered: trackInfo.inspect(libraryTrackMenu.trackUrl) }
+                            ThemeMenuItem {
+                                text: qsTr("Add to playlist…")
+                                icon.source: shell.artwork("playlist-add")
+                                enabled: shell.hasEditablePlaylists
+                                onTriggered: { playlistPicker.trackUrl = libraryTrackMenu.trackUrl; playlistPicker.open() }
+                            }
+                        }
+
+                        ThemeMenu {
+                            id: queueTrackMenu
+                            property int trackIndex: -1
+                            property url trackUrl
+                            property string trackTitle: ""
+                            function openFor(anchor, idx, data) {
+                                trackIndex = idx
+                                trackUrl = data.url
+                                trackTitle = data.title
+                                const menuWidth = Math.max(width, implicitWidth, 208)
+                                popup(anchor, anchor.width - menuWidth, anchor.height)
+                            }
+                            ThemeMenuItem {
+                                text: qsTr("Select for Local Link…")
+                                icon.source: shell.artwork("link")
+                                onTriggered: linkPanel.select("", (linkPanel.playlist ? [] : linkPanel.chosen).concat(
+                                    [{url: queueTrackMenu.trackUrl, title: queueTrackMenu.trackTitle}]))
+                            }
+                            ThemeMenuItem {
+                                text: qsTr("Move up")
+                                icon.source: shell.artwork("arrow-up")
+                                enabled: queueTrackMenu.visible && queueTrackMenu.trackIndex >= 0 && shell.player.canMoveQueueTrack(queueTrackMenu.trackIndex, queueTrackMenu.trackIndex - 1)
+                                onTriggered: shell.player.move(queueTrackMenu.trackIndex, queueTrackMenu.trackIndex - 1)
+                            }
+                            ThemeMenuItem {
+                                text: qsTr("Move down")
+                                icon.source: shell.artwork("arrow-down")
+                                enabled: queueTrackMenu.visible && queueTrackMenu.trackIndex >= 0 && shell.player.canMoveQueueTrack(queueTrackMenu.trackIndex, queueTrackMenu.trackIndex + 1)
+                                onTriggered: shell.player.move(queueTrackMenu.trackIndex, queueTrackMenu.trackIndex + 1)
+                            }
+                            ThemeMenuItem {
+                                text: qsTr("Add to playlist…")
+                                icon.source: shell.artwork("playlist-add")
+                                enabled: shell.hasEditablePlaylists
+                                onTriggered: { playlistPicker.trackUrl = queueTrackMenu.trackUrl; playlistPicker.open() }
+                            }
+                            ThemeMenuItem {
+                                text: qsTr("Remove from queue")
+                                icon.source: shell.artwork("trash")
+                                enabled: queueTrackMenu.visible && queueTrackMenu.trackIndex >= 0 && shell.player.canRemoveQueueTrack(queueTrackMenu.trackIndex)
+                                onTriggered: shell.player.remove(queueTrackMenu.trackIndex)
+                            }
+                        }
+
                         ListView {
                             id: tracks
                             objectName: "browserTracks"
@@ -1669,7 +1754,8 @@ Item {
                             anchors.fill: parent
                             clip: true
                             reuseItems: true
-                            model: shell.browserSection === 2 ? shell.player.libraryModel : shell.player.queueModel
+                            cacheBuffer: shell.compact ? 160 : 320
+                            model: shell.browserSection === 1 ? shell.player.queueModel : shell.player.libraryModel
                             section.property: shell.browserSection === 1 ? "queueGroup" : ""
                             section.criteria: ViewSection.FullString
                             section.delegate: Rectangle {
@@ -1709,7 +1795,7 @@ Item {
 
                             delegate: ItemDelegate {
                                 id: track
-                                KeyNavigation.right: inLibrary ? addTrackAction : queueTrackAction
+                                KeyNavigation.right: trackAction
                                 KeyNavigation.left: visualScene.visible ? shell.stageAction : null
                                 Keys.onUpPressed: {
                                     if (index > 0)
@@ -1727,7 +1813,7 @@ Item {
                                 }
                                 required property var trackData
                                 required property int index
-                                readonly property bool inLibrary: shell.browserSection === 2
+                                readonly property bool inLibrary: shell.browserSection !== 1
                                 readonly property bool currentTrack: !inLibrary && index === shell.player.index
                                 readonly property bool retryAvailable: !inLibrary && trackData.playbackFailed === true
                                 text: retryAvailable ? qsTr("Retry %1").arg(trackData.title) : trackData.title
@@ -1760,6 +1846,7 @@ Item {
                                             anchors.centerIn: parent
                                             width: 20
                                             height: 20
+                                            sourceSize: Qt.size(48, 48)
                                             source: shell.artwork(Constants.isDark ? "music" : "music-ink")
                                             fillMode: Image.PreserveAspectFit
                                         }
@@ -1773,75 +1860,12 @@ Item {
                                         font.weight: track.currentTrack ? Font.DemiBold : Font.Normal
                                     }
                                     RowMenuButton {
-                                        id: addTrackAction
+                                        id: trackAction
                                         KeyNavigation.left: track
-                                        visible: track.inLibrary
                                         Accessible.name: qsTr("Actions for %1").arg(track.trackData.title)
-                                        onClicked: libraryTrackMenu.open()
-                                        ThemeMenu {
-                                            id: libraryTrackMenu
-                                            x: addTrackAction.width - width
-                                            y: addTrackAction.height
-                                            ThemeMenuItem {
-                                                text: qsTr("Select for Local Link…")
-                                                icon.source: shell.artwork("link")
-                                                onTriggered: linkPanel.select("", (linkPanel.playlist ? [] : linkPanel.chosen).concat(
-                                                    [{url: track.trackData.url, title: track.trackData.title}]))
-                                            }
-                                            ThemeMenuItem { text: qsTr("Add to queue"); icon.source: shell.artwork("plus"); onTriggered: shell.enqueueFromLibrary(track.trackData.url) }
-                                            ThemeMenuItem { text: qsTr("Track information…"); icon.source: shell.artwork("info"); onTriggered: trackInfo.inspect(track.trackData.url) }
-                                            ThemeMenuItem {
-                                                text: qsTr("Add to playlist…")
-                                                icon.source: shell.artwork("playlist-add")
-                                                enabled: shell.player.editablePlaylists.length > 0
-                                                onTriggered: { playlistPicker.trackUrl = track.trackData.url; playlistPicker.open() }
-                                            }
-                                        }
-                                    }
-                                    RowMenuButton {
-                                        id: queueTrackAction
-                                        KeyNavigation.left: track
-                                        visible: !track.inLibrary
-                                        Accessible.name: qsTr("Actions for %1").arg(track.trackData.title)
-                                        onClicked: trackMenu.open()
-                                        ThemeMenu {
-                                            id: trackMenu
-                                            x: queueTrackAction.width - width
-                                            y: queueTrackAction.height
-                                            ThemeMenuItem {
-                                                text: qsTr("Select for Local Link…")
-                                                icon.source: shell.artwork("link")
-                                                onTriggered: linkPanel.select("", (linkPanel.playlist ? [] : linkPanel.chosen).concat(
-                                                    [{url: track.trackData.url, title: track.trackData.title}]))
-                                            }
-                                            ThemeMenuItem {
-                                                text: qsTr("Move up")
-                                                icon.source: shell.artwork("arrow-up")
-                                                enabled: { const groups = shell.player.queueGroups; return shell.player.canMoveQueueTrack(track.index, track.index - 1) }
-                                                onTriggered: shell.player.move(track.index, track.index - 1)
-                                            }
-                                            ThemeMenuItem {
-                                                text: qsTr("Move down")
-                                                icon.source: shell.artwork("arrow-down")
-                                                enabled: { const groups = shell.player.queueGroups; return shell.player.canMoveQueueTrack(track.index, track.index + 1) }
-                                                onTriggered: shell.player.move(track.index, track.index + 1)
-                                            }
-                                            ThemeMenuItem {
-                                                text: qsTr("Add to playlist…")
-                                                icon.source: shell.artwork("playlist-add")
-                                                enabled: shell.player.editablePlaylists.length > 0
-                                                onTriggered: { playlistPicker.trackUrl = track.trackData.url; playlistPicker.open() }
-                                            }
-                                            ThemeMenuItem {
-                                                text: qsTr("Remove from queue")
-                                                icon.source: shell.artwork("trash")
-                                                enabled: {
-                                                    const groups = shell.player.queueGroups
-                                                    return shell.player.canRemoveQueueTrack(track.index)
-                                                }
-                                                onTriggered: shell.player.remove(track.index)
-                                            }
-                                        }
+                                        onClicked: track.inLibrary
+                                            ? libraryTrackMenu.openFor(trackAction, track.trackData)
+                                            : queueTrackMenu.openFor(trackAction, track.index, track.trackData)
                                     }
                                 }
                                 onClicked: inLibrary ? shell.player.playLibraryTrack(trackData.url) : shell.player.playAt(index)
@@ -1948,6 +1972,8 @@ Item {
                                         Layout.fillWidth: true
                                         Layout.fillHeight: true
                                         clip: true
+                                        reuseItems: true
+                                        cacheBuffer: shell.compact ? 160 : 320
                                         spacing: 4
                                         model: shell.player.playlistSummaries.filter(item => item.name.toLowerCase().includes(playlistSearch.text.trim().toLowerCase()))
                                         ScrollBar.vertical: ScrollBar {}
@@ -1972,7 +1998,7 @@ Item {
                                                     Layout.preferredHeight: 40
                                                     radius: 8
                                                     color: Constants.primarySoft
-                                                    Image { anchors.centerIn: parent; width: 24; height: 24; source: shell.artwork(Constants.isDark ? "playlist" : "playlist-ink") }
+                                                    Image { anchors.centerIn: parent; width: 24; height: 24; sourceSize: Qt.size(48, 48); source: shell.artwork(Constants.isDark ? "playlist" : "playlist-ink") }
                                                 }
                                                 ColumnLayout {
                                                     Layout.fillWidth: true
@@ -2051,15 +2077,15 @@ Item {
                                                     enabled: shell.player.selectedPlaylistCount <= 256
                                                     onTriggered: linkPanel.select(shell.selectedPlaylist, shell.player.playlistTracks(shell.selectedPlaylist))
                                                 }
-                                                ThemeMenuItem { text: qsTr("Rename…"); icon.source: shell.artwork("pen"); enabled: !shell.player.readOnlyPlaylist(shell.selectedPlaylist); onTriggered: { renamePlaylistDialog.targetName = shell.selectedPlaylist; renamePlaylistDialog.open() } }
+                                                ThemeMenuItem { text: qsTr("Rename…"); icon.source: shell.artwork("pen"); enabled: !shell.selectedPlaylistReadOnly; onTriggered: { renamePlaylistDialog.targetName = shell.selectedPlaylist; renamePlaylistDialog.open() } }
                                                 ThemeMenuItem { text: qsTr("Append live playlist to queue"); icon.source: shell.artwork("playlist-play"); onTriggered: shell.playlistResult(shell.player.appendPlaylist(shell.selectedPlaylist), qsTr("Tracks appended")) }
                                                 ThemeMenuItem { text: qsTr("Export…"); icon.source: shell.artwork("file-export"); enabled: shell.player.selectedPlaylistCount > 0; onTriggered: { exportPlaylistDialog.targetName = shell.selectedPlaylist; exportPlaylistDialog.open() } }
-                                                ThemeMenuItem { text: qsTr("Delete…"); icon.source: shell.artwork("trash"); enabled: !shell.player.readOnlyPlaylist(shell.selectedPlaylist); onTriggered: { playlistConfirm.targetName = shell.selectedPlaylist; playlistConfirm.open() } }
+                                                ThemeMenuItem { text: qsTr("Delete…"); icon.source: shell.artwork("trash"); enabled: !shell.selectedPlaylistReadOnly; onTriggered: { playlistConfirm.targetName = shell.selectedPlaylist; playlistConfirm.open() } }
                                             }
                                         }
                                     }
                                     Label {
-                                        text: shell.player.readOnlyPlaylist(shell.selectedPlaylist) ? qsTr("Automatically synchronized · %1 tracks").arg(shell.player.selectedPlaylistCount)
+                                        text: shell.selectedPlaylistReadOnly ? qsTr("Automatically synchronized · %1 tracks").arg(shell.player.selectedPlaylistCount)
                                             : shell.selectedPlaylistFolderLinked ? qsTr("Linked to folder · %1 tracks").arg(shell.player.selectedPlaylistCount)
                                             : qsTr("%1 tracks").arg(shell.player.selectedPlaylistCount)
                                         color: Constants.textSecondary
@@ -2075,68 +2101,80 @@ Item {
                                         }
                                         ThemeButton {
                                             text: qsTr("Add tracks…")
-                                            visible: !shell.player.readOnlyPlaylist(shell.selectedPlaylist)
+                                            visible: !shell.selectedPlaylistReadOnly
                                             Layout.fillWidth: true
                                             onClicked: { addPlaylistFiles.targetName = shell.selectedPlaylist; addPlaylistFiles.open() }
                                         }
                                     }
-                                    ListView {
-                                        id: playlistTrackList
-                                        objectName: "playlistTracksList"
+                                    Item {
                                         Layout.fillWidth: true
                                         Layout.fillHeight: true
-                                        clip: true
-                                        reuseItems: true
-                                        model: shell.player.selectedPlaylistModel
-                                        ScrollBar.vertical: ScrollBar {}
-                                        delegate: ItemDelegate {
-                                            id: savedTrack
-                                            readonly property alias actionButton: savedTrackAction
-                                            required property var trackData
-                                            required property int index
-                                            width: Math.max(0, ListView.view.width - 12)
-                                            implicitHeight: shell.compact ? 56 : 48
-                                            leftPadding: 10
-                                            rightPadding: 6
-                                            topPadding: 4
-                                            bottomPadding: 4
-                                            Accessible.name: qsTr("Play %1").arg(trackData.title)
-                                            background: Rectangle {
-                                                radius: 10
-                                                color: savedTrack.down ? Constants.surfacePressed
-                                                     : savedTrack.hovered || savedTrack.visualFocus ? Constants.surfaceHover : "transparent"
-                                                border.width: savedTrack.visualFocus ? 2 : 0
-                                                border.color: Constants.focusRing
+
+                                        ThemeMenu {
+                                            id: savedTrackMenu
+                                            property int trackIndex: -1
+                                            property url trackUrl
+                                            function openFor(anchor, idx, data) {
+                                                trackIndex = idx
+                                                trackUrl = data.url
+                                                const menuWidth = Math.max(width, implicitWidth, 208)
+                                                popup(anchor, anchor.width - menuWidth, anchor.height)
                                             }
-                                            contentItem: RowLayout {
-                                                spacing: 8
-                                                Label { text: String(savedTrack.index + 1); color: Constants.textSecondary; Layout.preferredWidth: 36; elide: Text.ElideRight }
-                                                Label { text: savedTrack.trackData.title; Layout.fillWidth: true; Layout.minimumWidth: 0; elide: Text.ElideRight }
-                                                RowMenuButton {
-                                                    id: savedTrackAction
-                                                    Accessible.name: qsTr("Track actions")
-                                                    onClicked: savedTrackMenu.open()
-                                                    ThemeMenu {
-                                                        id: savedTrackMenu
-                                                        x: savedTrackAction.width - width
-                                                        y: savedTrackAction.height
-                                                        ThemeMenuItem { text: qsTr("Add to queue"); icon.source: shell.artwork("plus"); onTriggered: shell.enqueueFromLibrary(savedTrack.trackData.url) }
-                                                        ThemeMenuItem { text: qsTr("Move up"); icon.source: shell.artwork("arrow-up"); enabled: !shell.player.readOnlyPlaylist(shell.selectedPlaylist) && savedTrack.index > 0; onTriggered: shell.player.movePlaylistTrack(shell.selectedPlaylist, savedTrack.index, savedTrack.index - 1) }
-                                                        ThemeMenuItem { text: qsTr("Move down"); icon.source: shell.artwork("arrow-down"); enabled: !shell.player.readOnlyPlaylist(shell.selectedPlaylist) && savedTrack.index + 1 < shell.player.selectedPlaylistCount; onTriggered: shell.player.movePlaylistTrack(shell.selectedPlaylist, savedTrack.index, savedTrack.index + 1) }
-                                                        ThemeMenuItem { text: qsTr("Remove from playlist"); icon.source: shell.artwork("trash"); enabled: !shell.player.readOnlyPlaylist(shell.selectedPlaylist); onTriggered: shell.playlistResult(shell.player.removePlaylistTrack(shell.selectedPlaylist, savedTrack.index), qsTr("Track removed")) }
+                                            ThemeMenuItem { text: qsTr("Add to queue"); icon.source: shell.artwork("plus"); onTriggered: shell.enqueueFromLibrary(savedTrackMenu.trackUrl) }
+                                            ThemeMenuItem { text: qsTr("Move up"); icon.source: shell.artwork("arrow-up"); enabled: !shell.selectedPlaylistReadOnly && savedTrackMenu.trackIndex > 0; onTriggered: shell.player.movePlaylistTrack(shell.selectedPlaylist, savedTrackMenu.trackIndex, savedTrackMenu.trackIndex - 1) }
+                                            ThemeMenuItem { text: qsTr("Move down"); icon.source: shell.artwork("arrow-down"); enabled: !shell.selectedPlaylistReadOnly && savedTrackMenu.trackIndex >= 0 && savedTrackMenu.trackIndex + 1 < shell.player.selectedPlaylistCount; onTriggered: shell.player.movePlaylistTrack(shell.selectedPlaylist, savedTrackMenu.trackIndex, savedTrackMenu.trackIndex + 1) }
+                                            ThemeMenuItem { text: qsTr("Remove from playlist"); icon.source: shell.artwork("trash"); enabled: !shell.selectedPlaylistReadOnly && savedTrackMenu.trackIndex >= 0; onTriggered: shell.playlistResult(shell.player.removePlaylistTrack(shell.selectedPlaylist, savedTrackMenu.trackIndex), qsTr("Track removed")) }
+                                        }
+
+                                        ListView {
+                                            id: playlistTrackList
+                                            objectName: "playlistTracksList"
+                                            anchors.fill: parent
+                                            clip: true
+                                            reuseItems: true
+                                            cacheBuffer: shell.compact ? 160 : 320
+                                            model: shell.player.selectedPlaylistModel
+                                            ScrollBar.vertical: ScrollBar {}
+                                            delegate: ItemDelegate {
+                                                id: savedTrack
+                                                readonly property alias actionButton: savedTrackAction
+                                                required property var trackData
+                                                required property int index
+                                                width: Math.max(0, ListView.view.width - 12)
+                                                implicitHeight: shell.compact ? 56 : 48
+                                                leftPadding: 10
+                                                rightPadding: 6
+                                                topPadding: 4
+                                                bottomPadding: 4
+                                                Accessible.name: qsTr("Play %1").arg(trackData.title)
+                                                background: Rectangle {
+                                                    radius: 10
+                                                    color: savedTrack.down ? Constants.surfacePressed
+                                                         : savedTrack.hovered || savedTrack.visualFocus ? Constants.surfaceHover : "transparent"
+                                                    border.width: savedTrack.visualFocus ? 2 : 0
+                                                    border.color: Constants.focusRing
+                                                }
+                                                contentItem: RowLayout {
+                                                    spacing: 8
+                                                    Label { text: String(savedTrack.index + 1); color: Constants.textSecondary; Layout.preferredWidth: 36; elide: Text.ElideRight }
+                                                    Label { text: savedTrack.trackData.title; Layout.fillWidth: true; Layout.minimumWidth: 0; elide: Text.ElideRight }
+                                                    RowMenuButton {
+                                                        id: savedTrackAction
+                                                        Accessible.name: qsTr("Track actions")
+                                                        onClicked: savedTrackMenu.openFor(savedTrackAction, savedTrack.index, savedTrack.trackData)
                                                     }
                                                 }
+                                                onClicked: shell.playlistResult(shell.player.playPlaylistAt(shell.selectedPlaylist, index), qsTr("Playing playlist"))
                                             }
-                                            onClicked: shell.playlistResult(shell.player.playPlaylistAt(shell.selectedPlaylist, index), qsTr("Playing playlist"))
-                                        }
-                                        Label {
-                                            anchors.centerIn: parent
-                                            width: parent.width
-                                            wrapMode: Text.WordWrap
-                                            horizontalAlignment: Text.AlignHCenter
-                                            visible: playlistTrackList.count === 0
-                                            text: qsTr("This playlist is empty. Add music to get started.")
-                                            color: Constants.textSecondary
+                                            Label {
+                                                anchors.centerIn: parent
+                                                width: parent.width
+                                                wrapMode: Text.WordWrap
+                                                horizontalAlignment: Text.AlignHCenter
+                                                visible: playlistTrackList.count === 0
+                                                text: qsTr("This playlist is empty. Add music to get started.")
+                                                color: Constants.textSecondary
+                                            }
                                         }
                                     }
                                 }
