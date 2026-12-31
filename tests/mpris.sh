@@ -76,6 +76,22 @@ busctl --user call "$service" "$object" "$interface" Previous
 busctl --user call "$service" "$object" "$interface" Next
 [[ $(track_id) == "$second" ]]
 
+# The #71 stream lacks a seek index and its bitrate estimate exceeds 70 s.
+"$ffmpeg" -loglevel error -f lavfi -i 'anullsrc=r=44100:cl=stereo:d=5' \
+    -f lavfi -i 'anoisesrc=r=44100:d=20:c=pink:s=5:a=0.1' \
+    -filter_complex '[0:a][1:a]concat=n=2:v=0:a=1' -ac 2 -q:a 2 -write_xing 0 "$work/variable.mp3"
+busctl --user call "$service" "$object" "$interface" OpenUri s "file://$work/variable.mp3"
+for attempt in {1..40}; do
+    metadata=$(busctl --user get-property "$service" "$object" "$interface" Metadata)
+    if [[ "$metadata" == *variable.mp3* && "$metadata" =~ 25[0-9]{6} ]]; then
+        break
+    fi
+    sleep 0.1
+done
+[[ "$metadata" == *variable.mp3* ]]
+grep -Eq '"mpris:length" x 25[0-9]{6} ' <<< "$metadata"
+[[ $(busctl --user get-property "$service" "$object" "$interface" CanSeek) == 'b false' ]]
+
 kill "$pid"
 wait "$pid" 2>/dev/null || true
 unset pid
