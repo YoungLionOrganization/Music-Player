@@ -17,7 +17,7 @@ Select **Playlists → + New** and choose:
 - **Import playlist…:** import M3U, M3U8 or PLS. Use the filename as the default name.
 - **Save current queue:** save the temporary queue as a new list.
 
-Folder creation runs in the background, displays progress, and selects the new playlist when it finishes. Files are ordered by path, common audio extensions are matched case-insensitively, symlinks are not followed, and duplicate canonical paths are excluded. A folder playlist is a snapshot, not a live synchronized folder.
+Folder creation runs in the background, displays progress, and selects the new playlist when it finishes. Files are ordered by path, common audio extensions are matched case-insensitively, symlinks are not followed, and duplicate canonical paths are excluded. By default, a folder playlist is a snapshot. Enable **Keep linked with folder** in the creation dialog (unchecked by default, with a collapsible explanation) to watch the folder automatically: newly added audio files (including subfolders when recursive) are appended to the playlist and to any live queue groups linked to it without removing existing entries or deleting files. Linked playlists also allow creating an initially empty list and provide **Check linked folder now** and **Unlink folder** in the playlist actions menu.
 
 ## Edit and play
 
@@ -34,6 +34,8 @@ Android document-provider folders and playlist files represented by content URIs
 ## Appearance
 
 Open **Settings → Appearance → Theme color**. Choose Gold, Blue, Teal, Green, Violet, Rose, Orange or a custom RGB color. The chosen color updates the full application palette: backgrounds, panels, neutral controls, text tints, outlines, selections, focus indicators, sliders and every bundled visualizer without restarting. Both dark and light modes derive custom palettes from neutral bases; resetting restores the original Gold color tokens. Native operating-system file and color dialogs may retain their system appearance. It is saved across sessions. **Reset** restores the original YoungLion Gold palette. The separate logo override remains available; select **Use theme color** to make the logo follow the overall accent. Third-party plugins with hardcoded colors may not follow the theme.
+
+Open **Settings → Appearance → Language** to choose **System default**, **English**, **Azərbaycanca**, **Türkçe**, **Русский** or **Deutsch**. Language changes apply live across the interface without restarting or interrupting playback and are saved across sessions.
 
 ## Live playlist groups
 
@@ -54,8 +56,10 @@ linked groups, not its source audio. The queue group manager can remove a
 whole group or unlink it into individual tracks. Individual linked rows are
 not independently editable until unlinked, preventing a queue-only edit from
 silently changing a saved playlist or being undone on its next synchronization.
-Manual tracks can be reordered within their own groups. No periodic playlist
-refresh or filesystem polling is used.
+Manual tracks can be reordered within their own groups. Queue groups react to
+playlist edits rather than polling on their own; only playlists explicitly
+created with **Keep linked with folder** watch their linked folder via OS file
+watchers (desktop) or content observers and foreground checks (Android).
 
 Groups can be moved as whole units without restarting the active track. Unchanged
 Studio membership snapshots do not rewrite the ordered playlist table or trigger
