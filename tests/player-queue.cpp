@@ -1298,6 +1298,29 @@ static bool shuffleQueue(const QTemporaryDir &data, const QUrl &tone)
             }
             ok &= check(!bag.next(), "Seeded bag did not exhaust");
         }
+
+        bag.reset(ids, 11);
+        const auto preview = bag.next();
+        const auto removed = bag.next(preview);
+        if (!check(preview && removed && preview != removed && bag.next() == preview,
+                   "Speculative selection consumed a turn")) return false;
+        bag.select(ids, preview, false);
+        auto edited = ids;
+        edited.removeOne(removed);
+        edited.move(0, 2);
+        edited.insert(1, 15);
+        bag.reconcile(ids, edited);
+        QSet<quint64> expected(edited.cbegin(), edited.cend());
+        expected.remove(11);
+        expected.remove(preview);
+        while (const auto id = bag.next()) {
+            if (!check(expected.remove(id), "Reconciliation duplicated or revived a turn")) return false;
+            bag.select(edited, id, false);
+        }
+        if (!check(expected.isEmpty(), "Reconciliation skipped a turn")) return false;
+        const auto wrap = bag.wrap(edited, bag.current());
+        if (!check(wrap != bag.current() && wrap == bag.wrap(edited, bag.current()) && !bag.next(),
+                   "Repeat preview consumed or changed the next cycle")) return false;
     }
     QList<int> order{0};
     for (int i = 1; i < 4; ++i) {
@@ -1367,6 +1390,46 @@ static bool shuffleQueue(const QTemporaryDir &data, const QUrl &tone)
                         player.entryId() == visited, "Removing the final turn restarted an exhausted cycle");
         }
     }
+    // Exhaust the cycle, then append while Repeat All is preparing a
+    // previously visited entry. The new occurrence still owns this turn.
+    player.clearQueue();
+    player.enqueueMany({recording, recording});
+    player.setRepeat(1);
+    player.setTransitionMode(1);
+    player.setTransitionDuration(1000);
+    player.playAt(1);
+    const auto outgoing = player.entryId();
+    if (!check(waitFor([&] { return player.transitioning(); }), "No repeat preload")) return false;
+    player.enqueue(recording);
+    if (!check(waitFor([&] { return player.entryId() != outgoing && progressing(); }) &&
+               player.index() == 2, "Repeat preload bypassed a newly appended occurrence")) return false;
+    player.setTransitionMode(0);
+    player.setRepeat(0);
+    if (!check(waitFor([&] { return player.playbackState() == Player::PlaybackState::Ended; }) &&
+               player.index() == 2 && !player.canGoNext(), "Shuffle did not stop at natural exhaustion")) return false;
+
+    player.setShuffle(false);
+    player.setShuffle(true);
+    const auto active = player.entryId();
+    const auto generation = player.entryGeneration();
+    player.setRepeat(2);
+    player.play();
+    if (!check(waitFor([&] { return player.entryGeneration() > generation && progressing(); }) &&
+               player.entryId() == active, "Repeat One consumed a new shuffle turn")) return false;
+    player.pause();
+    player.next();
+    const auto second = player.entryId();
+    player.next();
+    ok &= check(player.paused() && active != second && player.entryId() != active &&
+                player.entryId() != second && !player.canGoNext(), "Toggle or manual Next lost a shuffle turn");
+    player.setRepeat(1);
+    player.remove(player.index());
+    const auto wrapped = player.entryId();
+    player.setRepeat(0);
+    ok &= check(wrapped == active && player.canGoNext() && player.paused(),
+                "Removing the last turn failed to begin a fresh cycle");
+    player.next();
+    ok &= check(player.entryId() == second && !player.canGoNext(), "Repeat cycle lost its final survivor");
     return ok;
 }
 
