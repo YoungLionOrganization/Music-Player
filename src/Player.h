@@ -428,6 +428,8 @@ private:
     QAudioOutput *m_audio = &m_outputA;
     QTimer m_transitionTimer;
     void armPlaybackDeadline();
+    void scheduleZeroStartRecovery();
+    void scheduleIncomingZeroStartRecovery();
     void suspendPlayback();
     void recoverStream(bool checkServer);
     void finishStreamCheck(bool transient);
@@ -439,6 +441,12 @@ private:
     qint64 m_streamPosition = 0;
     QTimer m_watchdog{this};
     qint64 m_watchdogPosition = 0;
+    QTimer m_zeroStartTimer{this};
+    QTimer m_incomingZeroStartTimer{this};
+    bool m_zeroStartRecovered = false;
+    bool m_incomingZeroStartRecovered = false;
+    int m_zeroStartGeneration = 0;
+    quint64 m_incomingZeroStartSerial = 0;
     QElapsedTimer m_transitionClock;
     QElapsedTimer m_pendingClock;
     qreal m_masterVolume = 0.7;

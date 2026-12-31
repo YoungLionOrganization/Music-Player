@@ -407,6 +407,7 @@ Player::Player(QObject *parent)
             return;
         }
         m_watchdog.stop();
+        m_zeroStartTimer.stop();
         m_retryRequired = true;
         m_transport = PlaybackState::Failed;
         m_error = tr("Playback stopped responding. Press Play to retry.");
@@ -415,6 +416,38 @@ Player::Player(QObject *parent)
         clearAnalysis();
         emit stateChanged();
         save();
+    });
+    // Work around Qt 6.8.3 QTBUG-135307: MP3s with embedded attached_pic art
+    // and positive encoder delay stall at BufferedMedia/position 0 with no PCM
+    // because the demuxer drops the file on AV_NOPTS_VALUE underflow. A single
+    // bounded seek to 0 recreates the demuxer past the attached_pic packet.
+    for (auto *timer : {&m_zeroStartTimer, &m_incomingZeroStartTimer}) {
+        timer->setSingleShot(true);
+        timer->setTimerType(Qt::PreciseTimer);
+        timer->setInterval(180);
+    }
+    connect(&m_zeroStartTimer, &QTimer::timeout, this, [this] {
+        if (m_zeroStartGeneration != m_entryGeneration || m_zeroStartRecovered
+            || !playRequested() || (m_focusRequired && !m_focusGranted) || interrupted()
+            || !playing() || m_firstPcm || m_firstPosition || m_resume > 0
+            || m_media->mediaStatus() != QMediaPlayer::BufferedMedia
+            || m_media->position() != 0 || !m_media->isSeekable() || m_media->duration() <= 0)
+            return;
+        m_zeroStartRecovered = true;
+        tracePlayback("recover-zero-start");
+        m_media->setPosition(0);
+    });
+    connect(&m_incomingZeroStartTimer, &QTimer::timeout, this, [this] {
+        auto *media = otherMedia();
+        if (m_incomingZeroStartSerial != m_transitionSerial || m_incomingZeroStartRecovered
+            || m_pendingIndex < 0 || m_pendingIndex >= m_queue.size() || !m_incomingStarted
+            || media->source() != m_queue.at(m_pendingIndex)
+            || media->mediaStatus() != QMediaPlayer::BufferedMedia
+            || media->playbackState() != QMediaPlayer::PlayingState
+            || media->position() != 0 || !media->isSeekable() || media->duration() <= 0)
+            return;
+        m_incomingZeroStartRecovered = true;
+        media->setPosition(0);
     });
     m_transitionTimer.setTimerType(Qt::PreciseTimer);
     m_transitionTimer.setInterval(10);
@@ -597,6 +630,8 @@ Player::~Player()
     m_playlistFolderDebounce.stop();
     m_playlistZeroByteRetry.stop();
     m_androidFolderTimer.stop();
+    m_zeroStartTimer.stop();
+    m_incomingZeroStartTimer.stop();
     if (m_mp3Probe) m_mp3Probe->cancel();
     if (m_importControl) m_importControl->cancel();
     m_transitionTimer.stop();
@@ -761,6 +796,7 @@ void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
         }
         if (!m_firstPosition && position() > 0 && playing()) {
             m_firstPosition = true;
+            m_zeroStartTimer.stop();
             if (playRequested()) m_queueModel.setFailed(entryId(), false);
             tracePlayback("first-position");
             emit stateChanged();
@@ -820,6 +856,8 @@ void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
                     if (generation != m_entryGeneration || m_media->source() != failed) return;
                     ++m_entryGeneration;
                     m_firstPcm = m_firstPosition = false;
+                    m_zeroStartRecovered = false;
+                    m_zeroStartTimer.stop();
                     m_watchdog.stop();
                     m_media->setSource(alternate);
                     if (playRequested() && (!m_focusRequired || m_focusGranted)) {
@@ -834,6 +872,7 @@ void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
         cancelTransition();
         m_transport = PlaybackState::Failed;
         m_watchdog.stop();
+        m_zeroStartTimer.stop();
         m_retryRequired = true;
         // Stop on the failed occurrence after any provider fallback is exhausted.
         // Only an explicit command may retry or move past it, even under repeat.
@@ -850,10 +889,14 @@ void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
                 QTimer::singleShot(0,this,[this,media,serial=m_transitionSerial] {
                     if (serial==m_transitionSerial && media!=m_media && m_pendingIndex>=0) fallbackTransition();
                 });
+            else if (m_pendingIndex>=0 && status==QMediaPlayer::BufferedMedia)
+                scheduleIncomingZeroStartRecovery();
             return;
         }
         tracePlayback("status");
         restorePosition();
+        if (status==QMediaPlayer::BufferedMedia)
+            scheduleZeroStartRecovery();
         if (status!=QMediaPlayer::EndOfMedia) {
             emit stateChanged();
             return;
@@ -889,6 +932,7 @@ void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
         if (media==m_media) {
             // A queued buffer from the retired source can arrive during the next load.
             if (buffer.isValid() && !playing()) return;
+            if (buffer.isValid()) m_zeroStartTimer.stop();
             if (buffer.isValid() && m_watchdog.isActive()) m_watchdog.start();
             if (!m_firstPcm && buffer.isValid()) {
                 m_firstPcm = true;
@@ -940,6 +984,8 @@ bool Player::beginTransition(int index,bool automatic,bool backward)
     m_progress=0;
     m_fadeOut=m_transitionMode==int(younglion::TransitionMode::Fade);
     m_incomingStarted=false;
+    m_incomingZeroStartTimer.stop();
+    m_incomingZeroStartRecovered=false;
     m_transitionGuard=true;
     otherAudio()->setVolume(0);
     otherMedia()->setSource(m_queue.at(index));
@@ -959,6 +1005,7 @@ void Player::startIncoming()
     m_incomingStarted=true;
     m_pendingClock.restart();
     otherMedia()->play();
+    scheduleIncomingZeroStartRecovery();
 }
 
 void Player::activateIncoming()
@@ -977,6 +1024,10 @@ void Player::activateIncoming()
     }
     ++m_entryGeneration;
     m_firstPcm = m_firstPosition = false;
+    m_zeroStartTimer.stop();
+    m_incomingZeroStartTimer.stop();
+    m_zeroStartRecovered = true;
+    m_incomingZeroStartRecovered = false;
     m_failedSources.clear();
     m_index=m_pendingIndex;
     if (m_shuffle) m_order.select(m_ids, entryId(), m_pendingBackward);
@@ -1073,6 +1124,8 @@ void Player::cancelTransition()
     }
     ++m_transitionSerial;
     m_transitionTimer.stop();
+    m_incomingZeroStartTimer.stop();
+    m_incomingZeroStartRecovered=false;
     m_pendingIndex=-1; m_fading=false; m_fadeOut=false; m_incomingStarted=false;
     m_progress=0;
     m_transitionGuard=true;
@@ -1211,6 +1264,7 @@ void Player::stop()
     cancelStreamRetry();
     m_watchdog.stop();
     m_streamPosition = 0;
+    m_zeroStartTimer.stop();
     closeTrackDetails();
     m_transport = PlaybackState::Stopped;
     m_media->stop();
@@ -3238,6 +3292,8 @@ void Player::select(int index, bool backward)
     m_watchdog.stop();
     m_streamAttempts = 0;
     m_streamPosition = 0;
+    m_zeroStartTimer.stop();
+    m_zeroStartRecovered = false;
     m_retryRequired = false;
     cancelTransition();
     // setSource stops the old deck synchronously. Retire it before publishing
@@ -3364,6 +3420,7 @@ void Player::recoverStream(bool checkServer)
 {
     if (!playRequested() || interrupted() || m_streamProbe || m_streamRetry.isActive()) return;
     m_watchdog.stop();
+    m_zeroStartTimer.stop();
     if (m_streamPosition > 0 && seekable()) m_resume = m_streamPosition;
     m_retryRequired = true;
     suspendPlayback();
@@ -3406,6 +3463,32 @@ void Player::armPlaybackDeadline()
     m_watchdog.start();
 }
 
+void Player::scheduleZeroStartRecovery()
+{
+    if (isStream(source()) || m_zeroStartRecovered || m_zeroStartTimer.isActive()
+        || !playRequested() || (m_focusRequired && !m_focusGranted) || interrupted()
+        || !playing() || m_firstPcm || m_firstPosition || m_resume > 0
+        || m_media->mediaStatus() != QMediaPlayer::BufferedMedia
+        || m_media->position() != 0 || !m_media->isSeekable() || m_media->duration() <= 0)
+        return;
+    m_zeroStartGeneration = m_entryGeneration;
+    m_zeroStartTimer.start();
+}
+
+void Player::scheduleIncomingZeroStartRecovery()
+{
+    auto *media = otherMedia();
+    if (m_incomingZeroStartRecovered || m_incomingZeroStartTimer.isActive()
+        || m_pendingIndex < 0 || m_pendingIndex >= m_queue.size() || !m_incomingStarted
+        || media->source() != m_queue.at(m_pendingIndex)
+        || media->mediaStatus() != QMediaPlayer::BufferedMedia
+        || media->playbackState() != QMediaPlayer::PlayingState
+        || media->position() != 0 || !media->isSeekable() || media->duration() <= 0)
+        return;
+    m_incomingZeroStartSerial = m_transitionSerial;
+    m_incomingZeroStartTimer.start();
+}
+
 void Player::suspendPlayback()
 {
     // Qt can queue Play during LoadingMedia while reporting StoppedState.
@@ -3443,6 +3526,8 @@ void Player::play()
         m_streamPosition = 0;
         // A retry must reopen even when the selected URL hasn't changed.
         ++m_entryGeneration;
+        m_zeroStartTimer.stop();
+        m_zeroStartRecovered = false;
         m_error.clear();
         m_failedSources.clear();
         checkMp3Duration();
@@ -3455,6 +3540,7 @@ void Player::play()
     }
     armPlaybackDeadline();
     m_media->play();
+    scheduleZeroStartRecovery();
     // Qt can defer Play without a playbackStateChanged signal while loading.
     emit stateChanged();
 }
@@ -3464,6 +3550,7 @@ void Player::interruptAudioFocus(qint64 request)
     if (!request || request != focusRequest() || !m_focusGranted) return;
     cancelStreamRetry();
     m_watchdog.stop();
+    m_zeroStartTimer.stop();
     m_interrupted = true;
     m_focusGranted = false;
     tracePlayback("focus-interrupted");
@@ -3493,6 +3580,7 @@ void Player::pause()
 {
     cancelStreamRetry();
     m_watchdog.stop();
+    m_zeroStartTimer.stop();
     m_transport = PlaybackState::Paused;
     tracePlayback("pause");
     suspendPlayback();
@@ -3554,6 +3642,8 @@ void Player::seek(qint64 position)
     // a pending restore even before Qt advertises seekability.
     m_resume = -1;
     if (seekable()) {
+        m_zeroStartTimer.stop();
+        m_zeroStartRecovered = true;
         cancelTransition();
         m_autoAttempted=false;
         clearAnalysis();

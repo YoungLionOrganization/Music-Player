@@ -297,6 +297,125 @@ bool taggedDetails(const QTemporaryDir &data, const QString &ffmpeg)
                  "Tagged MP3 missing genre or bounded embedded artwork");
 }
 
+bool mp3ArtworkRecovery(const QTemporaryDir &data, const QString &ffmpeg)
+{
+    const auto coverJpg = data.filePath("cover.jpg");
+    const auto coverPng = data.filePath("cover.png");
+    if (QProcess::execute(ffmpeg, {"-y", "-loglevel", "error", "-f", "lavfi", "-i",
+            "color=c=red:s=200x200:d=1", "-frames:v", "1", coverJpg}) != 0)
+        return check(false, "Failed to generate JPEG cover fixture");
+    if (QProcess::execute(ffmpeg, {"-y", "-loglevel", "error", "-f", "lavfi", "-i",
+            "color=c=blue:s=200x200:d=1", "-frames:v", "1", coverPng}) != 0)
+        return check(false, "Failed to generate PNG cover fixture");
+
+    const auto makeArtMp3 = [&](const QString &name, int freq, const QString &dur,
+                                const QString &cover, const QString &vcodec,
+                                const QStringList &acodecArgs, const QString &id3Ver) {
+        const auto out = data.filePath(name);
+        QStringList args{"-y", "-loglevel", "error", "-f", "lavfi", "-i",
+            QString("sine=frequency=%1:duration=%2").arg(freq).arg(dur),
+            "-i", cover, "-map", "0:a", "-map", "1:v"};
+        args << acodecArgs << "-c:v" << vcodec << "-disposition:v:0" << "attached_pic"
+             << "-id3v2_version" << id3Ver << out;
+        return QProcess::execute(ffmpeg, args) == 0 ? QUrl::fromLocalFile(out) : QUrl();
+    };
+
+    const auto artA = makeArtMp3("art-a.mp3", 440, "1.3", coverJpg, "mjpeg",
+                                 {"-c:a", "libmp3lame", "-b:a", "192k"}, "3");
+    const auto artB = makeArtMp3("art-b.mp3", 660, "3.5", coverPng, "png",
+                                 {"-c:a", "libmp3lame", "-q:a", "2"}, "4");
+    const auto artC = makeArtMp3("art-c.mp3", 880, "3.5", coverJpg, "mjpeg",
+                                 {"-c:a", "libmp3lame", "-b:a", "192k"}, "3");
+    if (!artA.isValid() || !artB.isValid() || !artC.isValid())
+        return check(false, "Failed to generate MP3 attached_pic fixtures");
+
+    bool ok = true;
+    Player player;
+    player.setVisualizationActive(true);
+    bool nonzeroRms = false;
+    QObject::connect(&player, &Player::audioChanged, [&] {
+        if (player.scopeRms() > 0.001) nonzeroRms = true;
+    });
+
+    // 1. Cold start on VBR ID3v2.4 PNG attached_pic MP3 without manual seek, plus pause/resume.
+    player.setTransitionMode(0);
+    player.enqueueMany({artB, artC, artA});
+    player.play();
+    ok &= check(waitFor([&] { return player.position() > 250 && nonzeroRms; }, 2500),
+                "Cold start on MP3 with embedded artwork stalled at 0:00");
+    player.pause();
+    const qint64 pausedAt = player.position();
+    player.play();
+    ok &= check(waitFor([&] { return player.position() > pausedAt + 150; }, 2500),
+                "Pause/resume on MP3 with embedded artwork failed to advance");
+
+    // 2. Manual Next (transitions Off) onto CBR ID3v2.3 JPEG attached_pic MP3.
+    player.next();
+    ok &= check(waitFor([&] { return player.index() == 1 && player.position() > 250; }, 2500),
+                "Manual Next onto MP3 with embedded artwork stalled at 0:00");
+
+    // 3. Pause shortly after play() cancels pending zero-start recovery.
+    player.stop();
+    player.clearQueue();
+    player.enqueue(artB);
+    player.play();
+    QEventLoop waitShort;
+    QTimer::singleShot(25, &waitShort, &QEventLoop::quit);
+    waitShort.exec();
+    player.pause();
+    QEventLoop waitAfterPause;
+    QTimer::singleShot(400, &waitAfterPause, &QEventLoop::quit);
+    waitAfterPause.exec();
+    ok &= check(!player.playing() && player.paused(),
+                "Pause shortly after play() did not cancel zero-start recovery");
+
+    // 4. Natural EndOfMedia on short artA advances into artB without manual seek.
+    player.stop();
+    player.clearQueue();
+    player.setTransitionMode(0);
+    player.enqueueMany({artA, artB});
+    player.play();
+    ok &= check(waitFor([&] { return player.index() == 1 && player.position() > 200; }, 4500),
+                "Natural advance onto MP3 with embedded artwork stalled at 0:00");
+
+    // 5. Manual Crossfade (2), Manual Fade (1), and Auto Crossfade (2) complete well before 3500ms fallback.
+    player.stop();
+    player.clearQueue();
+    player.enqueueMany({artA, artB, artC});
+    player.setTransitionDuration(600);
+    player.setTransitionMode(2);
+    player.play();
+    ok &= check(waitFor([&] { return player.position() > 200; }, 2500),
+                "Manual crossfade setup failed");
+    QElapsedTimer clock;
+    clock.start();
+    player.next();
+    ok &= check(player.transitioning(), "Manual crossfade did not start");
+    ok &= check(waitFor([&] { return player.index() == 1 && player.position() > 200; }, 2000)
+                && clock.elapsed() < 2000,
+                "Manual crossfade into MP3+artwork timed out or stalled");
+
+    player.setTransitionMode(1);
+    clock.restart();
+    player.next();
+    ok &= check(player.transitioning(), "Manual fade did not start");
+    ok &= check(waitFor([&] { return player.index() == 2 && player.position() > 200; }, 2000)
+                && clock.elapsed() < 2000,
+                "Manual fade into MP3+artwork timed out or stalled");
+
+    player.stop();
+    player.clearQueue();
+    player.setTransitionDuration(500);
+    player.setTransitionMode(2);
+    player.enqueueMany({artA, artB});
+    player.play();
+    ok &= check(waitFor([&] { return player.transitioning(); }, 2500),
+                "Automatic crossfade did not start on MP3+artwork pair");
+    ok &= check(waitFor([&] { return player.index() == 1 && player.position() > 200; }, 2500),
+                "Automatic crossfade into MP3+artwork stalled");
+    return ok;
+}
+
 static qint64 residentKiB()
 {
 #ifdef Q_OS_LINUX
@@ -1216,6 +1335,9 @@ int main(int argc, char **argv)
     if (app.arguments().value(1) == "--mp3-timeline")
         return mp3Timeline(data, QUrl::fromLocalFile(app.arguments().value(2)),
                            app.arguments().value(3).toLongLong(), app.arguments().value(4)) ? 0 : 1;
+
+    if (app.arguments().value(1) == "--mp3-artwork")
+        return mp3ArtworkRecovery(data, app.arguments().value(2)) ? 0 : 1;
 
     if (app.arguments().value(1) == "--decode-local")
         return decodeLocal(QUrl::fromLocalFile(app.arguments().value(2)),
