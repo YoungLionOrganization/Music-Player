@@ -2238,11 +2238,16 @@ Item {
                                 objectName: "localLinkSettings"
                                 visible: settingsPanel.category === 4
                                 Layout.fillWidth: true
-                                spacing: 8
+                                spacing: 10
                                 readonly property var service: shell.player.localLink
                                 readonly property var info: service ? service.state : ({})
                                 readonly property var pending: info.offer || ({})
                                 readonly property var review: info.review || ({})
+                                readonly property bool isConnected: !!info.peer
+                                readonly property bool isPairing: !!info.compare
+                                readonly property bool isReady: linkSwitch.checked && !!(info.scanning || info.listening)
+                                readonly property bool hasInterfaces: (info.interfaces || []).length > 0
+                                property bool advancedOpen: false
                                 property var chosen: []
                                 property string playlist: ""
                                 property string pendingId: pending.collection || ""
@@ -2250,6 +2255,25 @@ Item {
                                     acceptSummary.checked = false
                                     acceptCover.checked = false
                                     acceptLyrics.checked = false
+                                }
+                                onInfoChanged: {
+                                    if (!deviceName.activeFocus && info.deviceName)
+                                        deviceName.text = info.deviceName
+                                    if (!linkPort.activeFocus && info.port)
+                                        linkPort.text = String(info.port)
+                                    if (info.local) {
+                                        const idx = (info.interfaces || []).indexOf(info.local)
+                                        if (idx >= 0 && localInterface.currentIndex !== idx)
+                                            localInterface.currentIndex = idx
+                                    }
+                                }
+                                function activeInterface() {
+                                    if (localInterface.currentText && localInterface.currentText.length > 0)
+                                        return localInterface.currentText
+                                    if (info.local && info.local.length > 0)
+                                        return info.local
+                                    const list = info.interfaces || []
+                                    return list.length > 0 ? list[0] : ""
                                 }
                                 function run(action, args) {
                                     if (action === "approve") {
@@ -2277,326 +2301,639 @@ Item {
                                     linkSwitch.forceActiveFocus()
                                 }
                                 function network(action) {
-                                    run(action, {local: localInterface.currentText, peer: remoteHost.text.trim(),
+                                    run(action, {local: activeInterface(), peer: remoteHost.text.trim(),
                                                  port: Number(linkPort.text), pair: enroll.checked})
                                 }
 
-                                Switch {
-                                    id: linkSwitch
-                                    objectName: "localLinkSwitch"
-                                    text: qsTr("Local Link")
-                                    enabled: !!linkPanel.service
-                                    checked: !!linkPanel.service && linkPanel.service.enabled
-                                    onClicked: linkPanel.service.enabled = checked
-                                }
-                                Label {
+                                // Card 1: Master switch & clear status pill
+                                Rectangle {
                                     Layout.fillWidth: true
-                                    wrapMode: Text.WrapAnywhere
-                                    textFormat: Text.PlainText
-                                    text: linkPanel.info.status || qsTr("Share only selected music on a trusted local network.")
+                                    radius: 12
+                                    color: Constants.surfaceRaised
+                                    border.color: Constants.borderSubtle
+                                    implicitHeight: statusCard.implicitHeight + 24
+
+                                    ColumnLayout {
+                                        id: statusCard
+                                        anchors.fill: parent
+                                        anchors.margins: 12
+                                        spacing: 8
+
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 8
+                                            Switch {
+                                                id: linkSwitch
+                                                objectName: "localLinkSwitch"
+                                                Layout.fillWidth: true
+                                                text: qsTr("Local Link")
+                                                enabled: !!linkPanel.service
+                                                checked: !!linkPanel.service && linkPanel.service.enabled
+                                                onClicked: linkPanel.service.enabled = checked
+                                            }
+                                            Rectangle {
+                                                radius: 10
+                                                color: linkPanel.isConnected ? Constants.successSoft
+                                                     : linkPanel.isPairing ? Constants.warningSoft
+                                                     : linkPanel.isReady ? Constants.primarySoft
+                                                     : Constants.surfaceHover
+                                                implicitWidth: pillLabel.implicitWidth + 16
+                                                implicitHeight: pillLabel.implicitHeight + 8
+                                                Label {
+                                                    id: pillLabel
+                                                    anchors.centerIn: parent
+                                                    font.pixelSize: 12
+                                                    font.weight: Font.DemiBold
+                                                    color: linkPanel.isConnected ? Constants.success
+                                                         : linkPanel.isPairing ? Constants.warning
+                                                         : linkPanel.isReady ? Constants.accent
+                                                         : Constants.textSecondary
+                                                    text: !linkSwitch.checked ? qsTr("Off")
+                                                        : linkPanel.isConnected ? qsTr("Connected")
+                                                        : linkPanel.isPairing ? qsTr("Pairing")
+                                                        : linkPanel.isReady ? qsTr("Ready")
+                                                        : qsTr("Offline")
+                                                }
+                                            }
+                                        }
+                                        Label {
+                                            Layout.fillWidth: true
+                                            wrapMode: Text.WordWrap
+                                            textFormat: Text.PlainText
+                                            color: Constants.textSecondary
+                                            text: linkPanel.info.status || qsTr("Share only selected music on a trusted local network.")
+                                        }
+                                        Rectangle {
+                                            visible: linkSwitch.checked && linkPanel.isConnected
+                                            Layout.fillWidth: true
+                                            radius: 10
+                                            color: Constants.successSoft
+                                            border.color: Constants.successBorder
+                                            implicitHeight: connectedRow.implicitHeight + 16
+                                            RowLayout {
+                                                id: connectedRow
+                                                anchors.fill: parent
+                                                anchors.margins: 8
+                                                spacing: 8
+                                                Label {
+                                                    Layout.fillWidth: true
+                                                    textFormat: Text.PlainText
+                                                    wrapMode: Text.WrapAnywhere
+                                                    font.pixelSize: 12
+                                                    text: linkPanel.info.peer || ""
+                                                }
+                                                ThemeButton {
+                                                    text: qsTr("Disconnect")
+                                                    onClicked: linkPanel.run("disconnect")
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
-                                ColumnLayout {
+
+                                // Card 2: Prominent fingerprint verification when pairing
+                                Rectangle {
+                                    visible: linkSwitch.checked && linkPanel.isPairing
+                                    Layout.fillWidth: true
+                                    radius: 12
+                                    color: Constants.primarySoft
+                                    border.width: 2
+                                    border.color: Constants.accent
+                                    implicitHeight: verifyCard.implicitHeight + 24
+
+                                    ColumnLayout {
+                                        id: verifyCard
+                                        anchors.fill: parent
+                                        anchors.margins: 12
+                                        spacing: 8
+
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: qsTr("Verify device fingerprints")
+                                            font.pixelSize: 16
+                                            font.weight: Font.DemiBold
+                                        }
+                                        Label {
+                                            Layout.fillWidth: true
+                                            wrapMode: Text.WordWrap
+                                            color: Constants.textSecondary
+                                            text: qsTr("Check that both codes match on the other device before confirming.")
+                                        }
+                                        Rectangle {
+                                            Layout.fillWidth: true
+                                            radius: 8
+                                            color: Constants.surface
+                                            border.color: Constants.borderSubtle
+                                            implicitHeight: pinText.implicitHeight + 16
+                                            Label {
+                                                id: pinText
+                                                anchors.fill: parent
+                                                anchors.margins: 8
+                                                wrapMode: Text.WrapAnywhere
+                                                textFormat: Text.PlainText
+                                                font.family: "monospace"
+                                                font.pixelSize: 12
+                                                text: linkPanel.info.compare || ""
+                                            }
+                                        }
+                                        Flow {
+                                            Layout.fillWidth: true
+                                            spacing: 8
+                                            AccentButton {
+                                                text: qsTr("Both fingerprints match")
+                                                onClicked: linkPanel.run("confirm", {pins: linkPanel.info.compare})
+                                            }
+                                            ThemeButton {
+                                                text: qsTr("Cancel")
+                                                onClicked: linkPanel.run("disconnect")
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Card 3: Nearby devices hero card
+                                Rectangle {
+                                    visible: linkSwitch.checked && !linkPanel.isConnected && !linkPanel.isPairing
+                                    Layout.fillWidth: true
+                                    radius: 12
+                                    color: Constants.surfaceRaised
+                                    border.color: Constants.borderSubtle
+                                    implicitHeight: nearbyCard.implicitHeight + 24
+
+                                    ColumnLayout {
+                                        id: nearbyCard
+                                        anchors.fill: parent
+                                        anchors.margins: 12
+                                        spacing: 8
+
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 8
+                                            Label {
+                                                Layout.fillWidth: true
+                                                text: qsTr("Nearby devices")
+                                                font.pixelSize: 16
+                                                font.weight: Font.DemiBold
+                                            }
+                                            ThemeButton {
+                                                text: qsTr("Scan again")
+                                                icon.source: shell.artwork("refresh")
+                                                icon.width: 18
+                                                icon.height: 18
+                                                onClicked: linkPanel.run("ready", {
+                                                    local: linkPanel.activeInterface(),
+                                                    port: Number(linkPort.text) || 46238,
+                                                    label: deviceName.text,
+                                                    visible: visibleCheck.checked
+                                                })
+                                            }
+                                        }
+                                        ThemeTextField {
+                                            id: deviceName
+                                            Layout.fillWidth: true
+                                            maximumLength: 48
+                                            text: linkPanel.info.deviceName || ""
+                                            placeholderText: qsTr("Public device name")
+                                            Accessible.name: placeholderText
+                                            onEditingFinished: linkPanel.run("setName", {label: text})
+                                        }
+                                        CheckBox {
+                                            id: visibleCheck
+                                            text: qsTr("Visible on this network")
+                                            checked: !!linkPanel.info.visible
+                                            onClicked: linkPanel.run("visibility", {
+                                                local: linkPanel.activeInterface(),
+                                                label: deviceName.text,
+                                                visible: checked
+                                            })
+                                        }
+                                        Repeater {
+                                            model: linkPanel.info.nearby || []
+                                            delegate: Rectangle {
+                                                required property var modelData
+                                                Layout.fillWidth: true
+                                                radius: 10
+                                                color: Constants.surface
+                                                border.color: Constants.borderSubtle
+                                                implicitHeight: peerRow.implicitHeight + 16
+                                                RowLayout {
+                                                    id: peerRow
+                                                    anchors.fill: parent
+                                                    anchors.margins: 8
+                                                    spacing: 8
+                                                    ColumnLayout {
+                                                        Layout.fillWidth: true
+                                                        spacing: 2
+                                                        Label {
+                                                            Layout.fillWidth: true
+                                                            textFormat: Text.PlainText
+                                                            elide: Text.ElideRight
+                                                            font.weight: Font.DemiBold
+                                                            text: modelData.name
+                                                        }
+                                                        Label {
+                                                            Layout.fillWidth: true
+                                                            textFormat: Text.PlainText
+                                                            elide: Text.ElideRight
+                                                            font.pixelSize: 12
+                                                            color: Constants.textSecondary
+                                                            text: modelData.address + ":" + modelData.port
+                                                        }
+                                                    }
+                                                    AccentButton {
+                                                        text: qsTr("Connect")
+                                                        onClicked: {
+                                                            remoteHost.text = modelData.address
+                                                            linkPort.text = String(modelData.port)
+                                                            linkPanel.run("connect", {
+                                                                local: linkPanel.activeInterface(),
+                                                                peer: modelData.address,
+                                                                port: modelData.port,
+                                                                pair: true
+                                                            })
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        Label {
+                                            visible: (linkPanel.info.nearby || []).length === 0
+                                            Layout.fillWidth: true
+                                            wrapMode: Text.WordWrap
+                                            color: Constants.textMuted
+                                            text: !linkPanel.hasInterfaces
+                                                ? qsTr("Connect both devices to the same Wi-Fi or local network, then tap Scan again.")
+                                                : qsTr("Open Local Link on another device on the same Wi-Fi network. Devices appear here automatically.")
+                                        }
+                                    }
+                                }
+
+                                // Card 4: Receive, offers, share selection & linked playlists
+                                Rectangle {
                                     visible: linkSwitch.checked
                                     Layout.fillWidth: true
-                                    CheckBox {
-                                        objectName: "localLinkReceive"
-                                        text: qsTr("Receive offers and updates")
-                                        checked: !!linkPanel.info.receive
-                                        onClicked: linkPanel.run("receive", {allow: checked})
-                                    }
-                                    ThemeComboBox {
-                                        id: localInterface
-                                        Layout.fillWidth: true
-                                        model: linkPanel.info.interfaces || []
-                                        Accessible.name: qsTr("Local network address")
-                                    }
-                                    ThemeButton {
-                                        text: qsTr("Refresh interfaces")
-                                        onClicked: linkPanel.run("interfaces")
-                                    }
-                                    ThemeTextField {
-                                        id: linkPort
-                                        Layout.fillWidth: true
-                                        text: "46238"
-                                        Accessible.name: qsTr("Port")
-                                        placeholderText: qsTr("Port")
-                                        validator: IntValidator { bottom: 1; top: 65535 }
-                                        inputMethodHints: Qt.ImhDigitsOnly
-                                    }
-                                    CheckBox { id: enroll; text: qsTr("Pair a new device") }
-                                    ThemeButton { text: qsTr("Listen here"); onClicked: linkPanel.network("listen") }
-                                    ThemeTextField {
-                                        id: deviceName
-                                        Layout.fillWidth: true
-                                        maximumLength: 48
-                                        placeholderText: qsTr("Public device name")
-                                        Accessible.name: placeholderText
-                                    }
-                                    CheckBox {
-                                        text: qsTr("Visible on this network")
-                                        checked: !!linkPanel.info.visible
-                                        onClicked: linkPanel.run("visibility", {local: localInterface.currentText,
-                                            label: deviceName.text, visible: checked})
-                                    }
-                                    ThemeButton {
-                                        text: qsTr("Find nearby devices")
-                                        onClicked: linkPanel.run("discover", {local: localInterface.currentText, label: deviceName.text})
-                                    }
-                                    Repeater {
-                                        model: linkPanel.info.nearby || []
-                                        delegate: ThemeButton {
-                                            required property var modelData
+                                    radius: 12
+                                    color: Constants.surfaceRaised
+                                    border.color: Constants.borderSubtle
+                                    implicitHeight: shareCard.implicitHeight + 24
+
+                                    ColumnLayout {
+                                        id: shareCard
+                                        anchors.fill: parent
+                                        anchors.margins: 12
+                                        spacing: 8
+
+                                        CheckBox {
+                                            objectName: "localLinkReceive"
+                                            text: qsTr("Receive offers and updates")
+                                            checked: !!linkPanel.info.receive
+                                            onClicked: linkPanel.run("receive", {allow: checked})
+                                        }
+                                        Rectangle {
+                                            visible: !!linkPanel.pending.collection
                                             Layout.fillWidth: true
-                                            text: modelData.name + " · " + modelData.address
-                                            onClicked: {
-                                                remoteHost.text = modelData.address
-                                                linkPort.text = modelData.port.toString()
+                                            radius: 10
+                                            color: Constants.surface
+                                            border.color: Constants.accent
+                                            implicitHeight: offerBox.implicitHeight + 16
+                                            ColumnLayout {
+                                                id: offerBox
+                                                anchors.fill: parent
+                                                anchors.margins: 8
+                                                spacing: 6
+                                                Label {
+                                                    Layout.fillWidth: true
+                                                    wrapMode: Text.WrapAnywhere
+                                                    textFormat: Text.PlainText
+                                                    font.weight: Font.DemiBold
+                                                    text: linkPanel.pending.collection
+                                                        ? qsTr("%1 · %2 tracks · %3 bytes").arg(linkPanel.pending.name)
+                                                            .arg((linkPanel.pending.entries || []).length).arg(linkPanel.pending.bytes) : ""
+                                                }
+                                                CheckBox {
+                                                    id: acceptSummary
+                                                    visible: !!(linkPanel.pending.fields & 4)
+                                                    text: qsTr("Save shared artist and album")
+                                                }
+                                                CheckBox {
+                                                    id: acceptCover
+                                                    visible: !!(linkPanel.pending.fields & 1)
+                                                    text: qsTr("Receive cover art")
+                                                }
+                                                CheckBox {
+                                                    id: acceptLyrics
+                                                    visible: !!(linkPanel.pending.fields & 2)
+                                                    text: qsTr("Receive published lyrics")
+                                                }
+                                                Flow {
+                                                    Layout.fillWidth: true
+                                                    spacing: 6
+                                                    ThemeButton {
+                                                        text: qsTr("Metadata only")
+                                                        onClicked: linkPanel.run("approve",{peer: linkPanel.info.peer, id: linkPanel.pending.collection, audio: false})
+                                                    }
+                                                    ThemeButton {
+                                                        visible: !!linkPanel.pending.audio && linkPanel.pending.mode === "link"
+                                                        text: qsTr("Download on demand")
+                                                        onClicked: linkPanel.run("approve",{peer: linkPanel.info.peer, id: linkPanel.pending.collection, demand: true})
+                                                    }
+                                                    ThemeButton {
+                                                        visible: !!linkPanel.pending.audio
+                                                        text: linkPanel.pending.mode === "link" ? qsTr("Auto-download missing audio") : qsTr("Receive audio")
+                                                        onClicked: linkPanel.run("approve",{peer: linkPanel.info.peer, id: linkPanel.pending.collection, audio: true})
+                                                    }
+                                                    ThemeButton { text: qsTr("Reject"); onClicked: linkPanel.run("cancel") }
+                                                }
                                             }
                                         }
-                                    }
-                                    ThemeTextField {
-                                        id: remoteHost
-                                        Layout.fillWidth: true
-                                        placeholderText: qsTr("Other device IP address")
-                                        Accessible.name: placeholderText
-                                    }
-                                    Flow {
-                                        Layout.fillWidth: true
-                                        spacing: 6
-                                        ThemeButton { text: qsTr("Connect"); onClicked: linkPanel.network("connect") }
-                                        ThemeButton { text: qsTr("Disconnect"); onClicked: linkPanel.run("disconnect") }
-                                    }
-                                    Label {
-                                        Layout.fillWidth: true
-                                        wrapMode: Text.WrapAnywhere
-                                        textFormat: Text.PlainText
-                                        text: linkPanel.info.compare || linkPanel.info.peer || ""
-                                        visible: text.length > 0
-                                    }
-                                    ThemeButton {
-                                        visible: !!linkPanel.info.compare
-                                        text: qsTr("Both fingerprints match")
-                                        onClicked: linkPanel.run("confirm",{pins: linkPanel.info.compare})
-                                    }
-                                    Repeater {
-                                        model: linkPanel.info.peers || []
-                                        delegate: RowLayout {
-                                            required property string modelData
+                                        Label {
                                             Layout.fillWidth: true
-                                            Label { Layout.fillWidth: true; text: modelData; wrapMode: Text.WrapAnywhere }
+                                            wrapMode: Text.WrapAnywhere
+                                            textFormat: Text.PlainText
+                                            visible: !!linkPanel.info.queued && linkPanel.info.queued.length > 0
+                                            text: visible ? qsTr("Download queue (%1)").arg(linkPanel.info.queued.length)
+                                                  + "\n" + linkPanel.info.queued.slice(0, 8).join("\n") : ""
+                                        }
+                                        ProgressBar {
+                                            Layout.fillWidth: true
+                                            visible: linkPanel.info.progress !== undefined
+                                            value: linkPanel.info.progress || 0
+                                            Accessible.name: qsTr("Audio transfer")
+                                        }
+                                        Label {
+                                            Layout.fillWidth: true
+                                            textFormat: Text.PlainText
+                                            wrapMode: Text.WrapAnywhere
+                                            color: linkPanel.chosen.length ? Constants.textPrimary : Constants.textSecondary
+                                            text: linkPanel.chosen.length ? qsTr("%1 · %2 tracks").arg(linkPanel.playlist || qsTr("Selection")).arg(linkPanel.chosen.length)
+                                                  : qsTr("Select tracks or a playlist from its actions menu.")
+                                        }
+                                        CheckBox {
+                                            id: includeAudio
+                                            visible: linkPanel.chosen.length > 0
+                                            text: qsTr("Include audio as tag-free WAV")
+                                        }
+                                        CheckBox {
+                                            id: includeSummary
+                                            visible: linkPanel.chosen.length > 0
+                                            text: qsTr("Share indexed title, artist and album")
+                                        }
+                                        CheckBox {
+                                            id: includeCover
+                                            visible: linkPanel.chosen.length > 0
+                                            text: qsTr("Share cover art")
+                                        }
+                                        CheckBox {
+                                            id: includeLyrics
+                                            visible: linkPanel.chosen.length > 0
+                                            text: qsTr("Share published lyrics")
+                                        }
+                                        Label {
+                                            Layout.fillWidth: true
+                                            visible: !!linkPanel.review.collection
+                                            wrapMode: Text.WrapAnywhere
+                                            textFormat: Text.PlainText
+                                            text: visible ? qsTr("%1 · %2 tracks · %3 bytes").arg(linkPanel.review.name)
+                                                .arg(linkPanel.review.count).arg(linkPanel.review.bytes) + "\n"
+                                                + linkPanel.info.id + " → " + linkPanel.review.peer + "\n"
+                                                + [linkPanel.review.audio ? qsTr("Include audio as tag-free WAV") : qsTr("Metadata only"),
+                                                   linkPanel.review.fields & 4 ? qsTr("Share indexed title, artist and album") : "",
+                                                   linkPanel.review.fields & 1 ? qsTr("Share cover art") : "",
+                                                   linkPanel.review.fields & 2 ? qsTr("Share published lyrics") : ""].filter(Boolean).join(" · ") : ""
+                                        }
+                                        Flow {
+                                            visible: linkPanel.chosen.length > 0 || !!linkPanel.review.collection || linkPanel.info.progress !== undefined
+                                            Layout.fillWidth: true
+                                            spacing: 6
                                             ThemeButton {
-                                                text: qsTr("Forget")
-                                                onClicked: linkPanel.run("forget", {id: modelData})
+                                                visible: !!linkPanel.review.collection
+                                                text: qsTr("Confirm copy")
+                                                onClicked: linkPanel.run("sendCopy", {peer: linkPanel.review.peer, id: linkPanel.review.collection})
+                                            }
+                                            ThemeButton {
+                                                visible: !linkPanel.review.collection
+                                                enabled: linkPanel.isConnected && linkPanel.chosen.length > 0
+                                                text: qsTr("Send a copy")
+                                                onClicked: linkPanel.run("copy", {peer: linkPanel.info.peer, name: linkPanel.playlist || qsTr("Received tracks"),
+                                                    tracks: linkPanel.chosen, audio: includeAudio.checked})
+                                            }
+                                            ThemeButton {
+                                                enabled: !linkPanel.review.collection && linkPanel.isConnected && linkPanel.playlist.length > 0
+                                                text: qsTr("Link updates")
+                                                onClicked: linkPanel.run("link", {peer: linkPanel.info.peer, name: linkPanel.playlist, studio: linkPanel.playlist === shell.player.resonancePlaylistName, audio: includeAudio.checked})
+                                            }
+                                            ThemeButton { text: qsTr("Cancel transfer"); onClicked: linkPanel.run("cancel") }
+                                            ThemeButton { text: qsTr("Clear selection"); onClicked: { linkPanel.chosen = []; linkPanel.playlist = "" } }
+                                        }
+                                        Repeater {
+                                            model: linkPanel.info.links || []
+                                            delegate: Rectangle {
+                                                id: savedLink
+                                                required property var modelData
+                                                Layout.fillWidth: true
+                                                radius: 10
+                                                color: Constants.surface
+                                                border.color: Constants.borderSubtle
+                                                implicitHeight: savedLinkCol.implicitHeight + 16
+                                                function manage(action) {
+                                                    linkPanel.run("manage", {id: modelData.collection, operation: action})
+                                                }
+                                                ColumnLayout {
+                                                    id: savedLinkCol
+                                                    anchors.fill: parent
+                                                    anchors.margins: 8
+                                                    spacing: 4
+                                                    Label {
+                                                        Layout.fillWidth: true
+                                                        textFormat: Text.PlainText
+                                                        wrapMode: Text.WrapAnywhere
+                                                        font.weight: Font.DemiBold
+                                                        text: qsTr("%1 · %2 · revision %3").arg(savedLink.modelData.name)
+                                                            .arg(savedLink.modelData.copy ? qsTr("Metadata copy")
+                                                             : savedLink.modelData.deleted ? qsTr("Deleted by owner")
+                                                                : savedLink.modelData.paused ? qsTr("Paused")
+                                                                : savedLink.modelData.owner ? qsTr("Publishing") : qsTr("Following"))
+                                                            .arg(savedLink.modelData.revision)
+                                                    }
+                                                    Label {
+                                                        visible: savedLink.modelData.updated > 0
+                                                        Layout.fillWidth: true
+                                                        wrapMode: Text.WordWrap
+                                                        font.pixelSize: 12
+                                                        color: Constants.textSecondary
+                                                        text: qsTr("Last update %1").arg(new Date(Number(savedLink.modelData.updated) * 1000).toLocaleString())
+                                                    }
+                                                    Label {
+                                                        visible: savedLink.modelData.missing > 0
+                                                        Layout.fillWidth: true
+                                                        textFormat: Text.PlainText
+                                                        wrapMode: Text.WrapAnywhere
+                                                        font.pixelSize: 12
+                                                        color: Constants.warning
+                                                        text: qsTr("%1 unavailable · %2").arg(savedLink.modelData.missing).arg(savedLink.modelData.preview)
+                                                    }
+                                                    Flow {
+                                                        visible: !savedLink.modelData.copy
+                                                        Layout.fillWidth: true
+                                                        spacing: 6
+                                                        ThemeButton {
+                                                            visible: savedLink.modelData.policy === 1 && savedLink.modelData.missing > 0
+                                                            enabled: !savedLink.modelData.paused && linkPanel.info.peer === savedLink.modelData.peer
+                                                            text: qsTr("Download missing")
+                                                            onClicked: savedLink.manage("download")
+                                                        }
+                                                        ThemeButton {
+                                                            visible: !savedLink.modelData.deleted && !savedLink.modelData.paused
+                                                            enabled: linkPanel.info.peer === savedLink.modelData.peer
+                                                                     && (savedLink.modelData.owner || !!linkPanel.info.receive)
+                                                            text: qsTr("Retry")
+                                                            onClicked: savedLink.manage("retry")
+                                                        }
+                                                        ThemeButton {
+                                                            visible: !savedLink.modelData.deleted
+                                                            text: savedLink.modelData.paused ? qsTr("Resume") : qsTr("Pause")
+                                                            onClicked: savedLink.manage(savedLink.modelData.paused ? "resume" : "pause")
+                                                        }
+                                                        ThemeButton {
+                                                            text: savedLink.modelData.owner ? qsTr("Stop sharing") : qsTr("Unlink and keep copy")
+                                                            onClicked: savedLink.manage("unlink")
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     }
-                                    Label {
-                                        visible: !!linkPanel.pending.collection
-                                        Layout.fillWidth: true
-                                        wrapMode: Text.WrapAnywhere
-                                        textFormat: Text.PlainText
-                                        text: visible ? qsTr("%1 · %2 tracks · %3 bytes").arg(linkPanel.pending.name)
-                                                .arg(linkPanel.pending.entries.length).arg(linkPanel.pending.bytes) : ""
-                                    }
-                                    CheckBox {
-                                        id: acceptSummary
-                                        visible: !!(linkPanel.pending.fields & 4)
-                                        text: qsTr("Save shared artist and album")
-                                    }
-                                    CheckBox {
-                                        id: acceptCover
-                                        visible: !!(linkPanel.pending.fields & 1)
-                                        text: qsTr("Receive cover art")
-                                    }
-                                    CheckBox {
-                                        id: acceptLyrics
-                                        visible: !!(linkPanel.pending.fields & 2)
-                                        text: qsTr("Receive published lyrics")
-                                    }
-                                    Flow {
-                                        visible: !!linkPanel.pending.collection
-                                        Layout.fillWidth: true
+                                }
+
+                                // Card 5: Paired devices
+                                Rectangle {
+                                    visible: linkSwitch.checked && (linkPanel.info.peers || []).length > 0
+                                    Layout.fillWidth: true
+                                    radius: 12
+                                    color: Constants.surfaceRaised
+                                    border.color: Constants.borderSubtle
+                                    implicitHeight: pairedCard.implicitHeight + 24
+
+                                    ColumnLayout {
+                                        id: pairedCard
+                                        anchors.fill: parent
+                                        anchors.margins: 12
                                         spacing: 6
-                                        ThemeButton {
-                                            text: qsTr("Metadata only")
-                                            onClicked: linkPanel.run("approve",{peer: linkPanel.info.peer, id: linkPanel.pending.collection, audio: false})
-                                        }
-                                        ThemeButton {
-                                            visible: !!linkPanel.pending.audio && linkPanel.pending.mode === "link"
-                                            text: qsTr("Download on demand")
-                                            onClicked: linkPanel.run("approve",{peer: linkPanel.info.peer, id: linkPanel.pending.collection, demand: true})
-                                        }
-                                        ThemeButton {
-                                            visible: !!linkPanel.pending.audio
-                                            text: linkPanel.pending.mode === "link" ? qsTr("Auto-download missing audio") : qsTr("Receive audio")
-                                            onClicked: linkPanel.run("approve",{peer: linkPanel.info.peer, id: linkPanel.pending.collection, audio: true})
-                                        }
-                                        ThemeButton { text: qsTr("Reject"); onClicked: linkPanel.run("cancel") }
-                                    }
-                                    Repeater {
-                                        model: linkPanel.info.links || []
-                                        delegate: ColumnLayout {
-                                            id: savedLink
-                                            required property var modelData
+                                        Label {
                                             Layout.fillWidth: true
-                                            function manage(action) {
-                                                linkPanel.run("manage", {id: modelData.collection, operation: action})
-                                            }
-                                            Label {
+                                            text: qsTr("Paired devices")
+                                            font.pixelSize: 16
+                                            font.weight: Font.DemiBold
+                                        }
+                                        Repeater {
+                                            model: linkPanel.info.peers || []
+                                            delegate: RowLayout {
+                                                required property string modelData
                                                 Layout.fillWidth: true
-                                                textFormat: Text.PlainText
-                                                wrapMode: Text.WrapAnywhere
-                                                text: qsTr("%1 · %2 · revision %3").arg(savedLink.modelData.name)
-                                                    .arg(savedLink.modelData.copy ? qsTr("Metadata copy")
-                                                     : savedLink.modelData.deleted ? qsTr("Deleted by owner")
-                                                        : savedLink.modelData.paused ? qsTr("Paused")
-                                                        : savedLink.modelData.owner ? qsTr("Publishing") : qsTr("Following"))
-                                                    .arg(savedLink.modelData.revision)
+                                                Label { Layout.fillWidth: true; text: modelData; textFormat: Text.PlainText; wrapMode: Text.WrapAnywhere }
+                                                ThemeButton {
+                                                    text: qsTr("Forget")
+                                                    onClicked: linkPanel.run("forget", {id: modelData})
+                                                }
                                             }
-                                            Label {
-                                                visible: savedLink.modelData.updated > 0
+                                        }
+                                    }
+                                }
+
+                                // Card 6: Collapsible manual connection & advanced controls
+                                Rectangle {
+                                    visible: linkSwitch.checked
+                                    Layout.fillWidth: true
+                                    radius: 12
+                                    color: Constants.surfaceRaised
+                                    border.color: Constants.borderSubtle
+                                    implicitHeight: advancedCard.implicitHeight + 20
+
+                                    ColumnLayout {
+                                        id: advancedCard
+                                        anchors.fill: parent
+                                        anchors.margins: 10
+                                        spacing: 8
+
+                                        ThemeButton {
+                                            Layout.fillWidth: true
+                                            text: (linkPanel.advancedOpen ? "▾ " : "▸ ") + qsTr("Manual connection & advanced")
+                                            onClicked: linkPanel.advancedOpen = !linkPanel.advancedOpen
+                                        }
+                                        ColumnLayout {
+                                            visible: linkPanel.advancedOpen
+                                            Layout.fillWidth: true
+                                            spacing: 8
+                                            ThemeComboBox {
+                                                id: localInterface
                                                 Layout.fillWidth: true
-                                                wrapMode: Text.WordWrap
-                                                text: qsTr("Last update %1").arg(new Date(Number(savedLink.modelData.updated) * 1000).toLocaleString())
+                                                model: linkPanel.info.interfaces || []
+                                                Accessible.name: qsTr("Local network address")
+                                                onActivated: {
+                                                    if (!linkPanel.isConnected) {
+                                                        linkPanel.run("ready", {
+                                                            local: currentText,
+                                                            port: Number(linkPort.text) || 46238,
+                                                            label: deviceName.text,
+                                                            visible: visibleCheck.checked
+                                                        })
+                                                    }
+                                                }
                                             }
-                                            Label {
-                                                visible: savedLink.modelData.missing > 0
+                                            ThemeButton {
+                                                text: qsTr("Refresh interfaces")
+                                                onClicked: linkPanel.run("interfaces")
+                                            }
+                                            ThemeTextField {
+                                                id: linkPort
                                                 Layout.fillWidth: true
-                                                textFormat: Text.PlainText
-                                                wrapMode: Text.WrapAnywhere
-                                                text: qsTr("%1 unavailable · %2").arg(savedLink.modelData.missing).arg(savedLink.modelData.preview)
+                                                text: "46238"
+                                                Accessible.name: qsTr("Port")
+                                                placeholderText: qsTr("Port")
+                                                validator: IntValidator { bottom: 1; top: 65535 }
+                                                inputMethodHints: Qt.ImhDigitsOnly
                                             }
+                                            ThemeTextField {
+                                                id: remoteHost
+                                                Layout.fillWidth: true
+                                                placeholderText: qsTr("Other device IP address")
+                                                Accessible.name: placeholderText
+                                            }
+                                            CheckBox { id: enroll; checked: true; text: qsTr("Pair a new device") }
                                             Flow {
-                                                visible: !savedLink.modelData.copy
                                                 Layout.fillWidth: true
                                                 spacing: 6
-                                                ThemeButton {
-                                                    visible: savedLink.modelData.policy === 1 && savedLink.modelData.missing > 0
-                                                    enabled: !savedLink.modelData.paused && linkPanel.info.peer === savedLink.modelData.peer
-                                                    text: qsTr("Download missing")
-                                                    onClicked: savedLink.manage("download")
-                                                }
-                                                ThemeButton {
-                                                    visible: !savedLink.modelData.deleted && !savedLink.modelData.paused
-                                                    enabled: linkPanel.info.peer === savedLink.modelData.peer
-                                                             && (savedLink.modelData.owner || !!linkPanel.info.receive)
-                                                    text: qsTr("Retry")
-                                                    onClicked: savedLink.manage("retry")
-                                                }
-                                                ThemeButton {
-                                                    visible: !savedLink.modelData.deleted
-                                                    text: savedLink.modelData.paused ? qsTr("Resume") : qsTr("Pause")
-                                                    onClicked: savedLink.manage(savedLink.modelData.paused ? "resume" : "pause")
-                                                }
-                                                ThemeButton {
-                                                    text: savedLink.modelData.owner ? qsTr("Stop sharing") : qsTr("Unlink and keep copy")
-                                                    onClicked: savedLink.manage("unlink")
-                                                }
+                                                ThemeButton { text: qsTr("Listen here"); onClicked: linkPanel.network("listen") }
+                                                ThemeButton { text: qsTr("Connect"); onClicked: linkPanel.network("connect") }
+                                                ThemeButton { text: qsTr("Disconnect"); onClicked: linkPanel.run("disconnect") }
+                                            }
+                                            Label {
+                                                Layout.fillWidth: true
+                                                wrapMode: Text.WordWrap
+                                                visible: linkPanel.info.freeBytes >= 0
+                                                text: visible ? qsTr("%1 MiB stored · %2 MiB free")
+                                                      .arg(Math.ceil(linkPanel.info.usedBytes / 1048576))
+                                                      .arg(Math.floor(linkPanel.info.freeBytes / 1048576)) : ""
+                                            }
+                                            ThemeButton {
+                                                text: qsTr("Refresh storage")
+                                                onClicked: linkPanel.run("storage")
+                                            }
+                                            Label {
+                                                Layout.fillWidth: true
+                                                wrapMode: Text.WordWrap
+                                                text: qsTr("Limit per transfer (MiB)")
+                                            }
+                                            SpinBox {
+                                                objectName: "localLinkBudget"
+                                                from: 1
+                                                to: 1024
+                                                value: linkPanel.info.limitMiB || 1024
+                                                editable: true
+                                                Accessible.name: qsTr("Limit per transfer (MiB)")
+                                                onValueModified: linkPanel.run("limit", {mib: value})
                                             }
                                         }
-                                    }
-                                    Label {
-                                        Layout.fillWidth: true
-                                        wrapMode: Text.WordWrap
-                                        visible: linkPanel.info.freeBytes >= 0
-                                        text: visible ? qsTr("%1 MiB stored · %2 MiB free")
-                                              .arg(Math.ceil(linkPanel.info.usedBytes / 1048576))
-                                              .arg(Math.floor(linkPanel.info.freeBytes / 1048576)) : ""
-                                    }
-                                    ThemeButton {
-                                        text: qsTr("Refresh storage")
-                                        onClicked: linkPanel.run("storage")
-                                    }
-                                    Label {
-                                        Layout.fillWidth: true
-                                        wrapMode: Text.WordWrap
-                                        text: qsTr("Limit per transfer (MiB)")
-                                    }
-                                    SpinBox {
-                                        objectName: "localLinkBudget"
-                                        from: 1
-                                        to: 1024
-                                        value: linkPanel.info.limitMiB || 1024
-                                        editable: true
-                                        Accessible.name: qsTr("Limit per transfer (MiB)")
-                                        onValueModified: linkPanel.run("limit", {mib: value})
-                                    }
-                                    Label {
-                                        Layout.fillWidth: true
-                                        wrapMode: Text.WrapAnywhere
-                                        textFormat: Text.PlainText
-                                        visible: !!linkPanel.info.queued && linkPanel.info.queued.length > 0
-                                        text: visible ? qsTr("Download queue (%1)").arg(linkPanel.info.queued.length)
-                                              + "\n" + linkPanel.info.queued.slice(0, 8).join("\n") : ""
-                                    }
-                                    ProgressBar {
-                                        Layout.fillWidth: true
-                                        visible: linkPanel.info.progress !== undefined
-                                        value: linkPanel.info.progress || 0
-                                        Accessible.name: qsTr("Audio transfer")
-                                    }
-                                    Label {
-                                        Layout.fillWidth: true
-                                        textFormat: Text.PlainText
-                                        wrapMode: Text.WrapAnywhere
-                                        text: linkPanel.chosen.length ? qsTr("%1 · %2 tracks").arg(linkPanel.playlist || qsTr("Selection")).arg(linkPanel.chosen.length)
-                                              : qsTr("Select tracks or a playlist from its actions menu.")
-                                    }
-                                    CheckBox {
-                                        id: includeAudio
-                                        visible: linkPanel.chosen.length > 0
-                                        text: qsTr("Include audio as tag-free WAV")
-                                    }
-                                    CheckBox {
-                                        id: includeSummary
-                                        visible: linkPanel.chosen.length > 0
-                                        text: qsTr("Share indexed title, artist and album")
-                                    }
-                                    CheckBox {
-                                        id: includeCover
-                                        visible: linkPanel.chosen.length > 0
-                                        text: qsTr("Share cover art")
-                                    }
-                                    CheckBox {
-                                        id: includeLyrics
-                                        visible: linkPanel.chosen.length > 0
-                                        text: qsTr("Share published lyrics")
-                                    }
-                                    Label {
-                                        Layout.fillWidth: true
-                                        visible: !!linkPanel.review.collection
-                                        wrapMode: Text.WrapAnywhere
-                                        textFormat: Text.PlainText
-                                        text: visible ? qsTr("%1 · %2 tracks · %3 bytes").arg(linkPanel.review.name)
-                                            .arg(linkPanel.review.count).arg(linkPanel.review.bytes) + "\n"
-                                            + linkPanel.info.id + " → " + linkPanel.review.peer + "\n"
-                                            + [linkPanel.review.audio ? qsTr("Include audio as tag-free WAV") : qsTr("Metadata only"),
-                                               linkPanel.review.fields & 4 ? qsTr("Share indexed title, artist and album") : "",
-                                               linkPanel.review.fields & 1 ? qsTr("Share cover art") : "",
-                                               linkPanel.review.fields & 2 ? qsTr("Share published lyrics") : ""].filter(Boolean).join(" · ") : ""
-                                    }
-                                    Flow {
-                                        Layout.fillWidth: true
-                                        spacing: 6
-                                        ThemeButton {
-                                            visible: !!linkPanel.review.collection
-                                            text: qsTr("Confirm copy")
-                                            onClicked: linkPanel.run("sendCopy", {peer: linkPanel.review.peer, id: linkPanel.review.collection})
-                                        }
-                                        ThemeButton {
-                                            visible: !linkPanel.review.collection
-                                            enabled: !!linkPanel.info.peer && linkPanel.chosen.length > 0
-                                            text: qsTr("Send a copy")
-                                            onClicked: linkPanel.run("copy", {peer: linkPanel.info.peer, name: linkPanel.playlist || qsTr("Received tracks"),
-                                                tracks: linkPanel.chosen, audio: includeAudio.checked})
-                                        }
-                                        ThemeButton {
-                                            enabled: !linkPanel.review.collection && !!linkPanel.info.peer && linkPanel.playlist.length > 0
-                                            text: qsTr("Link updates")
-                                            onClicked: linkPanel.run("link", {peer: linkPanel.info.peer, name: linkPanel.playlist, studio: linkPanel.playlist === shell.player.resonancePlaylistName, audio: includeAudio.checked})
-                                        }
-                                        ThemeButton { text: qsTr("Cancel transfer"); onClicked: linkPanel.run("cancel") }
-                                        ThemeButton { text: qsTr("Clear selection"); onClicked: { linkPanel.chosen = []; linkPanel.playlist = "" } }
                                     }
                                 }
                             }

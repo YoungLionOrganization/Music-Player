@@ -139,3 +139,16 @@ Refresh storage	Depolama bilgilerini yenile	Yaddaş məlumatını yenilə
 No local Wi-Fi or Ethernet network found. Connect to Wi-Fi and refresh.	Yerel Wi-Fi veya Ethernet ağı bulunamadı. Wi-Fi'ye bağlanıp yenileyin.	Yerli Wi-Fi və ya Ethernet şəbəkəsi tapılmadı. Wi-Fi-yə qoşulub yeniləyin.
 Ready on %1 — searching for nearby devices	%1 üzerinde hazır — yakındaki cihazlar aranıyor	%1 ünvanında hazırdır — yaxınlıqdakı cihazlar axtarılır
 Listening on %1 port %2 (enter IP manually if discovery is blocked)	%1 adresinde %2 bağlantı noktası dinleniyor (keşif engelliyse IP adresini elle girin)	%1 ünvanında %2 portu dinlənilir (aşkarlama bloklanıbsa IP ünvanını əl ilə daxil edin)
+Cancel	İptal	Ləğv et
+Check that both codes match on the other device before confirming.	Onaylamadan önce her iki kodun diğer cihazdakiyle eşleştiğini kontrol edin.	Təsdiqləməzdən əvvəl hər iki kodun digər cihazdakı ilə uyğun gəldiyini yoxlayın.
+Connect both devices to the same Wi-Fi or local network, then tap Scan again.	Her iki cihazı aynı Wi-Fi veya yerel ağa bağlayıp Tekrar tara'ya dokunun.	Hər iki cihazı eyni Wi-Fi və ya yerli şəbəkəyə qoşub Yenidən axtar düyməsinə toxunun.
+Manual connection & advanced	Elle bağlantı ve gelişmiş	Əl ilə qoşulma və qabaqcıl
+Nearby devices	Yakındaki cihazlar	Yaxınlıqdakı cihazlar
+Off	Kapalı	Sönülüdür
+Offline	Çevrimdışı	Oflayn
+Open Local Link on another device on the same Wi-Fi network. Devices appear here automatically.	Aynı Wi-Fi ağındaki başka bir cihazda Yerel Bağlantı'yı açın. Cihazlar burada otomatik olarak görünür.	Eyni Wi-Fi şəbəkəsindəki digər cihazda Yerli bağlantını açın. Cihazlar burada avtomatik görünəcək.
+Paired devices	Eşleştirilmiş cihazlar	Qoşalaşdırılmış cihazlar
+Pairing	Eşleştiriliyor	Qoşalaşdırılır
+Ready	Hazır	Hazırdır
+Scan again	Tekrar tara	Yenidən axtar
+Verify device fingerprints	Cihaz parmak izlerini doğrulayın	Cihazın barmaq izlərini doğrulayın
