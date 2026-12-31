@@ -1,5 +1,5 @@
 """Exercise MPRIS Previous on a stream that cannot serve range requests."""
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
 from pathlib import Path
 import subprocess
@@ -42,18 +42,30 @@ class Live(BaseHTTPRequestHandler):
         self.send_header("Accept-Ranges", "none")
         self.end_headers()
         try:
+            if self.path == "/interrupt":
+                self.server.ranges.append(self.headers.get("Range"))
+                self.wfile.write(self.server.live)
+                if len(self.server.ranges) == 1:
+                    return  # Drop a live connection with no declared length.
+                self.server.reopened.set()
             while True:
-                self.wfile.write(self.server.tone)
+                self.wfile.write(self.server.live if self.path == "/interrupt" else self.server.tone)
                 time.sleep(3)
         except OSError:
             pass  # The player closed the stream.
 
 
-with TemporaryDirectory() as work, HTTPServer(("127.0.0.1", 0), Live) as server:
+with TemporaryDirectory() as work, ThreadingHTTPServer(("127.0.0.1", 0), Live) as server:
     tone = Path(work, "reference.mp3")
     subprocess.run([sys.argv[2], "-loglevel", "error", "-f", "lavfi", "-i",
                     "sine=frequency=440:duration=5", "-ac", "2", "-b:a", "192k", tone], check=True)
     server.tone = tone.read_bytes()
+    live = Path(work, "live.mp3")
+    subprocess.run([sys.argv[2], "-loglevel", "error", "-i", tone, "-c", "copy",
+                    "-write_xing", "0", live], check=True)
+    server.live = live.read_bytes()
+    server.ranges = []
+    server.reopened = Event()
     server.requested = Event()
     server.ready = Event()
     Thread(target=server.serve_forever, daemon=True).start()
@@ -75,6 +87,13 @@ with TemporaryDirectory() as work, HTTPServer(("127.0.0.1", 0), Live) as server:
         assert get("CanGoPrevious") == "b true"
         bus("call", "Previous")
         wait_for(lambda: "reference.mp3" in get("Metadata") and get("PlaybackStatus") == 's "Playing"')
+        bus("call", "OpenUri", "s", f"http://127.0.0.1:{server.server_port}/interrupt")
+        wait_for(lambda: "/interrupt" in get("Metadata") and int(get("Position").split()[-1]) > 500000)
+        assert get("CanSeek") == "b false"
+        assert server.reopened.wait(10)
+        wait_for(lambda: get("PlaybackStatus") == 's "Playing"' and int(get("Position").split()[-1]) > 200000)
+        assert get("CanSeek") == "b false"
+        assert len(server.ranges) == 2 and all(r in (None, "bytes=0-") for r in server.ranges)
         bus("call", "Stop")
         assert get("PlaybackStatus") == 's "Stopped"'
     finally:
