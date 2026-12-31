@@ -27,6 +27,8 @@
 #include "WaveformScope.h"
 #include "LiveAnalysis.h"
 
+class QNetworkReply;
+
 struct LibraryImportControl {
     // 0 = collecting, 1 = writing, 2 = committing/readback, 3 = cancelled.
     std::atomic<int> phase{0};
@@ -165,7 +167,7 @@ public:
     Q_INVOKABLE void cancelLibraryImport();
     QString title() const;
     QMediaMetaData activeTags() const { return m_media->metaData(); }
-    QString error() const { return m_error; }
+    QString error() const;
     int index() const { return m_index; }
     bool playRequested() const { return m_transport == PlaybackState::Playing; }
     void requireAudioFocus() { m_focusRequired = true; }
@@ -427,6 +429,14 @@ private:
     QTimer m_transitionTimer;
     void armPlaybackDeadline();
     void suspendPlayback();
+    void recoverStream(bool checkServer);
+    void finishStreamCheck(bool transient);
+    void cancelStreamRetry();
+    static constexpr int MaxStreamRetries = 2;
+    QTimer m_streamRetry{this};
+    QNetworkReply *m_streamProbe = nullptr;
+    int m_streamAttempts = 0;
+    qint64 m_streamPosition = 0;
     QTimer m_watchdog{this};
     qint64 m_watchdogPosition = 0;
     QElapsedTimer m_transitionClock;

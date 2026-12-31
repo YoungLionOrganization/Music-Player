@@ -24,7 +24,7 @@ if(ANDROID)
         QT_ANDROID_VERSION_NAME "${MUSICPLAYER_RELEASE}")
 endif()
 target_include_directories(MusicPlayerApp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${app_root}/sdk")
-target_link_libraries(MusicPlayerApp PRIVATE Qt6::Quick Qt6::QuickControls2 Qt6::Multimedia Qt6::Sql Qt6::Svg DefaultAppearance)
+target_link_libraries(MusicPlayerApp PRIVATE Qt6::Quick Qt6::QuickControls2 Qt6::Multimedia Qt6::Sql Qt6::Svg Qt6::Network DefaultAppearance)
 
 set(branding "${app_root}/MusicPlayer/Constants.qml")
 set_source_files_properties("${branding}" PROPERTIES QT_QML_SINGLETON_TYPE TRUE QT_RESOURCE_ALIAS Constants.qml)
@@ -121,7 +121,7 @@ if(NOT IOS)
             stage_link_tls(MusicPlayerApp)
         endif()
     endif()
-    target_link_libraries(MusicPlayerApp PRIVATE Qt6::Network OpenSSL::Crypto)
+    target_link_libraries(MusicPlayerApp PRIVATE OpenSSL::Crypto)
     if(APPLE)
         # Qt dlopens libssl. Retain it as a dependency for macdeployqt to
         # relocate with libcrypto into Contents/Frameworks.

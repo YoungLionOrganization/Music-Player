@@ -33,6 +33,8 @@
 #include <memory>
 #include <algorithm>
 #include <QMediaMetaData>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
 #include <QMetaEnum>
 #include <QSqlError>
 #include <QSqlQuery>
@@ -207,18 +209,22 @@ QString labelFor(const QUrl &url)
     return url.toDisplayString(QUrl::RemoveUserInfo);
 }
 
+bool isStream(const QUrl &url)
+{
+    return (url.scheme() == "http" || url.scheme() == "https") && !url.host().isEmpty();
+}
+
 bool supported(const QUrl &url)
 {
     if (!url.isValid() || url.isEmpty())
         return false;
-    const auto scheme = url.scheme();
     if (url.isLocalFile())
         return !url.toLocalFile().isEmpty() && !url.path().isEmpty();
 #ifdef Q_OS_ANDROID
-    if (scheme == "content")
+    if (url.scheme() == "content")
         return !url.authority().isEmpty();
 #endif
-    return (scheme == "http" || scheme == "https") && !url.host().isEmpty();
+    return isStream(url);
 }
 
 QList<QUrl> folderTracks(const QUrl &folder, bool recursive, LibraryImportControl *control = nullptr)
@@ -384,6 +390,11 @@ Player::Player(QObject *parent)
     m_autoTransitions = m_settings.value("transition/automatic",true).toBool();
     m_manualTransitions = m_settings.value("transition/manual",true).toBool();
     m_language = AppLocale::normalizePreference(m_settings.value("Appearance/language", QStringLiteral("system")).toString());
+    m_streamRetry.setSingleShot(true);
+    m_streamRetry.setTimerType(Qt::PreciseTimer);
+    connect(&m_streamRetry, &QTimer::timeout, this, [this] {
+        if (playRequested() && !interrupted()) play();
+    });
     m_watchdog.setObjectName("playbackWatchdog");
     m_watchdog.setSingleShot(true);
     m_watchdog.setTimerType(Qt::PreciseTimer);
@@ -391,6 +402,10 @@ Player::Player(QObject *parent)
     connect(&m_watchdog, &QTimer::timeout, this, [this] {
         if (!playRequested() || (m_focusRequired && !m_focusGranted)) return;
         tracePlayback("stall");
+        if (isStream(source()) && m_firstPosition) {
+            recoverStream(false);
+            return;
+        }
         m_watchdog.stop();
         m_retryRequired = true;
         m_transport = PlaybackState::Failed;
@@ -568,6 +583,7 @@ Player::Player(QObject *parent)
 
 Player::~Player()
 {
+    cancelStreamRetry();
 #ifdef Q_OS_ANDROID
     {
         QMutexLocker lock(&folderObserverMutex);
@@ -684,6 +700,7 @@ void Player::checkMp3Duration()
 
 void Player::restorePosition()
 {
+    if (m_retryRequired) return;
     if (m_media->duration() > 0 && unsafeMp3Seek()) m_resume = -1;
     // Qt can announce seekability while the decoder is still loading.
     if (m_resume <= 0 || !seekable() || duration() <= 0) return;
@@ -738,6 +755,10 @@ void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
             const auto current = position();
             if (current > m_watchdogPosition) m_watchdog.start();
             m_watchdogPosition = current;
+            // FFmpeg jumps to duration on a truncated HTTP response. Retain
+            // the last advancing position before that synthetic final tick.
+            if (current > 0 && (duration() <= 0 || current < duration()) && isStream(media->source()))
+                m_streamPosition = current;
         }
         if (!m_firstPosition && position() > 0 && playing()) {
             m_firstPosition = true;
@@ -773,13 +794,21 @@ void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
             emit stateChanged();
         }
     });
-    connect(media,&QMediaPlayer::errorOccurred,this,[this,media](auto,const QString &error) {
+    connect(media,&QMediaPlayer::errorOccurred,this,[this,media](auto kind,const QString &error) {
         if (m_transitionGuard) return;
         if (media!=m_media) {
             if (m_pendingIndex>=0) QTimer::singleShot(0,this,[this,media,serial=m_transitionSerial] {
                 if (serial==m_transitionSerial && media!=m_media && m_pendingIndex>=0) fallbackTransition();
             });
             return;
+        }
+        if (isStream(media->source())) {
+            if (media->source() != source() || !playRequested() || interrupted()) return;
+            if (kind == QMediaPlayer::NetworkError || kind == QMediaPlayer::ResourceError) {
+                recoverStream(true);
+                return;
+            }
+            cancelStreamRetry();
         }
         if (media->source().scheme() == "content" && m_index >= 0 && m_libraryDb.isOpen()) {
             const auto failed = media->source();
@@ -809,7 +838,7 @@ void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
         m_retryRequired = true;
         // Stop on the failed occurrence after any provider fallback is exhausted.
         // Only an explicit command may retry or move past it, even under repeat.
-        m_error = error;
+        m_error = isStream(source()) ? tr("Stream unavailable. Press Play to retry.") : error;
         if (source().isLocalFile() || source().scheme() == "content")
             m_queueModel.setFailed(entryId(), true);
         clearAnalysis();
@@ -831,6 +860,11 @@ void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
             return;
         }
         if (m_pendingIndex>=0) return; // incoming deck owns the next entry
+        if (isStream(media->source()) && (m_retryRequired || (m_streamPosition > 0 &&
+            (duration() <= 0 || duration() - m_streamPosition > 1000)))) {
+            recoverStream(false);
+            return;
+        }
         if (m_fading) {
             // The incoming track ended early. Never briefly restore the
             // retired deck to full gain before selecting the next source.
@@ -1156,6 +1190,7 @@ Player::PlaybackState Player::playbackState() const
     if (m_index < 0) return PlaybackState::Stopped;
     if (!playRequested()) return m_transport;
     if (interrupted()) return PlaybackState::Paused;
+    if (m_streamProbe || m_streamRetry.isActive()) return PlaybackState::Buffering;
 
     const auto status = m_media->mediaStatus();
     if ((m_focusRequired && !m_focusGranted) || status == QMediaPlayer::LoadingMedia ||
@@ -1174,6 +1209,7 @@ QString Player::playbackStateName() const
 
 void Player::stop()
 {
+    cancelStreamRetry();
     m_watchdog.stop();
     closeTrackDetails();
     m_transport = PlaybackState::Stopped;
@@ -3198,7 +3234,10 @@ void Player::refreshLibrary()
 
 void Player::select(int index, bool backward)
 {
+    cancelStreamRetry();
     m_watchdog.stop();
+    m_streamAttempts = 0;
+    m_streamPosition = 0;
     m_retryRequired = false;
     cancelTransition();
     // setSource stops the old deck synchronously. Retire it before publishing
@@ -3290,6 +3329,74 @@ void Player::toggle()
     playRequested() ? pause() : play();
 }
 
+QString Player::error() const
+{
+    if (m_streamRetry.isActive())
+        return tr("Reconnecting… (%1/%2)").arg(m_streamAttempts).arg(MaxStreamRetries);
+    return m_error;
+}
+
+void Player::cancelStreamRetry()
+{
+    m_streamRetry.stop();
+    if (m_streamProbe) {
+        // abort() can emit finished synchronously.
+        m_streamProbe->disconnect(this);
+        m_streamProbe->abort();
+        m_streamProbe = nullptr;
+    }
+}
+
+void Player::finishStreamCheck(bool transient)
+{
+    if (transient && m_streamAttempts < MaxStreamRetries) {
+        m_streamRetry.start(1000 << m_streamAttempts);
+        ++m_streamAttempts;
+        tracePlayback("stream-backoff");
+    } else {
+        m_transport = PlaybackState::Failed;
+        m_error = tr("Stream unavailable. Press Play to retry.");
+    }
+    emit stateChanged();
+}
+
+void Player::recoverStream(bool checkServer)
+{
+    if (!playRequested() || interrupted() || m_streamProbe || m_streamRetry.isActive()) return;
+    m_watchdog.stop();
+    m_retryRequired = true;
+    if (m_streamPosition > 0 && seekable()) m_resume = m_streamPosition;
+    suspendPlayback();
+    cancelTransition();
+    clearAnalysis();
+    if (!checkServer || m_streamAttempts >= MaxStreamRetries) {
+        finishStreamCheck(true);
+        return;
+    }
+
+    // FFmpeg maps both HTTP 401 and a dropped connection to ResourceError.
+    // Check only the original endpoint, without following redirects or sharing
+    // credentials/cookies with other requests. Bound even a slow header drip.
+    QNetworkRequest request(source().adjusted(QUrl::RemoveUserInfo));
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+    auto *network = new QNetworkAccessManager(this);
+    auto *reply = network->head(request);
+    m_streamProbe = reply;
+    connect(reply, &QNetworkReply::finished, network, &QObject::deleteLater);
+    QTimer::singleShot(2500, reply, &QNetworkReply::abort);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, generation=m_entryGeneration] {
+        if (reply != m_streamProbe || generation != m_entryGeneration) return;
+        m_streamProbe = nullptr;
+        const int code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const bool transient = code ? (code >= 200 && code < 300) || code == 408 || code == 429 ||
+                                      code == 500 || code == 502 || code == 503 || code == 504
+                                    : reply->error() != QNetworkReply::SslHandshakeFailedError &&
+                                      reply->error() != QNetworkReply::AuthenticationRequiredError;
+        finishStreamCheck(transient);
+    });
+    emit stateChanged();
+}
+
 void Player::armPlaybackDeadline()
 {
     m_watchdogPosition = position();
@@ -3310,7 +3417,8 @@ void Player::play()
 {
     if (m_index < 0) return;
     // Repeated media-control requests are not evidence of decoder progress.
-    if (playRequested() && m_watchdog.isActive()) return;
+    if (m_streamProbe || m_streamRetry.isActive() || (playRequested() && m_watchdog.isActive())) return;
+    if (!playRequested()) m_streamAttempts = 0;
     if (m_focusRequired && !playRequested()) {
         ++m_focusSerial;
         m_interrupted = false;
@@ -3329,6 +3437,7 @@ void Player::play()
     }
     if (m_retryRequired || m_media->mediaStatus() == QMediaPlayer::InvalidMedia) {
         m_retryRequired = false;
+        m_streamPosition = 0;
         // A retry must reopen even when the selected URL hasn't changed.
         ++m_entryGeneration;
         m_error.clear();
@@ -3346,6 +3455,7 @@ void Player::play()
 void Player::interruptAudioFocus(qint64 request)
 {
     if (!request || request != focusRequest() || !m_focusGranted) return;
+    cancelStreamRetry();
     m_watchdog.stop();
     m_interrupted = true;
     m_focusGranted = false;
@@ -3374,6 +3484,7 @@ void Player::resolveAudioFocus(qint64 request, bool granted)
 
 void Player::pause()
 {
+    cancelStreamRetry();
     m_watchdog.stop();
     m_transport = PlaybackState::Paused;
     tracePlayback("pause");
@@ -3438,7 +3549,9 @@ void Player::seek(qint64 position)
         cancelTransition();
         m_autoAttempted=false;
         clearAnalysis();
-        m_media->setPosition(qBound(qint64(0), position, duration()));
+        const auto target = qBound(qint64(0), position, duration());
+        if (isStream(source())) m_streamPosition = target;
+        m_media->setPosition(target);
         if (m_transport == PlaybackState::Ended) {
             m_transport = PlaybackState::Stopped;
             emit stateChanged();

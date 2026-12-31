@@ -393,6 +393,129 @@ bool details(const QTemporaryDir &data, const QUrl &a, const QUrl &b)
     return ok;
 }
 
+// Qt's FFmpeg backend issues multiple byte-range requests for a single WAV open.
+// Keep truncating every range until the host actually enters backoff.
+bool streamRecovery(const QUrl &tone)
+{
+    QFile file(tone.toLocalFile());
+    QTcpServer server;
+    if (!file.open(QIODevice::ReadOnly) || !server.listen(QHostAddress::LocalHost)) return false;
+    QByteArray wav = file.readAll().left(44);
+    QDataStream samples(&wav, QIODevice::ReadWrite);
+    samples.setByteOrder(QDataStream::LittleEndian);
+    constexpr int bytes = 16000 * 2 * 12;
+    samples.device()->seek(4);
+    samples << quint32(36 + bytes);
+    samples.device()->seek(40);
+    samples << quint32(bytes);
+    for (int i = 0; i < bytes / 2; ++i)
+        samples << qint16(6000 * std::sin(i * 0.17));
+
+    QElapsedTimer clock;
+    clock.start();
+    QList<qint64> failures;
+    int status = 200;
+    bool truncated = true;
+    int probes = 0;
+    bool holdProbe = false;
+    QObject::connect(&server, &QTcpServer::newConnection, &server, [&] {
+        auto *socket = server.nextPendingConnection();
+        QObject::connect(socket, &QTcpSocket::readyRead, socket, [&, socket] {
+            if (!socket->peek(8192).contains("\r\n\r\n")) return;
+            const auto request = socket->readAll().toLower();
+            const bool head = request.startsWith("head ");
+            if (head) {
+                ++probes;
+                if (holdProbe) return;
+            }
+            if (status != 200) {
+                if (!head) failures.append(clock.elapsed());
+                socket->write("HTTP/1.1 " + QByteArray::number(status) +
+                              " Failure\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            } else {
+                const auto offset = request.contains("range: bytes=")
+                    ? request.mid(request.indexOf("range: bytes=") + 13).split('-').first().toInt() : 0;
+                socket->write("HTTP/1.1 206 Partial Content\r\nContent-Type: audio/wav\r\n"
+                              "Accept-Ranges: bytes\r\nContent-Range: bytes " + QByteArray::number(offset)
+                              + "-" + QByteArray::number(wav.size() - 1) + "/" + QByteArray::number(wav.size())
+                              + "\r\nContent-Length: " + QByteArray::number(wav.size() - offset)
+                              + "\r\nConnection: close\r\n\r\n");
+                if (!head) socket->write(wav.left(truncated ? 160044 : wav.size()).mid(offset));
+            }
+            socket->disconnectFromHost();
+        });
+    });
+
+    Player player;
+    player.clearQueue();
+    player.requireAudioFocus();
+    player.setVisualizationActive(true);
+    const QUrl url(QString("http://127.0.0.1:%1/tone.wav").arg(server.serverPort()));
+    player.enqueueMany({tone, url, url, tone});
+    player.playAt(2);
+    const auto entry = player.entryId();
+    const auto generation = player.entryGeneration();
+    const auto focus = player.focusRequest();
+    player.resolveAudioFocus(focus, true);
+    const auto pending = [&] { return player.playRequested() && player.error().contains("1/2"); };
+    if (!check(waitFor([&] { return player.position() > 500 && player.scopeRms() > 0; }),
+               "Truncated stream did not play real PCM")) return false;
+    if (!check(waitFor(pending, 7000) && player.entryId() == entry && player.buffering(),
+               "Premature EOF did not enter backoff on the same entry")) return false;
+    truncated = false;
+    player.play();
+    if (!check(player.entryGeneration() == generation && waitFor([&] {
+        return player.entryGeneration() == generation + 1 && player.position() > 4300 &&
+               player.playing() && player.scopeRms() > 0;
+    }, 3500) && player.focusRequest() == focus && player.entryId() == entry && player.error().isEmpty(),
+               "Retry lost seekable offset, PCM, focus or occurrence")) return false;
+    qInfo() << "Resumed position ms and PCM RMS" << player.position() << player.scopeRms();
+    player.seek(player.duration() - 500);
+    if (!check(waitFor([&] { return player.index() == 3; }), "Normal EOF did not advance")) return false;
+
+    const auto start = [&] {
+        player.stop();
+        player.playAt(2);
+        player.resolveAudioFocus(player.focusRequest(), true);
+    };
+    status = 503;
+    start();
+    if (!check(waitFor([&] { return player.playbackFailed(); }, 6500) &&
+               failures.size() == 3 && failures[1] - failures[0] >= 990 &&
+               failures[2] - failures[1] >= 1990 && probes == 2 && player.entryId() == entry,
+               "Retry budget or exponential delays incorrect")) return false;
+    qInfo() << "503 request times ms" << failures;
+    for (int code : {401, 403, 404}) {
+        status = code;
+        failures.clear();
+        start();
+        if (!check(waitFor([&] { return player.playbackFailed(); }) && failures.size() == 1 &&
+                   !player.error().isEmpty(), "Permanent HTTP error retried")) return false;
+    }
+
+    status = 503;
+    for (int action = 0; action < 4; ++action) {
+        failures.clear();
+        start();
+        if (!check(waitFor(pending), "Explicit Play did not restore retry budget")) return false;
+        if (action == 0) player.stop();
+        if (action == 1) player.pause();
+        if (action == 2) player.interruptAudioFocus(player.focusRequest());
+        if (action == 3) player.playAt(3); // last row cannot advance back to the stream
+        if (!check(!waitFor([&] { return failures.size() > 1; }, 1250) && player.error().isEmpty(),
+                   "Cancelled retry reopened stream or retained status")) return false;
+    }
+    failures.clear();
+    probes = 0;
+    holdProbe = true;
+    start();
+    if (!check(waitFor([&] { return probes == 1; }), "Expected a status check")) return false;
+    player.stop();
+    return check(!waitFor([&] { return failures.size() > 1 || player.playRequested() ||
+                                      player.playbackFailed() || !player.error().isEmpty(); }, 3750),
+                 "Late HTTP status check overrode Stop");
+}
+
 // Hold a real decoder request open without delivering any audio. An unrelated
 // Play command must not buy another 15 seconds for the same stalled entry.
 bool playbackDeadline(const QUrl &tone)
@@ -1137,6 +1260,7 @@ int main(int argc, char **argv)
     if (app.arguments().contains("--folder-link")) return folderLinkPlaylists(data) ? 0 : 1;
     if (app.arguments().contains("--locked")) return lockedTransport(later) ? 0 : 1;
     if (app.arguments().contains("--shuffle")) return shuffleQueue(restored) ? 0 : 1;
+    if (app.arguments().contains("--stream-recovery")) return streamRecovery(restored) ? 0 : 1;
     if (app.arguments().contains("--deadline")) return playbackDeadline(restored) ? 0 : 1;
     if (app.arguments().contains("--queue-failures")) return queueFailures(data, restored) ? 0 : 1;
     if (app.arguments().contains("--transport")) return transport(data, restored) ? 0 : 1;

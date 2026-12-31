@@ -150,7 +150,8 @@ if(BUILD_TESTING AND NOT ANDROID AND NOT IOS)
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_FORCE_STDERR_LOGGING=1;QT_MEDIA_BACKEND=ffmpeg")
     endforeach()
     add_test(NAME player-deadline COMMAND PlayerQueueTest --deadline)
-    set_tests_properties(player-deadline PROPERTIES TIMEOUT 40
+    add_test(NAME stream-recovery COMMAND PlayerQueueTest --stream-recovery)
+    set_tests_properties(player-deadline stream-recovery PROPERTIES TIMEOUT 40
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_FORCE_STDERR_LOGGING=1;QT_MEDIA_BACKEND=ffmpeg;no_proxy=127.0.0.1")
     add_test(NAME player-shuffle COMMAND PlayerQueueTest --shuffle)
     add_test(NAME player-locked COMMAND PlayerQueueTest --locked)
