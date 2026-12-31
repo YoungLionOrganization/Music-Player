@@ -29,6 +29,7 @@
 #include <QTimer>
 #include <cmath>
 #include <limits>
+#include <memory>
 #include <cstdio>
 #include <QDataStream>
 
@@ -523,7 +524,9 @@ bool playbackSpeed(const QTemporaryDir &data)
     const auto track = QUrl::fromLocalFile(data.filePath("speed.wav"));
     if (!writeWave(track.toLocalFile(), 12)) return false;
     {
-        Player player;
+        // The decoder analysis buffers are large relative to the Windows test stack.
+        const auto session = std::make_unique<Player>();
+        auto &player = *session;
         player.clearQueue();
         player.enqueueMany({track, track, track});
         player.setVisualizationActive(true);
@@ -570,10 +573,8 @@ bool playbackSpeed(const QTemporaryDir &data)
                    "Changing speed resumed paused audio")) return false;
         player.stop();
     }
-    Player restored;
-    return check(restored.property("preferredPlaybackRate").toDouble() == 1.25 &&
-                 restored.property("playbackRate").toDouble() == 1.25 && !restored.playRequested(),
-                 "Speed preference did not survive restart");
+    return QProcess::execute(QCoreApplication::applicationFilePath(),
+        {"--reopen-speed", QCoreApplication::applicationName(), data.path()}) == 0;
 }
 
 // Qt's FFmpeg backend issues multiple byte-range requests for a single WAV open.
@@ -1407,6 +1408,13 @@ int main(int argc, char **argv)
         return decodeLocal(QUrl::fromLocalFile(app.arguments().value(2)),
                            app.arguments().contains("--malformed")) ? 0 : 1;
 
+    if (app.arguments().value(1) == "--reopen-speed") {
+        app.setApplicationName(app.arguments().at(2));
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, app.arguments().at(3));
+        const auto restored = std::make_unique<Player>();
+        return check(restored->preferredPlaybackRate() == 1.25 && restored->playbackRate() == 1.25 &&
+                     !restored->playRequested(), "Speed preference did not survive restart") ? 0 : 1;
+    }
     if (app.arguments().value(1) == "--reopen-folder-link") {
         app.setApplicationName(app.arguments().at(2));
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, app.arguments().at(3));
