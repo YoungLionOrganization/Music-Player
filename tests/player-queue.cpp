@@ -408,8 +408,9 @@ bool streamRecovery(const QUrl &tone)
     samples << quint32(36 + bytes);
     samples.device()->seek(40);
     samples << quint32(bytes);
+    // The louder second section must actually reach the decoder after recovery.
     for (int i = 0; i < bytes / 2; ++i)
-        samples << qint16(6000 * std::sin(i * 0.17));
+        samples << qint16((i < 16000 * 5 ? 6000 : 12000) * std::sin(i * 0.17));
 
     QElapsedTimer clock;
     clock.start();
@@ -467,8 +468,8 @@ bool streamRecovery(const QUrl &tone)
     player.play();
     player.playAt(2);
     if (!check(player.entryGeneration() == generation && waitFor([&] {
-        return player.entryGeneration() == generation + 1 && player.position() > 4300 &&
-               player.playing() && player.scopeRms() > 0;
+        return player.entryGeneration() == generation + 1 && player.position() > 5500 &&
+               player.playing() && player.scopeRms() > 0.20;
     }, 3500) && player.focusRequest() == focus && player.entryId() == entry && player.error().isEmpty(),
                "Retry lost seekable offset, PCM, focus or occurrence")) return false;
     qInfo() << "Resumed position ms and PCM RMS" << player.position() << player.scopeRms();

@@ -3443,7 +3443,11 @@ void Player::play()
         m_error.clear();
         m_failedSources.clear();
         checkMp3Duration();
+        // Clearing an ended deck can emit LoadedMedia for the old source.
+        // Only the replacement decoder may consume the saved offset.
+        m_transitionGuard = true;
         m_media->setSource({});
+        m_transitionGuard = false;
         m_media->setSource(m_queue.at(m_index));
     }
     armPlaybackDeadline();
