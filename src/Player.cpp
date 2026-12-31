@@ -505,7 +505,7 @@ void Player::restorePosition()
     }
 }
 
-void Player::tracePlayback(const char *event, int frames) const
+void Player::tracePlayback(const char *event, const QAudioBuffer *pcm) const
 {
     if (!playbackLog().isInfoEnabled()) return;
     const auto url = source();
@@ -521,7 +521,9 @@ void Player::tracePlayback(const char *event, int frames) const
         << m_media->mediaStatus() << m_media->playbackState()
         << "duration" << duration() << "seekable" << seekable()
         << "route" << !m_audio->device().isNull()
-        << "position" << position() << "frames" << frames;
+        << "position" << position() << "frames" << (pcm ? pcm->frameCount() : 0)
+        << "rate" << (pcm ? pcm->format().sampleRate() : 0)
+        << "channels" << (pcm ? pcm->format().channelCount() : 0);
 }
 
 void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
@@ -655,7 +657,7 @@ void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
             if (buffer.isValid() && m_watchdog.isActive()) m_watchdog.start();
             if (!m_firstPcm && buffer.isValid()) {
                 m_firstPcm = true;
-                tracePlayback("first-pcm", buffer.frameCount());
+                tracePlayback("first-pcm", &buffer);
             }
             analyze(buffer);
         }

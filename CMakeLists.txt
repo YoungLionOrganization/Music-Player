@@ -171,6 +171,18 @@ if(BUILD_TESTING AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     find_program(DBUS_RUN_SESSION dbus-run-session)
     find_program(FFMPEG_EXECUTABLE ffmpeg)
     find_program(BUSCTL_EXECUTABLE busctl)
+    find_program(PYTHON3_EXECUTABLE python3)
+    if(FFMPEG_EXECUTABLE AND PYTHON3_EXECUTABLE)
+        foreach(format IN ITEMS wav flac mp3 ogg m4a malformed)
+            add_test(NAME player-format-${format} COMMAND ${PYTHON3_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/local-formats.py
+                $<TARGET_FILE:PlayerQueueTest> ${FFMPEG_EXECUTABLE} ${format})
+            set_tests_properties(player-format-${format} PROPERTIES TIMEOUT 25
+                ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_MEDIA_BACKEND=ffmpeg;QT_LOGGING_RULES=younglion.playback.info=true")
+        endforeach()
+    else()
+        message(STATUS "Local format qualification unavailable (requires ffmpeg and python3)")
+    endif()
     if(FFMPEG_EXECUTABLE)
         add_executable(LinkExportTest tests/link-export.cpp src/LinkExport.cpp src/LinkMedia.cpp)
         target_include_directories(LinkExportTest PRIVATE src)
@@ -186,7 +198,6 @@ if(BUILD_TESTING AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
             $<TARGET_FILE:MusicPlayerApp> ${FFMPEG_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/plugins/compact/manifest.json)
         set_tests_properties(linux-media-controls PROPERTIES TIMEOUT 20)
-        find_program(PYTHON3_EXECUTABLE python3)
         if(PYTHON3_EXECUTABLE)
             add_test(NAME live-previous COMMAND ${DBUS_RUN_SESSION} --
                 ${PYTHON3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/live-previous.py

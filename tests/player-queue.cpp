@@ -104,6 +104,44 @@ bool publicationRetry(const QTemporaryDir &data)
            result.open(QIODevice::ReadOnly) && result.readAll() == "[]";
 }
 
+// Each format runs in a fresh session with one local queue entry.
+bool decodeLocal(const QUrl &url, bool malformed)
+{
+    Player player;
+    player.enqueue(url);
+    player.play();
+    using State = Player::PlaybackState;
+    if (malformed)
+        return check(waitFor([&] { return player.playbackState() == State::Failed; }) &&
+                     !player.error().isEmpty() && !player.playRequested() && !player.playing() &&
+                     player.position() == 0, "Malformed audio did not produce a decoder failure");
+
+    const auto advanced = [&](qint64 offset) {
+        const bool ready = waitFor([&] {
+            return player.playbackFailed() ||
+                   (player.playbackState() == State::Playing && player.position() > offset + 100);
+        });
+        if (player.playbackFailed() || !player.error().isEmpty()) {
+            qCritical() << "Decoder failed" << player.error();
+            return false;
+        }
+        return check(ready, "Decoder did not advance");
+    };
+    if (!advanced(0)) return false;
+    player.pause();
+    const auto before = player.position();
+    if (!check(player.seekable() && qAbs(player.duration() - 3000) <= 150 && before < 1500,
+               "Unexpected duration, position or seekability")) return false;
+    player.seekEntry(player.entryGeneration(), 1500);
+    if (!check(player.playbackState() == State::Paused && player.position() == 1500,
+               "Paused seek missed its target or resumed playback")) return false;
+    player.play();
+    if (!advanced(1500)) return false;
+    qInfo() << "Duration ms" << player.duration() << "before seek" << before
+            << "resumed at" << player.position();
+    return true;
+}
+
 bool taggedDetails(const QTemporaryDir &data, const QString &ffmpeg)
 {
     const auto path = data.filePath("tagged.mp3");
@@ -740,6 +778,10 @@ int main(int argc, char **argv)
     QStandardPaths::setTestModeEnabled(true);
     QSettings::setDefaultFormat(QSettings::IniFormat);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, data.path());
+
+    if (app.arguments().value(1) == "--decode-local")
+        return decodeLocal(QUrl::fromLocalFile(app.arguments().value(2)),
+                           app.arguments().contains("--malformed")) ? 0 : 1;
 
     if (app.arguments().value(1)=="--reopen-library") {
         app.setApplicationName(app.arguments().at(2));
