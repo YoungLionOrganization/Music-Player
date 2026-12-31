@@ -31,6 +31,7 @@
 #include <memory>
 #include <algorithm>
 #include <QMediaMetaData>
+#include <QMetaEnum>
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QStandardPaths>
@@ -301,8 +302,8 @@ Player::Player(QObject *parent)
         if (!playRequested() || (m_focusRequired && !m_focusGranted)) return;
         tracePlayback("stall");
         m_watchdog.stop();
-        m_timedOut = true;
-        m_intent = Stopped;
+        m_retryRequired = true;
+        m_transport = PlaybackState::Failed;
         m_error = tr("Playback stopped responding. Press Play to retry.");
         suspendPlayback();
         cancelTransition();
@@ -514,7 +515,7 @@ void Player::tracePlayback(const char *event, int frames) const
     qCInfo(playbackLog) << event << "ms" << m_traceClock.elapsed()
         << kind << "entry" << m_index << "generation" << m_entryGeneration
         << "deck" << (m_media == &m_deckA ? "A" : "B")
-        << "intent" << int(m_intent) << "focusRequest" << focusRequest()
+        << "transport" << m_transport << "session" << playbackState() << "focusRequest" << focusRequest()
         << "granted" << (m_focusRequired && playRequested() && m_focusGranted)
         << m_media->mediaStatus() << m_media->playbackState()
         << "duration" << duration() << "seekable" << seekable()
@@ -604,8 +605,9 @@ void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
             }
         }
         cancelTransition();
-        m_intent = Stopped;
+        m_transport = PlaybackState::Failed;
         m_watchdog.stop();
+        m_retryRequired = true;
         m_error=error; clearAnalysis(); emit stateChanged();
     });
     connect(media,&QMediaPlayer::mediaStatusChanged,this,[this,media](auto status) {
@@ -630,11 +632,11 @@ void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
             otherAudio()->setVolume(0);
         }
         cancelTransition();
-        if (m_intent != Playing) return;
+        if (!playRequested()) return;
         const int target = m_repeat == 2 ? m_index : nextIndex();
         if (target >= 0) navigate(target);
         else {
-            m_intent = Stopped;
+            m_transport = PlaybackState::Ended;
             m_watchdog.stop();
             save();
             emit stateChanged();
@@ -734,6 +736,7 @@ void Player::activateIncoming()
     }
     ++m_entryGeneration;
     m_firstPcm = m_firstPosition = false;
+    m_failedSources.clear();
     m_index=m_pendingIndex;
     if (m_shuffle) m_order.select(m_ids, entryId(), m_pendingBackward);
     m_pendingIndex=-1;
@@ -866,7 +869,7 @@ void Player::fallbackTransition()
 
 void Player::maybeTransition()
 {
-    if (m_intent != Playing || !m_transitionMode || !m_autoTransitions || transitioning() || m_autoAttempted || !playing()
+    if (!playRequested() || !m_transitionMode || !m_autoTransitions || transitioning() || m_autoAttempted || !playing()
         || m_repeat==2 || !seekable() || duration()<1000 || !source().isLocalFile()) return;
     // Short tracks get a shorter transition instead of losing the feature.
     const qint64 window=qMin(qint64(m_transitionDuration),duration()/2);
@@ -905,11 +908,32 @@ void Player::setManualTransitions(bool enabled)
     m_settings.setValue("transition/manual",enabled); emit transitionSettingsChanged();
 }
 
+Player::PlaybackState Player::playbackState() const
+{
+    if (m_index < 0) return PlaybackState::Stopped;
+    if (!playRequested()) return m_transport;
+    if (interrupted()) return PlaybackState::Paused;
+
+    const auto status = m_media->mediaStatus();
+    if ((m_focusRequired && !m_focusGranted) || status == QMediaPlayer::LoadingMedia ||
+        status == QMediaPlayer::NoMedia)
+        return PlaybackState::Loading;
+    if (!playing() || !m_firstPosition || status == QMediaPlayer::StalledMedia ||
+        status == QMediaPlayer::BufferingMedia)
+        return PlaybackState::Buffering;
+    return PlaybackState::Playing;
+}
+
+QString Player::playbackStateName() const
+{
+    return QString::fromLatin1(QMetaEnum::fromType<PlaybackState>().valueToKey(int(playbackState())));
+}
+
 void Player::stop()
 {
     m_watchdog.stop();
     closeTrackDetails();
-    m_intent = Stopped;
+    m_transport = PlaybackState::Stopped;
     m_media->stop();
     cancelTransition();
     m_autoAttempted=false;
@@ -1373,7 +1397,7 @@ void Player::rebuildQueueGroups(const QString &playlist, int removedGroup)
     groups.reserve(m_queueGroups.size());
     int oldStart = 0, newIndex = -1, fallback = -1;
     bool changed = false, retainedCurrent = false;
-    const bool wasPlaying = m_intent == Playing;
+    const bool wasPlaying = playRequested();
     for (int i = 0; i < m_queueGroups.size(); ++i) {
         const auto &group = m_queueGroups.at(i);
         const bool target = removedGroup >= 0 ? i == removedGroup : group.playlist == playlist;
@@ -1680,7 +1704,7 @@ void Player::replaceQueue(const QList<QUrl> &tracks, int index, bool startPlayin
 {
     cancelTransition();
     m_media->stop();
-    if (!startPlaying) m_intent = Stopped;
+    if (!startPlaying) m_transport = PlaybackState::Stopped;
     m_queue = tracks;
     m_ids.clear();
     m_order.reset({}, 0);
@@ -2765,12 +2789,12 @@ void Player::refreshLibrary()
 void Player::select(int index, bool backward)
 {
     m_watchdog.stop();
-    m_timedOut = false;
+    m_retryRequired = false;
     cancelTransition();
     m_autoAttempted=false;
     ++m_entryGeneration;
     m_firstPcm = m_firstPosition = false;
-    if (index < 0) m_intent = Stopped;
+    if (index < 0 || (!playRequested() && !paused())) m_transport = PlaybackState::Stopped;
     m_index = index;
     m_failedSources.clear();
     if (m_shuffle) m_order.select(m_ids, entryId(), backward);
@@ -2824,7 +2848,7 @@ void Player::remove(int index)
     if (!canRemoveQueueTrack(index)) return;
     const int group = queueGroupIndex(index);
     cancelTransition();
-    const bool wasPlaying = m_intent == Playing;
+    const bool wasPlaying = playRequested();
     m_queue.removeAt(index);
     const auto before = m_ids;
     m_ids.removeAt(index);
@@ -2852,7 +2876,7 @@ void Player::clearQueue()
 
 void Player::toggle()
 {
-    m_intent == Playing ? pause() : play();
+    playRequested() ? pause() : play();
 }
 
 void Player::armPlaybackDeadline()
@@ -2885,15 +2909,15 @@ void Player::play()
             if (!m_focusGranted && !m_interrupted) resolveAudioFocus(request, false);
         });
     }
-    m_intent = Playing;
+    m_transport = PlaybackState::Playing;
     m_firstPcm = m_firstPosition = false;
     tracePlayback("play");
     if (m_focusRequired && !m_focusGranted) {
         emit stateChanged();
         return;
     }
-    if (playbackFailed()) {
-        m_timedOut = false;
+    if (m_retryRequired || m_media->mediaStatus() == QMediaPlayer::InvalidMedia) {
+        m_retryRequired = false;
         // A retry must reopen even when the selected URL hasn't changed.
         ++m_entryGeneration;
         m_error.clear();
@@ -2903,6 +2927,8 @@ void Player::play()
     }
     armPlaybackDeadline();
     m_media->play();
+    // Qt can defer Play without a playbackStateChanged signal while loading.
+    emit stateChanged();
 }
 
 void Player::interruptAudioFocus(qint64 request)
@@ -2937,7 +2963,7 @@ void Player::resolveAudioFocus(qint64 request, bool granted)
 void Player::pause()
 {
     m_watchdog.stop();
-    m_intent = Paused;
+    m_transport = PlaybackState::Paused;
     tracePlayback("pause");
     suspendPlayback();
     cancelTransition();
@@ -2949,7 +2975,7 @@ void Player::pause()
 void Player::navigate(int index, bool backward)
 {
     if (index < 0 || index >= m_queue.size()) return;
-    if (m_intent == Playing && index != m_index) {
+    if (playRequested() && index != m_index) {
         if (beginTransition(index, false, backward)) return;
     }
     // A reversal during preparation keeps the still-active entry and its offset.
@@ -2958,7 +2984,7 @@ void Player::navigate(int index, bool backward)
         return;
     }
     select(index, backward);
-    if (m_intent == Playing) play();
+    if (playRequested()) play();
     save();
 }
 
@@ -2999,6 +3025,10 @@ void Player::seek(qint64 position)
         m_resume = -1;
         clearAnalysis();
         m_media->setPosition(qBound(qint64(0), position, duration()));
+        if (m_transport == PlaybackState::Ended) {
+            m_transport = PlaybackState::Stopped;
+            emit stateChanged();
+        }
     }
 }
 

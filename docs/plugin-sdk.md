@@ -16,6 +16,12 @@ The SDK will follow `MAJOR.MINOR.PATCH`. Keep existing interfaces compatible acr
 
 The `page`, `source`, and `settings` kinds receive the same two properties as a shell and open in the default shell's extension panel. A source panel can use `player.enqueue(url)` to deliver local tracks and direct streams to the queue.
 
+## Playback state
+
+Read `player.playbackState` in QML. The host publishes `Stopped` for an idle selection, `Loading` while waiting for focus or opening a requested source, `Buffering` while awaiting progress or stalled, and `Playing` once the deck advances. An explicit pause or a transient focus interruption reports `Paused`. A playback error or inactivity timeout reports `Failed`. Finishing the queue reports `Ended` until another transport action.
+
+Use `playRequested` for user intent, which survives transient focus loss. The existing `playing` flag reflects the decoder. Check `seekable` separately and pass the captured `entryGeneration` to `seekEntry` when completing a drag. The queue URL in `activeSource` stays fixed during provider fallback. The current decoder URL in `effectiveSource` can change. Keep both URLs private.
+
 ## Theme and menus
 
 QML contributions can import `MusicPlayer` and use its `Constants` singleton. Bind the theme and colors so already-open views follow changes. Keep a visible keyboard focus indicator and use text or an icon in addition to color for selected states. A visualizer may choose its own artwork colors.

@@ -266,6 +266,9 @@ bool playbackDeadline(const QUrl &tone)
     if (!check(timer->isActive() && timer->interval() == 15000, "Missing 15-second deadline")) return false;
     auto *first = nextRequest();
     if (!check(first, "Decoder never requested audio")) return false;
+    if (!check(player.property("playbackState").toString() == "Loading" &&
+               player.property("effectiveSource").toUrl() == url && !player.seekable(),
+               "Loading state or effective stream source missing")) return false;
     // Keep the HTTP transport alive past FFmpeg's network read timeout,
     // without completing the headers or delivering any PCM.
     int sent = 0;
@@ -296,6 +299,8 @@ bool playbackDeadline(const QUrl &tone)
     player.play();
     const auto retry = player.focusRequest();
     ok &= check(retry && retry != request && !timer->isActive(), "Retry did not wait for fresh focus");
+    ok &= check(player.property("playbackState").toString() == "Loading" && !player.playbackFailed(),
+                "Pending focus on retry still reported failure");
     player.resolveAudioFocus(retry, true);
     auto *second = nextRequest();
     if (!check(second, "Retry did not reopen the source")) return false;
@@ -343,6 +348,13 @@ bool transport(const QTemporaryDir &data, const QUrl &tone)
     Player player;
     bool ok = check(waitFor([&] { return player.position() == 420; }) && !player.playing(),
                     "Restored offset lost while loading");
+    const auto state = [&] { return player.property("playbackState").toString(); };
+    ok &= check(state() == "Stopped" && player.property("effectiveSource").toUrl() == tone &&
+                player.seekable(), "Restored state, source or seekability missing");
+    QStringList states;
+    const auto observer = QObject::connect(&player, &Player::stateChanged, [&] {
+        if (states.isEmpty() || states.last() != state()) states.append(state());
+    });
     auto db = QSqlDatabase::database("music-library");
     const QUrl media("content://media/external/audio/media/87");
     const QUrl document("content://documents/song%3A87");
@@ -359,7 +371,10 @@ bool transport(const QTemporaryDir &data, const QUrl &tone)
                 "Missing, looping or unrelated Android provider fallback");
     player.play();
     ok &= check(waitFor([&] { return player.position() > 500; }), "No playback progress");
+    ok &= check(states.contains("Buffering") && states.last() == "Playing",
+                "Missing buffering or playing state notification");
     player.pause();
+    ok &= check(state() == "Paused" && states.last() == "Paused", "Pause state missing");
     const auto position = player.position();
     player.play();
     ok &= check(waitFor([&] { return player.position() > position; }), "Resume stalled");
@@ -386,11 +401,20 @@ bool transport(const QTemporaryDir &data, const QUrl &tone)
     player.enqueue(missing);
     player.play();
     ok &= check(waitFor([&] { return !player.error().isEmpty(); }), "Missing source did not fail");
+    ok &= check(state() == "Failed" && player.property("effectiveSource").toUrl() == missing,
+                "Decoder error lost failed state or source");
     if (!QFile::copy(tone.toLocalFile(), missing.toLocalFile())) return false;
     player.play();
     ok &= check(waitFor([&] { return player.position() > 0; }) && player.error().isEmpty()
                 && player.index() == 0 && player.queueSize() == 1, "Explicit retry failed");
+    ok &= check(waitFor([&] { return !player.playRequested(); }) &&
+                state() == "Ended" && states.last() == "Ended",
+                "Natural end did not notify the terminal state");
     player.stop();
+    ok &= check(state() == "Stopped" && states.last() == "Stopped", "Stop retained ended state");
+    qInfo() << "Observed transport states" << states;
+    QObject::disconnect(observer);
+
     player.clearQueue();
     player.enqueueMany({tone, tone, tone});
     player.play();
@@ -400,6 +424,7 @@ bool transport(const QTemporaryDir &data, const QUrl &tone)
     player.next();
     player.seekEntry(drag, 800);
     ok &= check(player.position() < 100, "Stale seek reached duplicate entry");
+    ok &= check(state() == "Paused", "Stale seek changed paused state");
     player.seekEntry(player.entryGeneration(), 400);
     ok &= check(player.position() == 400, "Current entry rejected seek");
     ok &= check(player.index() == 1 && !player.playing(), "Next resumed a paused queue");
@@ -499,6 +524,7 @@ bool transport(const QTemporaryDir &data, const QUrl &tone)
     ok &= check(player.index() == 2 && settings.value("index").toInt() == 2,
                 "Fallback selection not persisted");
     player.stop();
+    ok &= check(state() == "Stopped", "Stop retained failed state");
     player.clearQueue();
     player.setTransitionMode(0);
     player.enqueueMany({tone, tone});
@@ -517,9 +543,11 @@ bool transport(const QTemporaryDir &data, const QUrl &tone)
     const auto granted = player.focusRequest();
     player.resolveAudioFocus(denied, true);
     ok &= check(!player.playing() && granted != denied, "Stale focus grant accepted");
+    ok &= check(state() == "Loading", "Stale focus changed pending state");
     player.resolveAudioFocus(granted, true);
     ok &= check(waitFor([&] { return player.position() > 0; }), "Focus grant did not start playback");
     player.interruptAudioFocus(granted);
+    ok &= check(state() == "Paused", "Interrupted playback reported active state");
     ok &= check(!player.playing() && player.focusRequest() == granted && player.playRequested(),
                 "Transient focus loss discarded pending intent or kept playing");
     player.resolveAudioFocus(granted, true);

@@ -75,6 +75,8 @@ class Player final : public QObject
     Q_PROPERTY(QString libraryImportStatus READ libraryImportStatus NOTIFY libraryImportProgressChanged)
     Q_PROPERTY(bool libraryImportCancelable READ libraryImportCancelable NOTIFY libraryImportProgressChanged)
     Q_PROPERTY(QUrl activeSource READ source NOTIFY stateChanged)
+    Q_PROPERTY(QUrl effectiveSource READ effectiveSource NOTIFY stateChanged)
+    Q_PROPERTY(QString playbackState READ playbackStateName NOTIFY stateChanged)
     Q_PROPERTY(QString title READ title NOTIFY stateChanged)
     Q_PROPERTY(QString error READ error NOTIFY stateChanged)
     Q_PROPERTY(int index READ index NOTIFY stateChanged)
@@ -107,6 +109,9 @@ class Player final : public QObject
     Q_PROPERTY(bool manualTransitions READ manualTransitions WRITE setManualTransitions NOTIFY transitionSettingsChanged)
 
 public:
+    enum class PlaybackState { Stopped, Loading, Playing, Paused, Buffering, Failed, Ended };
+    Q_ENUM(PlaybackState)
+
     explicit Player(QObject *parent = nullptr);
     ~Player() override;
     QObject *localLink = nullptr;
@@ -159,26 +164,21 @@ public:
     QMediaMetaData activeTags() const { return m_media->metaData(); }
     QString error() const { return m_error; }
     int index() const { return m_index; }
-    bool playRequested() const { return m_intent == Playing; }
+    bool playRequested() const { return m_transport == PlaybackState::Playing; }
     void requireAudioFocus() { m_focusRequired = true; }
     qint64 focusRequest() const { return playRequested() ? m_focusSerial : 0; }
     void resolveAudioFocus(qint64 request, bool granted);
     void interruptAudioFocus(qint64 request);
     bool interrupted() const { return playRequested() && m_interrupted; }
-    bool playbackFailed() const {
-        return m_timedOut || m_media->mediaStatus() == QMediaPlayer::InvalidMedia;
-    }
-    bool buffering() const {
-        return playRequested() && (!playing() || !m_firstPosition ||
-               m_media->mediaStatus() == QMediaPlayer::StalledMedia);
-    }
+    PlaybackState playbackState() const;
+    QString playbackStateName() const;
+    bool playbackFailed() const { return playbackState() == PlaybackState::Failed; }
+    bool buffering() const { return playbackState() == PlaybackState::Buffering; }
     bool playing() const { return m_media->playbackState() == QMediaPlayer::PlayingState; }
-    bool paused() const { return m_intent == Paused; }
-    QUrl source() const {
-        // A provider retry changes the decoder URI but retains the logical queue URL.
-        return !m_failedSources.isEmpty() && m_index >= 0 && m_index < m_queue.size()
-            ? m_queue.at(m_index) : m_media->source();
-    }
+    bool paused() const { return m_transport == PlaybackState::Paused; }
+    // A provider retry changes the decoder URI but retains the logical queue URL.
+    QUrl source() const { return m_queue.value(m_index); }
+    QUrl effectiveSource() const { return m_media->source(); }
     int queueSize() const { return int(m_queue.size()); }
     quint64 entryId() const { return m_ids.value(m_index); }
     bool canGoNext() const {
@@ -369,8 +369,9 @@ private:
     void appendIds();
     int nextIndex();
     void navigate(int index, bool backward = false);
-    enum Intent { Stopped, Paused, Playing };
-    Intent m_intent = Stopped;
+    // Playing records intent. Focus and decoder progress refine it in playbackState().
+    PlaybackState m_transport = PlaybackState::Stopped;
+    bool m_retryRequired = false;
     bool m_focusRequired = false, m_focusGranted = false, m_interrupted = false;
     qint64 m_focusSerial = 0;
     QSet<QUrl> m_failedSources;
@@ -410,7 +411,6 @@ private:
     void suspendPlayback();
     QTimer m_watchdog{this};
     qint64 m_watchdogPosition = 0;
-    bool m_timedOut = false;
     QElapsedTimer m_transitionClock;
     QElapsedTimer m_pendingClock;
     qreal m_masterVolume = 0.7;
