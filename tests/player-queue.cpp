@@ -104,6 +104,58 @@ bool publicationRetry(const QTemporaryDir &data)
            result.open(QIODevice::ReadOnly) && result.readAll() == "[]";
 }
 
+bool session(const QString &phase, const QString &path)
+{
+    const auto url = QUrl::fromLocalFile(path);
+    const auto other = QUrl::fromLocalFile(QFileInfo(path).dir().filePath("other.wav"));
+    QSettings settings;
+    Player player;
+    if (phase == "write") {
+        if (!writeWave(other.toLocalFile())) return false;
+        player.enqueue(url);
+        if (!player.savePlaylist("Independent")) return false;
+        player.enqueueMany({url, other});
+        player.next();
+        if (!waitFor([&] { return player.seekable(); })) return false;
+        player.setVolume(0.375);
+        player.setShuffle(true);
+        player.setRepeat(2);
+        player.setTransitionMode(2);
+        player.setTransitionDuration(1700);
+        player.setAutoTransitions(false);
+        player.setManualTransitions(false);
+        player.seek(2500);
+        player.save();
+        settings.sync();
+        return check(player.index() == 1 && player.position() == 2500 &&
+                     settings.status() == QSettings::NoError, "Could not save session");
+    }
+
+    player.save(); // A lifecycle checkpoint can arrive before the decoder is ready.
+    if (!check(settings.value("position").toLongLong() == 2500, "Checkpoint lost pending offset"))
+        return false;
+    const auto rows = player.queue();
+    if (!check(rows.size() == 3 && rows[0].toMap().value("url").toUrl() == url &&
+               rows[1].toMap().value("url").toUrl() == url && rows[2].toMap().value("url").toUrl() == other &&
+               player.index() == 1 && player.source() == url, "Wrong queue occurrence after restart")) return false;
+    if (!check(qAbs(player.volume() - 0.375) < 0.001 && player.shuffle() && player.repeat() == 2 &&
+               player.transitionMode() == 2 && player.transitionDuration() == 1700 &&
+               !player.autoTransitions() && !player.manualTransitions(), "Session settings changed")) return false;
+    if (!check(waitFor([&] { return player.position() == 2500; }) &&
+               !waitFor([&] { return player.playRequested() || player.playing() || player.position() != 2500; }, 400),
+               "Cold restart moved or lost the saved position")) return false;
+    player.play();
+    if (!check(waitFor([&] { return player.position() < 2300 || player.position() >= 3200; }) &&
+               player.position() >= 3200, "Playback rewound or stalled after restoration"))
+        return false;
+    player.pause();
+    qInfo() << QFileInfo(path).suffix() << "restored ms 2500, paused ms" << player.position();
+    const auto playlist = player.playlistTracks("Independent");
+    return check(player.index() == 1 && playlist.size() == 1 &&
+                 playlist.first().toMap().value("url").toUrl() == url,
+                 "Session changed selection or independent playlist");
+}
+
 bool mp3Timeline(const QTemporaryDir &data, const QUrl &url, qint64 expected, const QString &kind)
 {
     const bool unsafe = kind == "over" || kind == "under";
@@ -824,6 +876,13 @@ int main(int argc, char **argv)
     QStandardPaths::setTestModeEnabled(true);
     QSettings::setDefaultFormat(QSettings::IniFormat);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, data.path());
+
+    if (app.arguments().value(1) == "--cold-restart") {
+        const auto path = app.arguments().at(3);
+        app.setApplicationName("MusicPlayerSessionTest-" + QFileInfo(path).dir().dirName());
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, QFileInfo(path).absolutePath());
+        return session(app.arguments().at(2), path) ? 0 : 1;
+    }
 
     if (app.arguments().value(1) == "--mp3-timeline")
         return mp3Timeline(data, QUrl::fromLocalFile(app.arguments().value(2)),
