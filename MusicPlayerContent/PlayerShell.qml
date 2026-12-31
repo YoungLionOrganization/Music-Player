@@ -323,6 +323,9 @@ Item {
         property bool selected: checked
         implicitHeight: 48
         hoverEnabled: true
+        icon.width: 20
+        icon.height: 20
+        icon.color: enabled ? Constants.iconPrimary : Constants.iconDisabled
         Material.foreground: enabled ? Constants.textPrimary : Constants.textDisabled
         Material.accent: Constants.accent
 
@@ -1073,6 +1076,7 @@ Item {
                         visible: Qt.platform.os !== "android" && Qt.platform.os !== "ios"
                         enabled: !shell.player.libraryBusy
                         text: shell.player.watchRoot ? qsTr("Stop watching folder") : qsTr("Watch a folder…")
+                        icon.source: shell.artwork(shell.player.watchRoot ? "eye-off" : "eye")
                         Accessible.description: shell.player.watchRoot
                         onTriggered: {
                             if (shell.player.watchRoot) shell.player.watchFolder("")
@@ -1082,6 +1086,7 @@ Item {
                     ThemeMenuItem { text: qsTr("Scan a folder…"); enabled: !shell.player.libraryBusy; icon.source: shell.artwork("folder-open"); onTriggered: openFolder.open() }
                     ThemeMenuItem {
                         text: shell.player.metadataIndexing ? qsTr("Cancel metadata indexing") : qsTr("Index local track metadata")
+                        icon.source: shell.artwork(shell.player.metadataIndexing ? "x-circle" : "tag")
                         enabled: !shell.player.libraryBusy
                         onTriggered: {
                             if (shell.player.metadataIndexing) shell.player.cancelMetadataIndex()
@@ -1093,16 +1098,16 @@ Item {
                         visible: Qt.platform.os === "android"
                         enabled: visible && !shell.player.libraryBusy
                         height: visible ? implicitHeight : 0
-                        icon.source: shell.artwork("music")
+                        icon.source: shell.artwork("search")
                         onTriggered: { shell.switchSection(2); shell.player.scanDeviceMusic() }
                     }
-                    ThemeMenuItem { text: qsTr("Add a stream…"); onTriggered: streamDialog.open() }
+                    ThemeMenuItem { text: qsTr("Add a stream…"); icon.source: shell.artwork("stream"); onTriggered: streamDialog.open() }
                     MenuSeparator {}
                     ThemeMenuItem { text: qsTr("Playlists…"); icon.source: shell.artwork("playlist"); onTriggered: shell.openPlaylist("") }
                     ThemeMenuItem {
                         text: qsTr("Folder to playlist…")
                         enabled: !shell.player.playlistBusy
-                        icon.source: shell.artwork("folder-open")
+                        icon.source: shell.artwork("folder-add")
                         onTriggered: { shell.openPlaylist(""); createPlaylistDialog.begin("folder") }
                     }
                 }
@@ -1112,7 +1117,7 @@ Item {
                 KeyNavigation.left: addMusic
                 KeyNavigation.down: shell.settingsOpen ? settingsCategories.itemAt(settingsPanel.category) : shell.browserAction
                 text: qsTr("Settings")
-                icon.source: shell.artwork("more-horizontal")
+                icon.source: shell.artwork("settings")
                 display: shell.compact ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
                 checkable: true
                 checked: shell.settingsOpen
@@ -1552,9 +1557,9 @@ Item {
                                 id: resonanceMenu
                                 x: resonanceAction.width - width
                                 y: resonanceAction.height
-                                ThemeMenuItem { text: qsTr("Select Studio history…"); onTriggered: openResonanceHistory.open() }
-                                ThemeMenuItem { text: qsTr("Refresh Studio history"); onTriggered: shell.player.refreshResonanceHistory() }
-                                ThemeMenuItem { text: qsTr("Use automatic discovery"); onTriggered: shell.player.setResonanceHistory("") }
+                                ThemeMenuItem { text: qsTr("Select Studio history…"); icon.source: shell.artwork("file-text"); onTriggered: openResonanceHistory.open() }
+                                ThemeMenuItem { text: qsTr("Refresh Studio history"); icon.source: shell.artwork("refresh"); onTriggered: shell.player.refreshResonanceHistory() }
+                                ThemeMenuItem { text: qsTr("Use automatic discovery"); icon.source: shell.artwork("discover"); onTriggered: shell.player.setResonanceHistory("") }
                             }
                         }
                     }
@@ -1724,13 +1729,15 @@ Item {
                                             y: addTrackAction.height
                                             ThemeMenuItem {
                                                 text: qsTr("Select for Local Link…")
+                                                icon.source: shell.artwork("link")
                                                 onTriggered: linkPanel.select("", (linkPanel.playlist ? [] : linkPanel.chosen).concat(
                                                     [{url: track.trackData.url, title: track.trackData.title}]))
                                             }
-                                            ThemeMenuItem { text: qsTr("Add to queue"); onTriggered: shell.enqueueFromLibrary(track.trackData.url) }
-                                            ThemeMenuItem { text: qsTr("Track information…"); onTriggered: trackInfo.inspect(track.trackData.url) }
+                                            ThemeMenuItem { text: qsTr("Add to queue"); icon.source: shell.artwork("plus"); onTriggered: shell.enqueueFromLibrary(track.trackData.url) }
+                                            ThemeMenuItem { text: qsTr("Track information…"); icon.source: shell.artwork("info"); onTriggered: trackInfo.inspect(track.trackData.url) }
                                             ThemeMenuItem {
                                                 text: qsTr("Add to playlist…")
+                                                icon.source: shell.artwork("playlist-add")
                                                 enabled: shell.player.editablePlaylists.length > 0
                                                 onTriggered: { playlistPicker.trackUrl = track.trackData.url; playlistPicker.open() }
                                             }
@@ -1748,26 +1755,31 @@ Item {
                                             y: queueTrackAction.height
                                             ThemeMenuItem {
                                                 text: qsTr("Select for Local Link…")
+                                                icon.source: shell.artwork("link")
                                                 onTriggered: linkPanel.select("", (linkPanel.playlist ? [] : linkPanel.chosen).concat(
                                                     [{url: track.trackData.url, title: track.trackData.title}]))
                                             }
                                             ThemeMenuItem {
                                                 text: qsTr("Move up")
+                                                icon.source: shell.artwork("arrow-up")
                                                 enabled: { const groups = shell.player.queueGroups; return shell.player.canMoveQueueTrack(track.index, track.index - 1) }
                                                 onTriggered: shell.player.move(track.index, track.index - 1)
                                             }
                                             ThemeMenuItem {
                                                 text: qsTr("Move down")
+                                                icon.source: shell.artwork("arrow-down")
                                                 enabled: { const groups = shell.player.queueGroups; return shell.player.canMoveQueueTrack(track.index, track.index + 1) }
                                                 onTriggered: shell.player.move(track.index, track.index + 1)
                                             }
                                             ThemeMenuItem {
                                                 text: qsTr("Add to playlist…")
+                                                icon.source: shell.artwork("playlist-add")
                                                 enabled: shell.player.editablePlaylists.length > 0
                                                 onTriggered: { playlistPicker.trackUrl = track.trackData.url; playlistPicker.open() }
                                             }
                                             ThemeMenuItem {
                                                 text: qsTr("Remove from queue")
+                                                icon.source: shell.artwork("trash")
                                                 enabled: {
                                                     const groups = shell.player.queueGroups
                                                     return shell.player.canRemoveQueueTrack(track.index)
@@ -1843,10 +1855,10 @@ Item {
                                     onClicked: newPlaylistMenu.open()
                                     ThemeMenu {
                                         id: newPlaylistMenu
-                                        ThemeMenuItem { text: qsTr("Empty playlist"); onTriggered: createPlaylistDialog.begin("empty") }
-                                        ThemeMenuItem { text: qsTr("From folder…"); enabled: !shell.player.playlistBusy; onTriggered: createPlaylistDialog.begin("folder") }
-                                        ThemeMenuItem { text: qsTr("Import playlist…"); onTriggered: createPlaylistDialog.begin("import") }
-                                        ThemeMenuItem { text: qsTr("Save current queue"); enabled: shell.player.queueCount > 0; onTriggered: createPlaylistDialog.begin("queue") }
+                                        ThemeMenuItem { text: qsTr("Empty playlist"); icon.source: shell.artwork("playlist-add"); onTriggered: createPlaylistDialog.begin("empty") }
+                                        ThemeMenuItem { text: qsTr("From folder…"); icon.source: shell.artwork("folder-add"); enabled: !shell.player.playlistBusy; onTriggered: createPlaylistDialog.begin("folder") }
+                                        ThemeMenuItem { text: qsTr("Import playlist…"); icon.source: shell.artwork("file-import"); onTriggered: createPlaylistDialog.begin("import") }
+                                        ThemeMenuItem { text: qsTr("Save current queue"); icon.source: shell.artwork("save"); enabled: shell.player.queueCount > 0; onTriggered: createPlaylistDialog.begin("queue") }
                                     }
                                 }
                             }
@@ -1905,7 +1917,7 @@ Item {
                                                     Layout.preferredHeight: 40
                                                     radius: 8
                                                     color: Constants.primarySoft
-                                                    Image { anchors.centerIn: parent; width: 24; height: 24; source: shell.artwork("playlist") }
+                                                    Image { anchors.centerIn: parent; width: 24; height: 24; source: shell.artwork(Constants.isDark ? "playlist" : "playlist-ink") }
                                                 }
                                                 ColumnLayout {
                                                     Layout.fillWidth: true
@@ -1956,13 +1968,14 @@ Item {
                                                 y: playlistHeaderAction.height
                                                 ThemeMenuItem {
                                                     text: qsTr("Share via Local Link…")
+                                                    icon.source: shell.artwork("link-share")
                                                     enabled: shell.player.selectedPlaylistCount <= 256
                                                     onTriggered: linkPanel.select(shell.selectedPlaylist, shell.player.playlistTracks(shell.selectedPlaylist))
                                                 }
-                                                ThemeMenuItem { text: qsTr("Rename…"); enabled: !shell.player.readOnlyPlaylist(shell.selectedPlaylist); onTriggered: { renamePlaylistDialog.targetName = shell.selectedPlaylist; renamePlaylistDialog.open() } }
-                                                ThemeMenuItem { text: qsTr("Append live playlist to queue"); onTriggered: shell.playlistResult(shell.player.appendPlaylist(shell.selectedPlaylist), qsTr("Tracks appended")) }
-                                                ThemeMenuItem { text: qsTr("Export…"); enabled: shell.player.selectedPlaylistCount > 0; onTriggered: { exportPlaylistDialog.targetName = shell.selectedPlaylist; exportPlaylistDialog.open() } }
-                                                ThemeMenuItem { text: qsTr("Delete…"); enabled: !shell.player.readOnlyPlaylist(shell.selectedPlaylist); onTriggered: { playlistConfirm.targetName = shell.selectedPlaylist; playlistConfirm.open() } }
+                                                ThemeMenuItem { text: qsTr("Rename…"); icon.source: shell.artwork("pen"); enabled: !shell.player.readOnlyPlaylist(shell.selectedPlaylist); onTriggered: { renamePlaylistDialog.targetName = shell.selectedPlaylist; renamePlaylistDialog.open() } }
+                                                ThemeMenuItem { text: qsTr("Append live playlist to queue"); icon.source: shell.artwork("playlist-play"); onTriggered: shell.playlistResult(shell.player.appendPlaylist(shell.selectedPlaylist), qsTr("Tracks appended")) }
+                                                ThemeMenuItem { text: qsTr("Export…"); icon.source: shell.artwork("file-export"); enabled: shell.player.selectedPlaylistCount > 0; onTriggered: { exportPlaylistDialog.targetName = shell.selectedPlaylist; exportPlaylistDialog.open() } }
+                                                ThemeMenuItem { text: qsTr("Delete…"); icon.source: shell.artwork("trash"); enabled: !shell.player.readOnlyPlaylist(shell.selectedPlaylist); onTriggered: { playlistConfirm.targetName = shell.selectedPlaylist; playlistConfirm.open() } }
                                             }
                                         }
                                     }
@@ -2026,10 +2039,10 @@ Item {
                                                         id: savedTrackMenu
                                                         x: savedTrackAction.width - width
                                                         y: savedTrackAction.height
-                                                        ThemeMenuItem { text: qsTr("Add to queue"); onTriggered: shell.enqueueFromLibrary(savedTrack.trackData.url) }
-                                                        ThemeMenuItem { text: qsTr("Move up"); enabled: !shell.player.readOnlyPlaylist(shell.selectedPlaylist) && savedTrack.index > 0; onTriggered: shell.player.movePlaylistTrack(shell.selectedPlaylist, savedTrack.index, savedTrack.index - 1) }
-                                                        ThemeMenuItem { text: qsTr("Move down"); enabled: !shell.player.readOnlyPlaylist(shell.selectedPlaylist) && savedTrack.index + 1 < shell.player.selectedPlaylistCount; onTriggered: shell.player.movePlaylistTrack(shell.selectedPlaylist, savedTrack.index, savedTrack.index + 1) }
-                                                        ThemeMenuItem { text: qsTr("Remove from playlist"); enabled: !shell.player.readOnlyPlaylist(shell.selectedPlaylist); onTriggered: shell.playlistResult(shell.player.removePlaylistTrack(shell.selectedPlaylist, savedTrack.index), qsTr("Track removed")) }
+                                                        ThemeMenuItem { text: qsTr("Add to queue"); icon.source: shell.artwork("plus"); onTriggered: shell.enqueueFromLibrary(savedTrack.trackData.url) }
+                                                        ThemeMenuItem { text: qsTr("Move up"); icon.source: shell.artwork("arrow-up"); enabled: !shell.player.readOnlyPlaylist(shell.selectedPlaylist) && savedTrack.index > 0; onTriggered: shell.player.movePlaylistTrack(shell.selectedPlaylist, savedTrack.index, savedTrack.index - 1) }
+                                                        ThemeMenuItem { text: qsTr("Move down"); icon.source: shell.artwork("arrow-down"); enabled: !shell.player.readOnlyPlaylist(shell.selectedPlaylist) && savedTrack.index + 1 < shell.player.selectedPlaylistCount; onTriggered: shell.player.movePlaylistTrack(shell.selectedPlaylist, savedTrack.index, savedTrack.index + 1) }
+                                                        ThemeMenuItem { text: qsTr("Remove from playlist"); icon.source: shell.artwork("trash"); enabled: !shell.player.readOnlyPlaylist(shell.selectedPlaylist); onTriggered: shell.playlistResult(shell.player.removePlaylistTrack(shell.selectedPlaylist, savedTrack.index), qsTr("Track removed")) }
                                                     }
                                                 }
                                             }

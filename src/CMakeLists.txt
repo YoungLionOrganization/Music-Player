@@ -45,8 +45,21 @@ qt_add_qml_module(MusicPlayerApp URI MusicPlayer RESOURCE_PREFIX /qt/qml
 
 set(younglion_assets "${app_root}/MusicPlayerContent/images/younglion")
 set(younglion_files
+    arrow-down.png
+    arrow-up.png
+    discover.png
+    eye-off.png
+    eye.png
     file-audio.png
+    file-export.png
+    file-import.png
+    file-text.png
+    folder-add.png
     folder-open.png
+    info.png
+    link-broken.png
+    link-share.png
+    link.png
     maximize.png
     minimize.png
     more-horizontal.png
@@ -54,16 +67,29 @@ set(younglion_files
     music.png
     pause-ink.png
     pause.png
+    pen.png
     play-ink.png
     play.png
+    playlist-add.png
+    playlist-edit.png
+    playlist-ink.png
+    playlist-play.png
     playlist.png
     plus-ink.png
     plus.png
+    refresh.png
     repeat.png
+    save.png
+    search.png
+    settings.png
     shuffle.png
     skip-back.png
     skip-forward.png
+    stream.png
+    tag.png
+    trash.png
     volume.png
+    x-circle.png
     LICENSE
 )
 list(TRANSFORM younglion_files PREPEND "${younglion_assets}/")
