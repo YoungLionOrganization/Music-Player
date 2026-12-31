@@ -105,6 +105,14 @@ Keep [#71](https://github.com/YoungLionOrganization/Music-Player/issues/71) open
 
 **Contract / acceptance:** Persist queue, selected entry, position, volume and modes safely; restore without unexpected autoplay or changing saved playlists.
 
+#### 1.6.1 Restore the local session without autoplay
+
+Preserve the selected occurrence, playback settings and independent playlists across a cold restart. Keep a pending offset through checkpoints while the source loads. Apply it only to the same valid selection when ready and within duration. Stop and explicit navigation take precedence. Discard offsets belonging to filtered entries, invalid indices or completed tracks.
+
+#### 1.6.2 Verify Android provider restoration
+
+Follow [manual acceptance](MANUAL_TESTS.md) for [#68](https://github.com/YoungLionOrganization/Music-Player/issues/68). Cold restart with MediaStore and SAF content, including a delayed provider. Check the exact selection, a stationary saved position and audible continuation after Play. Replace the entry during loading and confirm the old offset never reaches the new selection.
+
 ### 1.7 Handle corrupted queue entries
 
 **Contract / acceptance:** Mark missing/unreadable/invalid tracks; bounded explicit skip or stop policy, no infinite retry or unexpected deletion.
