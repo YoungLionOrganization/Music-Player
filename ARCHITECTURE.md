@@ -77,6 +77,10 @@ Start a 15-second inactivity deadline only after focus. Valid PCM or forward pos
 
 Follow [manual acceptance](MANUAL_TESTS.md) for the affected MP3 and control tracks. Record first audible output, position, focus changes and the timing and result of any explicit retry. Never seek to disguise [#67](https://github.com/YoungLionOrganization/Music-Player/issues/67).
 
+### 1.4.2 Expose authoritative session state
+
+Player owns the [seven session states](docs/plugin-sdk.md#playback-state). Preserve Play intent through transient focus loss and distinguish natural queue end from Stop. Publish the selected occurrence, effective decoder URL and seekability together. Reject stale seeks, focus responses and retired deck notifications. During loading and buffering Android reports buffering and MPRIS reports paused so client clocks hold their position. Both report stopped at queue end. Android reports errors and MPRIS reports stopped on failure.
+
 ### 1.5 Qualify local audio formats and backend
 
 **Contract / acceptance:** Use known real WAV/FLAC/MP3/Ogg/AAC fixtures where supported; check decoder errors, duration, sample rate, channel count and seek behavior; report unavailable codecs.
