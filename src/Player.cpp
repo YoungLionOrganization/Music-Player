@@ -885,7 +885,10 @@ void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
     connect(media,&QMediaPlayer::mediaStatusChanged,this,[this,media](auto status) {
         if (m_transitionGuard) return;
         if (media!=m_media) {
-            if (m_pendingIndex>=0 && status==QMediaPlayer::InvalidMedia)
+            if (m_pendingIndex>=0 && m_pendingIndex<m_queue.size()
+                && (status==QMediaPlayer::InvalidMedia
+                    || (status==QMediaPlayer::LoadedMedia && media->source()==m_queue.at(m_pendingIndex)
+                        && (!media->isSeekable() || media->duration()<=0))))
                 QTimer::singleShot(0,this,[this,media,serial=m_transitionSerial] {
                     if (serial==m_transitionSerial && media!=m_media && m_pendingIndex>=0) fallbackTransition();
                 });
@@ -965,11 +968,16 @@ int Player::nextIndex()
     return m_repeat==1 ? 0 : -1;
 }
 
+static bool isTransitionEligibleUrl(const QUrl &url)
+{
+    return url.isLocalFile() || younglion::transitionSchemeEligible(url.scheme().toStdString());
+}
+
 bool Player::beginTransition(int index,bool automatic,bool backward)
 {
     if (!m_transitionMode || (automatic ? !m_autoTransitions : !m_manualTransitions)
         || !playing() || m_media->mediaStatus()==QMediaPlayer::EndOfMedia || index<0 || index>=m_queue.size()
-        || index==m_index || !source().isLocalFile() || !m_queue.at(index).isLocalFile()
+        || index==m_index || !isTransitionEligibleUrl(source()) || !isTransitionEligibleUrl(m_queue.at(index))
         || !seekable() || duration()<=0) return false;
     cancelTransition();
     m_autoAttempted=true;
@@ -1165,7 +1173,7 @@ void Player::fallbackTransition()
 void Player::maybeTransition()
 {
     if (!playRequested() || !m_transitionMode || !m_autoTransitions || transitioning() || m_autoAttempted || !playing()
-        || m_repeat==2 || !seekable() || duration()<1000 || !source().isLocalFile()) return;
+        || m_repeat==2 || !seekable() || duration()<1000 || !isTransitionEligibleUrl(source())) return;
     // Short tracks get a shorter transition instead of losing the feature.
     const qint64 window=qMin(qint64(m_transitionDuration),duration()/2);
     if (duration()-position()>window) return;

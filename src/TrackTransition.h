@@ -1,10 +1,15 @@
 #pragma once
 #include <algorithm>
 #include <cmath>
+#include <string_view>
 
 namespace younglion {
 enum class TransitionMode { Off=0, Fade=1, Crossfade=2, Mix=3 };
 struct TransitionGains { double outgoing, incoming; };
+inline bool transitionSchemeEligible(std::string_view scheme)
+{
+    return scheme == "file" || scheme == "content";
+}
 // A zero-slope envelope at both endpoints avoids sudden gain changes at
 // track boundaries while preserving each transition's mixing law.
 inline double smoothGainProgress(double progress)

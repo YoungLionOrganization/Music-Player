@@ -53,5 +53,9 @@ int main()
     auto mid=transitionGains(TransitionMode::Fade,0.5);
     check(mid.outgoing==0 && mid.incoming==0,"Fade midpoint is not silent");
     check(transitionGains(TransitionMode::Off,0).incoming==1,"Off mode");
+    check(transitionSchemeEligible("file") && transitionSchemeEligible("content")
+          && !transitionSchemeEligible("http") && !transitionSchemeEligible("https")
+          && !transitionSchemeEligible("ftp") && !transitionSchemeEligible(""),
+          "Transition scheme eligibility mismatch");
     return ok?0:1;
 }
