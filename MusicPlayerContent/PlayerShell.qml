@@ -1110,6 +1110,7 @@ Item {
             }
             AccentButton {
                 id: addMusic
+                objectName: "addMusicButton"
                 focus: true
                 KeyNavigation.left: openMini.visible ? openMini : null
                 KeyNavigation.right: settingsButton
@@ -1167,6 +1168,7 @@ Item {
             }
             ArtworkButton {
                 id: settingsButton
+                objectName: "settingsButton"
                 KeyNavigation.left: addMusic
                 KeyNavigation.down: shell.settingsOpen ? settingsCategories.itemAt(settingsPanel.category) : shell.browserAction
                 text: qsTr("Settings")
@@ -2746,6 +2748,31 @@ Item {
                                     onClicked: shell.plugins.remove(appearances.model[appearances.currentIndex].id)
                                 }
                                 Switch { text: qsTr("Light theme"); checked: !Constants.isDark; onToggled: preferences.lightTheme = checked }
+                                Label {
+                                    text: qsTr("Language")
+                                    font.weight: Font.DemiBold
+                                    Layout.topMargin: 8
+                                }
+                                ThemeComboBox {
+                                    id: languageChoice
+                                    objectName: "languageSelector"
+                                    Layout.fillWidth: true
+                                    Accessible.name: qsTr("Language")
+                                    model: shell.player.availableLanguages
+                                    textRole: "label"
+                                    valueRole: "code"
+                                    onActivated: index => shell.player.language = model[index].code
+                                    onModelChanged: syncLanguage()
+                                    Component.onCompleted: syncLanguage()
+                                    function syncLanguage() {
+                                        currentIndex = indexOfValue(shell.player.language)
+                                    }
+                                    Connections {
+                                        target: shell.player
+                                        function onLanguageChanged() { languageChoice.syncLanguage() }
+                                        function onUiRetranslated() { languageChoice.syncLanguage() }
+                                    }
+                                }
                                 Label {
                                     text: qsTr("Theme color")
                                     font.weight: Font.DemiBold

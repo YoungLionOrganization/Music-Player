@@ -106,6 +106,8 @@ class Player final : public QObject
     Q_PROPERTY(int transitionMode READ transitionMode WRITE setTransitionMode NOTIFY transitionSettingsChanged)
     Q_PROPERTY(int transitionDuration READ transitionDuration WRITE setTransitionDuration NOTIFY transitionSettingsChanged)
     Q_PROPERTY(bool transitioning READ transitioning NOTIFY transitionSettingsChanged)
+    Q_PROPERTY(QString language READ language WRITE setLanguage NOTIFY languageChanged)
+    Q_PROPERTY(QVariantList availableLanguages READ availableLanguages NOTIFY uiRetranslated)
     Q_PROPERTY(bool autoTransitions READ autoTransitions WRITE setAutoTransitions NOTIFY transitionSettingsChanged)
     Q_PROPERTY(bool manualTransitions READ manualTransitions WRITE setManualTransitions NOTIFY transitionSettingsChanged)
 
@@ -218,6 +220,10 @@ public:
     bool manualTransitions() const { return m_manualTransitions; }
     void setAutoTransitions(bool enabled);
     void setManualTransitions(bool enabled);
+    QString language() const { return m_language; }
+    void setLanguage(const QString &code);
+    QVariantList availableLanguages() const;
+    void retranslate();
 
     Q_INVOKABLE void enqueue(QUrl url);
     Q_INVOKABLE void enqueueMany(const QVariantList &urls);
@@ -329,6 +335,8 @@ signals:
     void liveAnalysisModeChanged();
     void visualizationActiveChanged();
     void transitionSettingsChanged();
+    void languageChanged();
+    void uiRetranslated();
 
 private:
     void select(int index, bool backward = false);
@@ -477,6 +485,7 @@ private:
     int m_index = -1;
     int m_repeat = 0;
     bool m_shuffle = false;
+    QString m_language = QStringLiteral("system");
     bool m_playlistBusy = false;
     void scanChangedFolder();
     QFileSystemWatcher m_folderWatcher;

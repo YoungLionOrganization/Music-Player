@@ -6,6 +6,7 @@
 #include "ArtworkCache.h"
 #include "LinkAssets.h"
 #include "DetailFields.h"
+#include "AppLocale.h"
 
 #include <QAudioBuffer>
 #include <QAudioDevice>
@@ -98,7 +99,7 @@ QList<QUrl> decodeAndroidTracks(const QJniObject &result, LibraryImportControl *
     QJsonParseError error;
     const auto document = QJsonDocument::fromJson(result.toString().toUtf8(), &error);
     if (error.error != QJsonParseError::NoError || !document.isArray()) {
-        if (control) control->collectionError = QStringLiteral("Invalid audio provider response.");
+        if (control) control->collectionError = Player::tr("Invalid audio provider response.");
         return {};
     }
     const auto rows = document.array();
@@ -382,6 +383,7 @@ Player::Player(QObject *parent)
     m_transitionDuration = qBound(500,m_settings.value("transition/duration",5000).toInt(),12000);
     m_autoTransitions = m_settings.value("transition/automatic",true).toBool();
     m_manualTransitions = m_settings.value("transition/manual",true).toBool();
+    m_language = AppLocale::normalizePreference(m_settings.value("Appearance/language", QStringLiteral("system")).toString());
     m_watchdog.setObjectName("playbackWatchdog");
     m_watchdog.setSingleShot(true);
     m_watchdog.setTimerType(Qt::PreciseTimer);
@@ -1113,6 +1115,40 @@ void Player::setManualTransitions(bool enabled)
     if (enabled==m_manualTransitions) return;
     cancelTransition(); m_manualTransitions=enabled;
     m_settings.setValue("transition/manual",enabled); emit transitionSettingsChanged();
+}
+
+void Player::setLanguage(const QString &code)
+{
+    const QString normalized = AppLocale::normalizePreference(code);
+    if (normalized == m_language) return;
+    m_language = normalized;
+    m_settings.setValue("Appearance/language", m_language);
+    m_settings.sync();
+    emit languageChanged();
+}
+
+QVariantList Player::availableLanguages() const
+{
+    return {
+        QVariantMap{{"code", QStringLiteral("system")}, {"label", tr("System default")}},
+        QVariantMap{{"code", QStringLiteral("en")}, {"label", QStringLiteral("English")}},
+        QVariantMap{{"code", QStringLiteral("az")}, {"label", QStringLiteral("Azərbaycanca")}},
+        QVariantMap{{"code", QStringLiteral("tr")}, {"label", QStringLiteral("Türkçe")}},
+        QVariantMap{{"code", QStringLiteral("ru")}, {"label", QStringLiteral("Русский")}},
+        QVariantMap{{"code", QStringLiteral("de")}, {"label", QStringLiteral("Deutsch")}}
+    };
+}
+
+void Player::retranslate()
+{
+    refreshQueueModel();
+    emit outputsChanged();
+    emit queueChanged();
+    emit playlistsChanged();
+    emit metadataIndexingChanged();
+    emit libraryImportProgressChanged();
+    emit stateChanged();
+    emit uiRetranslated();
 }
 
 Player::PlaybackState Player::playbackState() const
@@ -2859,7 +2895,7 @@ void Player::syncResonanceLibrary()
                 tracks.append(url);
             }
         }
-        if (!readable) control->collectionError = QStringLiteral("No readable Resonance history manifest");
+        if (!readable) control->collectionError = Player::tr("No readable Resonance history manifest");
         return tracks;
     }, QStringLiteral("resonance-studio"));
 }

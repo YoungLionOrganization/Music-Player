@@ -1,0 +1,8 @@
+<resources>
+    <string name="playback_channel">Oynatma</string>
+    <string name="playback_play">Oynat</string>
+    <string name="playback_pause">Duraklat</string>
+    <string name="playback_previous">Önceki</string>
+    <string name="playback_next">Sonraki</string>
+    <string name="audio_open_error">Bu ses dosyası açılamadı</string>
+</resources>

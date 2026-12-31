@@ -2,6 +2,7 @@
 #include "LinkController.h"
 #include "LinkLocale.h"
 #endif
+#include "AppLocale.h"
 #include "Player.h"
 #include "Plugins.h"
 
@@ -120,10 +121,6 @@ int verifyShellSession(Player &, Plugins &, QObject *, const QTemporaryDir &, co
 int main(int argc, char **argv)
 {
     PlayerApplication app(argc, argv);
-#ifdef MUSICPLAYER_LINK
-    LinkLocale linkLocale;
-    if (!linkLocale.isEmpty()) app.installTranslator(&linkLocale);
-#endif
     const bool verifyPlaylistUi = app.arguments().contains("--verify-playlist-ui");
     const bool verifyTheme = app.arguments().contains("--verify-theme");
 #ifdef MUSICPLAYER_SHELL_TEST
@@ -149,6 +146,14 @@ int main(int argc, char **argv)
     app.setWindowIcon(QIcon(QString::fromLatin1(logoResource)));
     QQuickStyle::setStyle("Material");
 
+    std::unique_ptr<AppLocale> appLocale;
+    auto applyLocale = [&](const QString &preference) {
+        if (appLocale) app.removeTranslator(appLocale.get());
+        appLocale = std::make_unique<AppLocale>(preference);
+        if (!appLocale->isEmpty()) app.installTranslator(appLocale.get());
+    };
+    applyLocale(QSettings().value("Appearance/language", QStringLiteral("system")).toString());
+
     Player player;
 #ifdef MUSICPLAYER_LINK
     younglion::link::LinkController localLink(player);
@@ -167,6 +172,11 @@ int main(int argc, char **argv)
 #endif
     Plugins plugins;
     QQmlApplicationEngine engine;
+    QObject::connect(&player, &Player::languageChanged, &app, [&] {
+        applyLocale(player.language());
+        engine.retranslate();
+        player.retranslate();
+    });
     engine.addImageProvider(QStringLiteral("musicplayer-logo"), new LogoImageProvider);
     const auto args = app.arguments();
     const bool verify = args.size() == 4 && args.at(1) == "--verify-plugins";
@@ -320,10 +330,59 @@ int main(int argc, char **argv)
 #ifdef MUSICPLAYER_LINK
         auto *master = window->findChild<QObject *>("localLinkSwitch");
         if (!master || master->property("text").toString() != QCoreApplication::translate("PlayerShell","Local Link")) return 1;
-        for (auto language : {QLocale::Turkish,QLocale::Azerbaijani}) {
+        for (auto language : {QLocale::Turkish, QLocale::Azerbaijani, QLocale::Russian, QLocale::German}) {
             LinkLocale catalog{QLocale(language)};
-            if (catalog.translate("PlayerShell","Local Link",nullptr,-1) !=
-                (language==QLocale::Turkish ? QStringLiteral("Yerel Bağlantı") : QStringLiteral("Yerli bağlantı"))) return 1;
+            const QString expectedLink = language == QLocale::Turkish ? QStringLiteral("Yerel Bağlantı")
+                : language == QLocale::Azerbaijani ? QStringLiteral("Yerli bağlantı")
+                : QStringLiteral("Local Link");
+            if (catalog.translate("PlayerShell", "Local Link", nullptr, -1) != expectedLink) return 1;
+            const QString expectedAdd = language == QLocale::Turkish ? QStringLiteral("Müzik ekle")
+                : language == QLocale::Azerbaijani ? QStringLiteral("Musiqi əlavə et")
+                : language == QLocale::Russian ? QStringLiteral("Добавить музыку")
+                : QStringLiteral("Musik hinzufügen");
+            if (catalog.translate("PlayerShell", "Add music", nullptr, -1) != expectedAdd) return 1;
+            const QString expectedFolderLink = language == QLocale::Turkish ? QStringLiteral("Klasörle canlı bağlantılı tut")
+                : language == QLocale::Azerbaijani ? QStringLiteral("Qovluqla canlı bağlantıda saxla")
+                : language == QLocale::Russian ? QStringLiteral("Связать с папкой автоматически")
+                : QStringLiteral("Mit Ordner verknüpft halten");
+            if (catalog.translate("PlayerShell", "Keep linked with folder", nullptr, -1) != expectedFolderLink) return 1;
+        }
+        auto *addMusicBtn = findVisual(shell, QStringLiteral("addMusicButton"));
+        auto *settingsBtn = findVisual(shell, QStringLiteral("settingsButton"));
+        auto *langBox = findVisual(shell, QStringLiteral("languageSelector"));
+        if (!addMusicBtn || !settingsBtn || !langBox) {
+            qCritical() << "Missing localization controls" << addMusicBtn << settingsBtn << langBox;
+            return 1;
+        }
+        struct LangCheck { const char *code; int index; const char *add; const char *settings; const char *link; };
+        const LangCheck checks[] = {
+            {"az", 2, "Musiqi əlavə et", "Ayarlar", "Yerli bağlantı"},
+            {"tr", 3, "Müzik ekle", "Ayarlar", "Yerel Bağlantı"},
+            {"ru", 4, "Добавить музыку", "Настройки", "Local Link"},
+            {"de", 5, "Musik hinzufügen", "Einstellungen", "Local Link"},
+            {"en", 1, "Add music", "Settings", "Local Link"},
+        };
+        for (const auto &c : checks) {
+            player.setLanguage(QString::fromLatin1(c.code));
+            QCoreApplication::processEvents();
+            if (langBox->property("currentIndex").toInt() != c.index
+                || addMusicBtn->property("text").toString() != QString::fromUtf8(c.add)
+                || settingsBtn->property("text").toString() != QString::fromUtf8(c.settings)
+                || master->property("text").toString() != QString::fromUtf8(c.link)) {
+                qCritical() << "Live retranslation mismatch for" << c.code
+                            << langBox->property("currentIndex").toInt()
+                            << addMusicBtn->property("text").toString()
+                            << settingsBtn->property("text").toString()
+                            << master->property("text").toString();
+                ok = false;
+            }
+        }
+        player.setLanguage(QStringLiteral("system"));
+        QCoreApplication::processEvents();
+        if (langBox->property("currentIndex").toInt() != 0) {
+            qCritical() << "Expected languageSelector index 0 for system, got"
+                        << langBox->property("currentIndex").toInt();
+            ok = false;
         }
         if (!QMetaObject::invokeMethod(linkPanel,"select",Q_ARG(QVariant,QVariant(QString())),
                                                   Q_ARG(QVariant,QVariant(QVariantList{})))) return 1;

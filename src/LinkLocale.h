@@ -1,32 +1,19 @@
 #pragma once
-#include <QFile>
-#include <QHash>
-#include <QLocale>
-#include <QTranslator>
+#include "AppLocale.h"
 
-// The host has no translation loader yet. Limit the catalog to Local Link
-// objects and the built-in shell that owns its controls.
+// Compatibility wrapper delegating to the unified application translator.
 class LinkLocale final : public QTranslator {
 public:
     explicit LinkLocale(QLocale locale = QLocale::system())
+        : m_locale(QStringLiteral("system"), locale)
     {
-        const int column = locale.language()==QLocale::Turkish ? 1 :
-                           locale.language()==QLocale::Azerbaijani ? 2 : 0;
-        if (!column) return;
-        QFile catalog(":/link/LinkTranslations.tsv");
-        if (!catalog.open(QIODevice::ReadOnly)) return;
-        while (!catalog.atEnd()) {
-            const auto fields=catalog.readLine().trimmed().split('\t');
-            if (fields.size()==3) values.insert(fields.first(),QString::fromUtf8(fields.at(column)));
-        }
     }
-    bool isEmpty() const override { return values.isEmpty(); }
-    QString translate(const char *context,const char *source,const char *,int) const override
+    bool isEmpty() const override { return m_locale.isEmpty(); }
+    QString translate(const char *context, const char *source, const char *disambiguation, int n) const override
     {
-        const QByteArrayView scope(context);
-        if (scope!="PlayerShell" && !scope.startsWith("younglion::link::")) return {};
-        return values.value(source);
+        return m_locale.translate(context, source, disambiguation, n);
     }
+
 private:
-    QHash<QByteArray,QString> values;
+    AppLocale m_locale;
 };

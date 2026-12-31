@@ -98,6 +98,11 @@ qt_add_resources(MusicPlayerApp younglion_assets
     BASE "${younglion_assets}"
     FILES ${younglion_files})
 
+qt_add_resources(MusicPlayerApp app_locale
+    PREFIX /i18n
+    BASE "${CMAKE_CURRENT_SOURCE_DIR}/i18n"
+    FILES i18n/az.json i18n/tr.json i18n/ru.json i18n/de.json)
+
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_sources(MusicPlayerApp PRIVATE Mpris.cpp Mpris.h)
     target_link_libraries(MusicPlayerApp PRIVATE Qt6::DBus)

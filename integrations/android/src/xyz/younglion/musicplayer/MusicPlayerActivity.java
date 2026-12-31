@@ -80,7 +80,7 @@ public class MusicPlayerActivity extends QtActivity {
 
     private void rejectedAudio() {
         runOnUiThread(() -> Toast.makeText(getApplicationContext(),
-            "Unable to open this audio file", Toast.LENGTH_SHORT).show());
+            getString(R.string.audio_open_error), Toast.LENGTH_SHORT).show());
     }
 
     private void receiveAudio(Intent intent) {
