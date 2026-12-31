@@ -85,6 +85,14 @@ Player owns the [seven session states](docs/plugin-sdk.md#playback-state). Prese
 
 **Contract / acceptance:** Use known real WAV/FLAC/MP3/Ogg/AAC fixtures where supported; check decoder errors, duration, sample rate, channel count and seek behavior; report unavailable codecs.
 
+### 1.5.1 Verify local formats on Linux with Qt FFmpeg
+
+Generate temporary three-second WAV, FLAC, MP3, Ogg Vorbis and AAC/M4A tones. Require the expected decoded sample rate and channel count before and after a paused seek to 1500 ms, duration within 150 ms and advancing playback on each side. Report missing codecs and reject a malformed WAV without producing PCM. See the [format tests](tests/local-formats.py).
+
+### 1.5.2 Handle estimated MP3 durations
+
+For [#71](https://github.com/YoungLionOrganization/Music-Player/issues/71), compare CBR and VBR with Xing, VBRI and missing headers against decoded duration. Measure seek landing at 10%, 50% and 90% on Android file and content sources. Keep the slider, media session and restored position consistent when the estimate is unreliable. Avoid full-library decoding, source rewrites and premature playback termination.
+
 ### 1.6 Preserve session restoration
 
 **Contract / acceptance:** Persist queue, selected entry, position, volume and modes safely; restore without unexpected autoplay or changing saved playlists.
