@@ -13,6 +13,22 @@
 namespace {
 constexpr auto javaClass = "xyz/younglion/musicplayer/PlaybackService";
 
+// android.media.session.PlaybackState constants. Only PLAYING advances the clock.
+int androidPlaybackState(Player::PlaybackState state)
+{
+    using State = Player::PlaybackState;
+    switch (state) {
+    case State::Ended:
+    case State::Stopped: return 1;
+    case State::Paused: return 2;
+    case State::Playing: return 3;
+    case State::Loading:
+    case State::Buffering: return 6;
+    case State::Failed: return 7;
+    }
+    Q_UNREACHABLE();
+}
+
 // Accessed only on the Qt application thread.
 Player *currentPlayer = nullptr;
 
@@ -89,10 +105,7 @@ void AndroidMediaSession::publish(bool force)
     const qint64 duration = m_player.duration();
     const auto request = m_player.focusRequest();
     const auto generation = m_player.entryGeneration();
-    // Publish BUFFERING during startup and between decks. Android can promote
-    // the service and grant focus without claiming elapsed playback.
-    const int state = m_player.playbackFailed() ? 7 : m_player.interrupted() ? 2
-        : m_player.buffering() ? 6 : request ? 3 : m_player.paused() ? 2 : 1;
+    const int state = androidPlaybackState(m_player.playbackState());
     const bool hasTrack = m_player.index() >= 0;
     const bool seekable = m_player.seekable();
     const bool previous = m_player.canGoPrevious();

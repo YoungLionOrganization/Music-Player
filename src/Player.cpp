@@ -515,7 +515,8 @@ void Player::tracePlayback(const char *event, int frames) const
     qCInfo(playbackLog) << event << "ms" << m_traceClock.elapsed()
         << kind << "entry" << m_index << "generation" << m_entryGeneration
         << "deck" << (m_media == &m_deckA ? "A" : "B")
-        << "transport" << m_transport << "session" << playbackState() << "focusRequest" << focusRequest()
+        << "intent" << (playRequested() ? 2 : paused() ? 1 : 0) << "focusRequest" << focusRequest()
+        << "session" << playbackState()
         << "granted" << (m_focusRequired && playRequested() && m_focusGranted)
         << m_media->mediaStatus() << m_media->playbackState()
         << "duration" << duration() << "seekable" << seekable()

@@ -17,9 +17,18 @@ MprisPlayer::MprisPlayer(QObject *host, Player *player)
 
 QString MprisPlayer::playbackStatus() const
 {
-    if (m_player->playing())
-        return "Playing";
-    return m_player->paused() ? "Paused" : "Stopped";
+    using State = Player::PlaybackState;
+    switch (m_player->playbackState()) {
+    case State::Playing: return "Playing";
+    // MPRIS has no buffering status. Keep the client clock stationary.
+    case State::Loading:
+    case State::Buffering:
+    case State::Paused: return "Paused";
+    case State::Failed:
+    case State::Ended:
+    case State::Stopped: return "Stopped";
+    }
+    Q_UNREACHABLE();
 }
 
 QDBusObjectPath MprisPlayer::trackId() const
