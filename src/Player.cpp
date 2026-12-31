@@ -700,7 +700,6 @@ void Player::checkMp3Duration()
 
 void Player::restorePosition()
 {
-    if (m_retryRequired) return;
     if (m_media->duration() > 0 && unsafeMp3Seek()) m_resume = -1;
     // Qt can announce seekability while the decoder is still loading.
     if (m_resume <= 0 || !seekable() || duration() <= 0) return;
@@ -1211,6 +1210,7 @@ void Player::stop()
 {
     cancelStreamRetry();
     m_watchdog.stop();
+    m_streamPosition = 0;
     closeTrackDetails();
     m_transport = PlaybackState::Stopped;
     m_media->stop();
@@ -3270,7 +3270,7 @@ void Player::playAt(int index)
         select(index);
     } else {
         if (transitioning()) cancelTransition();
-        if (m_media->mediaStatus() == QMediaPlayer::EndOfMedia) seek(0);
+        if (!m_retryRequired && m_media->mediaStatus() == QMediaPlayer::EndOfMedia) seek(0);
     }
     play();
     save();
@@ -3364,8 +3364,8 @@ void Player::recoverStream(bool checkServer)
 {
     if (!playRequested() || interrupted() || m_streamProbe || m_streamRetry.isActive()) return;
     m_watchdog.stop();
-    m_retryRequired = true;
     if (m_streamPosition > 0 && seekable()) m_resume = m_streamPosition;
+    m_retryRequired = true;
     suspendPlayback();
     cancelTransition();
     clearAnalysis();
@@ -3541,6 +3541,7 @@ void Player::seekEntry(int generation, qint64 position)
 
 void Player::seek(qint64 position)
 {
+    if (m_retryRequired && isStream(source())) return; // The retired deck has no valid timeline.
     tracePlayback("seek");
     // An explicit seek (including Previous on the first entry) supersedes
     // a pending restore even before Qt advertises seekability.

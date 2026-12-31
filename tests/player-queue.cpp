@@ -460,10 +460,12 @@ bool streamRecovery(const QUrl &tone)
     const auto pending = [&] { return player.playRequested() && player.error().contains("1/2"); };
     if (!check(waitFor([&] { return player.position() > 500 && player.scopeRms() > 0; }),
                "Truncated stream did not play real PCM")) return false;
-    if (!check(waitFor(pending, 7000) && player.entryId() == entry && player.buffering(),
+    if (!check(waitFor(pending, 7000) && player.entryId() == entry && player.buffering() && !player.seekable(),
                "Premature EOF did not enter backoff on the same entry")) return false;
     truncated = false;
+    player.seekEntry(generation, 0);
     player.play();
+    player.playAt(2);
     if (!check(player.entryGeneration() == generation && waitFor([&] {
         return player.entryGeneration() == generation + 1 && player.position() > 4300 &&
                player.playing() && player.scopeRms() > 0;
