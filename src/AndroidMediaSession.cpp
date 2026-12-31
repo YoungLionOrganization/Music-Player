@@ -106,6 +106,7 @@ void AndroidMediaSession::publish(bool force)
     const auto request = m_player.focusRequest();
     const auto generation = m_player.entryGeneration();
     const int state = androidPlaybackState(m_player.playbackState());
+    const float speed = state == 3 ? float(m_player.playbackRate()) : 0.f;
     const bool hasTrack = m_player.index() >= 0;
     const bool seekable = m_player.seekable();
     const bool previous = m_player.canGoPrevious();
@@ -113,10 +114,10 @@ void AndroidMediaSession::publish(bool force)
     // Android extrapolates playback position from its monotonic clock. A
     // normal tick doesn't need a JNI call; a seek or state change still does.
     const qint64 elapsed = m_lastUpdate.isValid() ? m_lastUpdate.elapsed() : 0;
-    const qint64 predicted = m_lastPosition + (m_lastState == 3 ? elapsed : 0);
+    const qint64 predicted = m_lastPosition + qRound64(elapsed * double(m_lastSpeed));
     const auto source = m_player.source();
     const bool controlsChanged = request != m_lastRequest || generation != m_lastGeneration ||
-        source != m_lastSource || state != m_lastState || duration != m_lastDuration ||
+        source != m_lastSource || state != m_lastState || speed != m_lastSpeed || duration != m_lastDuration ||
         hasTrack != m_lastHasTrack || seekable != m_lastSeekable ||
         previous != m_lastPrevious || next != m_lastNext;
     const bool positionChanged = state == 3 ? qAbs(position - predicted) >= 1000 : position != m_lastPosition;
@@ -133,6 +134,7 @@ void AndroidMediaSession::publish(bool force)
     m_lastTitle = title;
     m_lastSource = source;
     m_lastState = state;
+    m_lastSpeed = speed;
     m_lastHasTrack = hasTrack;
     m_lastSeekable = seekable;
     m_lastPrevious = previous;
@@ -142,8 +144,8 @@ void AndroidMediaSession::publish(bool force)
     m_lastUpdate.start();
 
     const auto javaTitle = QJniObject::fromString(title);
-    QJniObject::callStaticMethod<void>(javaClass, "update", "(Ljava/lang/String;IJJZZZZJI)V",
-        javaTitle.object(), jint(state), jlong(position), jlong(duration), jboolean(hasTrack),
+    QJniObject::callStaticMethod<void>(javaClass, "update", "(Ljava/lang/String;IJJFZZZZJI)V",
+        javaTitle.object(), jint(state), jlong(position), jlong(duration), jfloat(speed), jboolean(hasTrack),
         jboolean(seekable), jboolean(previous), jboolean(next), jlong(request), jint(generation));
     refreshDetails();
 }

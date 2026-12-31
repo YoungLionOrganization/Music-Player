@@ -30,6 +30,7 @@ private:
     qint64 m_lastRequest = 0;
     int m_lastGeneration = -1;
     int m_lastState = -1;
+    float m_lastSpeed = 0.f;
     bool m_lastHasTrack = false;
     bool m_lastSeekable = false;
     bool m_lastPrevious = false;

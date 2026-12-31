@@ -56,11 +56,11 @@ public final class PlaybackService extends Service {
         });
     }
 
-    public static void update(String title, int state, long position, long duration, boolean hasTrack,
+    public static void update(String title, int state, long position, long duration, float speed, boolean hasTrack,
                               boolean seekable, boolean previous, boolean next, long request, int generation) {
         MAIN.post(() -> {
             if (controller != null)
-                controller.update(title, state, position, duration, hasTrack, seekable, previous, next, request, generation);
+                controller.update(title, state, position, duration, speed, hasTrack, seekable, previous, next, request, generation);
         });
     }
 
@@ -219,7 +219,7 @@ public final class PlaybackService extends Service {
             }, MAIN);
         }
 
-        void update(String title, int state, long position, long duration, boolean hasTrack,
+        void update(String title, int state, long position, long duration, float speed, boolean hasTrack,
                     boolean seekable, boolean previous, boolean next, long request, int generation) {
             if (this.request != request) abandonAudioFocus();
             this.request = request;
@@ -260,7 +260,7 @@ public final class PlaybackService extends Service {
             if (next)
                 actions |= PlaybackState.ACTION_SKIP_TO_NEXT;
             session.setPlaybackState(new PlaybackState.Builder().setActions(actions)
-                .setState(state, position, state == PlaybackState.STATE_PLAYING ? 1.0f : 0.0f, SystemClock.elapsedRealtime()).build());
+                .setState(state, position, speed, SystemClock.elapsedRealtime()).build());
             if (!session.isActive())
                 session.setActive(true);
 
