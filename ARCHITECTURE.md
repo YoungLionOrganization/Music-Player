@@ -147,6 +147,14 @@ Follow [physical acceptance](MANUAL_TESTS.md) on trusted endpoints. Confirm audi
 
 **Issue:** [#10](https://github.com/YoungLionOrganization/Music-Player/issues/10) — Add configurable playback speed with safe backend fallback. Reproduce on current source before implementing; the original audit may be stale.
 
+#### 1.9.1 Synchronize recording speed across decks and media controls
+
+Persist the preferred speed, expose the effective rate and limits, and preserve media time through manual and automatic handoffs. Test the [playback API](docs/plugin-sdk.md#playback-speed), settings, MPRIS and HTTP fallback. Record the observed pitch behavior.
+
+#### 1.9.2 Verify Android playback speed on devices
+
+Follow [physical acceptance](MANUAL_TESTS.md) for MediaStore and SAF playback, media controls, focus, speed changes during transitions and a return from live streaming.
+
 ## 2.0 Extension lifecycle and host registry
 
 **Priority:** P0. **Ownership / inspection:** src/Plugins.cpp; src/Plugins.h; src/Catalog.cpp; sdk/MusicPlugin.h; MusicPlayerContent/App.qml; plugins.

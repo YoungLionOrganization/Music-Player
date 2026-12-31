@@ -30,6 +30,12 @@ For local MP3 files, duration can be zero while the host checks the selected tra
 
 In `player.queueModel`, `trackData.playbackFailed` marks a local file or content entry after an active decoder error and any provider fallback. The marker follows that occurrence through queue edits. It clears on decoded audio or playback progress, removal or session replacement. Offer `player.playAt(index)` for an explicit retry. Repeat modes stop on the failed entry. Network recovery is separate.
 
+### Playback speed
+
+Write a finite multiplier between 0.5 and 2 to `player.preferredPlaybackRate`. The host saves this preference, which defaults to 1. Read `player.playbackRate` for the current decoder rate and `minimumPlaybackRate` and `maximumPlaybackRate` for the current bounds. Out-of-range writes leave the setting unchanged. HTTP(S) sources use fixed 1× playback. If either deck rejects a requested rate, both return to normal speed. The preference survives for the next supported entry. The bundled slider uses quarter steps. Qt 6.8 controls pitch behavior and faster playback can raise pitch.
+
+Positions and seeks use media time. A second of playback at 2× advances the track by about two seconds. The transition duration stays in elapsed milliseconds, limited by available material. Linux MPRIS reports the effective Rate and bounds. Setting Rate to zero pauses without changing the preference. Android publishes the effective speed while playing and zero while the clock is held.
+
 ## Theme and menus
 
 QML contributions can import `MusicPlayer` and use its `Constants` singleton. Bind the theme and colors so already-open views follow changes. Keep a visible keyboard focus indicator and use text or an icon in addition to color for selected states. A visualizer may choose its own artwork colors.

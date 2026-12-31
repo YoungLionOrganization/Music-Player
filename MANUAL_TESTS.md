@@ -228,3 +228,11 @@ Use a build containing MP-12. Record the revision, device, OS, audio route and e
 1. Play a seekable HTTPS recording with a duplicate queue entry. After 10 seconds, interrupt the response once at the server and restore it. Record the selected row, last position, retry count and first audible position after recovery. Verify the same occurrence continues without touching the seek bar.
 2. Repeat with a live broadcast. Check that seeking stays disabled and audio returns at the live point. During separate interruptions use Stop from media controls, Pause in the app and a temporary focus loss. Check for unexpected playback while stopped, paused or without focus.
 3. Keep the endpoint unavailable with HTTP 503 for both GET and HEAD. Expect two retries and a stop. Check a denied endpoint (401 or 403) for immediate failure without a retry loop. Restore access and press Play once. Record actual output separately from elapsed time.
+
+## MP-13 · Android playback speed · PENDING
+
+Record build revision, device class, OS, route and provider. Use a disposable recording at least a minute long. Keep private names, URLs and audio out of the report.
+
+1. For MediaStore and a permitted document, select 0.5×, 1× and 2× under Settings → Playback. Compare ten seconds on a stopwatch with about five, ten and twenty seconds of track progress. Record audible pitch, gaps and the lock screen position separately.
+2. Pause, change speed and check that audio stays paused. Resume, seek and compare app and media controls. Interrupt focus and check the clock while paused and after gain. Confirm restart remembers the preference without autoplay.
+3. Try manual Next and natural advance with a crossfade. Change speed during the overlap and listen for inconsistent deck speeds. Check that a trusted HTTPS stream shows fixed normal speed and the next local track returns to your setting. Repeat with D-pad input on TV.
