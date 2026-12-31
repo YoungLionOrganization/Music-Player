@@ -28,6 +28,7 @@
 #include <QEventLoop>
 #include <QTimer>
 #include <cmath>
+#include <limits>
 #include <cstdio>
 #include <QDataStream>
 
@@ -45,7 +46,7 @@ bool check(bool condition, const char *message)
 
 // Valid, quiet PCM fixtures for anything that reaches QMediaPlayer. Empty
 // files are appropriate only for large enumeration tests, not playback.
-bool writeWave(const QString &path)
+bool writeWave(const QString &path, int seconds = 1)
 {
     QFile file(path);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
@@ -55,7 +56,7 @@ bool writeWave(const QString &path)
     QDataStream out(&file);
     out.setByteOrder(QDataStream::LittleEndian);
     constexpr quint32 sampleRate = 16000;
-    constexpr quint32 bytes = sampleRate * 2;
+    const quint32 bytes = sampleRate * 2 * seconds;
     out.writeRawData("RIFF",4);
     out << quint32(36+bytes);
     out.writeRawData("WAVEfmt ",8);
@@ -63,6 +64,11 @@ bool writeWave(const QString &path)
         << quint32(sampleRate*2) << quint16(2) << quint16(16);
     out.writeRawData("data",4);
     out << bytes;
+    if (seconds > 1) {
+        for (quint32 i = 0; i < bytes / 2; ++i)
+            out << qint16(6000 * std::sin(i * 0.17));
+        return out.status() == QDataStream::Ok && file.flush();
+    }
     const QByteArray silence(bytes, char(0));
     return out.writeRawData(silence.constData(),silence.size()) == silence.size()
         && out.status() == QDataStream::Ok && file.flush();
@@ -510,6 +516,64 @@ bool details(const QTemporaryDir &data, const QUrl &a, const QUrl &b)
     qInfo() << "100 switches and detail cycles, ms" << clock.elapsed();
     player.stop();
     return ok;
+}
+
+bool playbackSpeed(const QTemporaryDir &data)
+{
+    const auto track = QUrl::fromLocalFile(data.filePath("speed.wav"));
+    if (!writeWave(track.toLocalFile(), 12)) return false;
+    {
+        Player player;
+        player.clearQueue();
+        player.enqueueMany({track, track, track});
+        player.setVisualizationActive(true);
+        const auto speed = [&] { return player.property("playbackRate").toDouble(); };
+        const auto setSpeed = [&](double value) { return player.setProperty("preferredPlaybackRate", value); };
+        if (!check(speed() == 1 && setSpeed(0.5) && speed() == 0.5, "Missing normal default or half speed")) return false;
+        player.play();
+        const auto generation = player.entryGeneration();
+        const auto measure = [&](double expected) {
+            if (!waitFor([&] { return player.playing() && player.position() > 0 && player.scopeRms() > 0; })) return false;
+            // Allow in-flight buffers to drain on an in-place speed change.
+            const auto initial = player.position();
+            if (!waitFor([&] { return player.position() >= initial + 300; })) return false;
+            const auto start = player.position();
+            QElapsedTimer elapsed;
+            elapsed.start();
+            waitFor([&] { return elapsed.elapsed() >= 1200; });
+            const auto delta = player.position() - start;
+            const double actual = double(delta) / elapsed.elapsed();
+            qInfo() << "Expected and measured speed" << expected << actual << "media ms" << delta;
+            return speed() == expected && std::abs(actual - expected) < 0.32;
+        };
+        if (!check(measure(0.5) && setSpeed(2) && measure(2) && player.entryGeneration() == generation,
+                   "Speed change did not advance the same recording at the requested rate")) return false;
+        for (double invalid : {0., 0.25, 2.5, std::numeric_limits<double>::quiet_NaN()}) {
+            setSpeed(invalid);
+            if (!check(speed() == 2, "Invalid speed accepted")) return false;
+        }
+
+        player.setTransitionMode(2);
+        player.setTransitionDuration(1000);
+        player.next();
+        if (!check(player.transitioning() && waitFor([&] { return player.index() == 1 && !player.transitioning(); })
+                   && measure(2), "Incoming deck did not retain double speed")) return false;
+        player.seek(9000);
+        if (!check(waitFor([&] { return player.transitioning(); }) && player.position() < 10800,
+                   "Automatic fade did not account for double speed")) return false;
+        if (!check(waitFor([&] { return player.index() == 2 && !player.transitioning(); }) &&
+                   speed() == 2 && player.position() > 1200, "Automatic handoff lost rate or fade window")) return false;
+
+        player.pause();
+        setSpeed(1.25);
+        if (!check(player.paused() && !player.playRequested() && speed() == 1.25,
+                   "Changing speed resumed paused audio")) return false;
+        player.stop();
+    }
+    Player restored;
+    return check(restored.property("preferredPlaybackRate").toDouble() == 1.25 &&
+                 restored.property("playbackRate").toDouble() == 1.25 && !restored.playRequested(),
+                 "Speed preference did not survive restart");
 }
 
 // Qt's FFmpeg backend issues multiple byte-range requests for a single WAV open.
@@ -1398,6 +1462,7 @@ int main(int argc, char **argv)
     if (app.arguments().contains("--locked")) return lockedTransport(later) ? 0 : 1;
     if (app.arguments().contains("--shuffle")) return shuffleQueue(restored) ? 0 : 1;
     if (app.arguments().contains("--stream-recovery")) return streamRecovery(restored) ? 0 : 1;
+    if (app.arguments().contains("--speed")) return playbackSpeed(data) ? 0 : 1;
     if (app.arguments().contains("--deadline")) return playbackDeadline(restored) ? 0 : 1;
     if (app.arguments().contains("--queue-failures")) return queueFailures(data, restored) ? 0 : 1;
     if (app.arguments().contains("--transport")) return transport(data, restored) ? 0 : 1;

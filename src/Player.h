@@ -93,6 +93,10 @@ class Player final : public QObject
     Q_PROPERTY(qint64 duration READ duration NOTIFY positionChanged)
     Q_PROPERTY(QStringList outputNames READ outputNames NOTIFY outputsChanged)
     Q_PROPERTY(int outputIndex READ outputIndex WRITE setOutputIndex NOTIFY outputsChanged)
+    Q_PROPERTY(double preferredPlaybackRate READ preferredPlaybackRate WRITE setPreferredPlaybackRate NOTIFY stateChanged)
+    Q_PROPERTY(double playbackRate READ playbackRate NOTIFY stateChanged)
+    Q_PROPERTY(double minimumPlaybackRate READ minimumPlaybackRate NOTIFY stateChanged)
+    Q_PROPERTY(double maximumPlaybackRate READ maximumPlaybackRate NOTIFY stateChanged)
     Q_PROPERTY(qreal volume READ volume WRITE setVolume NOTIFY stateChanged)
     Q_PROPERTY(QVariantList waveform READ waveform NOTIFY audioChanged)
     Q_PROPERTY(QVariantMap scopeFrame READ scopeFrame NOTIFY audioChanged)
@@ -199,6 +203,11 @@ public:
     bool seekable() const { return !m_retryRequired && m_media->isSeekable() && duration() > 0 && !unsafeMp3Seek(); }
     qint64 position() const { return m_media->position(); }
     qint64 duration() const;
+    double preferredPlaybackRate() const { return m_preferredRate; }
+    void setPreferredPlaybackRate(double rate);
+    double playbackRate() const { return m_media->playbackRate(); }
+    double minimumPlaybackRate() const { return m_variableRate ? MinRate : 1.; }
+    double maximumPlaybackRate() const { return m_variableRate ? MaxRate : 1.; }
     qreal volume() const { return m_masterVolume; }
     QVariantList waveform() const { return m_waveform; }
     QVariantMap scopeFrame() const { return m_scopeFrame; }
@@ -451,6 +460,10 @@ private:
     quint64 m_incomingZeroStartSerial = 0;
     QElapsedTimer m_transitionClock;
     QElapsedTimer m_pendingClock;
+    static constexpr double MinRate = 0.5, MaxRate = 2.;
+    double m_preferredRate = 1.;
+    bool m_variableRate = true;
+    void applyPlaybackRate();
     qreal m_masterVolume = 0.7;
     qreal m_progress = 0;
     qreal m_outgoingGain = 1;

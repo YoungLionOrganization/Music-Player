@@ -379,6 +379,7 @@ Player::Player(QObject *parent)
     m_deckB.setAudioOutput(&m_outputB);
     m_deckA.setAudioBufferOutput(&m_tapA);
     m_deckB.setAudioBufferOutput(&m_tapB);
+    setPreferredPlaybackRate(m_settings.value("playback/rate", 1.).toDouble());
     const double storedVolume=m_settings.value("volume",0.7).toDouble();
     m_masterVolume=std::isfinite(storedVolume) ? qBound(0.0,storedVolume,1.0) : 0.7;
     m_outputA.setVolume(m_masterVolume);
@@ -971,6 +972,13 @@ static bool isTransitionEligibleUrl(const QUrl &url)
     return url.isLocalFile() || younglion::transitionSchemeEligible(url.scheme().toStdString());
 }
 
+// Decoder positions are in media milliseconds. The gain ramps and their
+// configured durations use elapsed time, including on the incoming deck.
+static qint64 wallMilliseconds(qint64 mediaMs, double rate)
+{
+    return qRound64(qMax<qint64>(0, mediaMs) / rate);
+}
+
 bool Player::beginTransition(int index,bool automatic,bool backward)
 {
     if (!m_transitionMode || (automatic ? !m_autoTransitions : !m_manualTransitions)
@@ -983,7 +991,7 @@ bool Player::beginTransition(int index,bool automatic,bool backward)
     m_pendingBackward = backward;
     m_pendingIndex=index;
     m_fadeLength=m_transitionDuration;
-    if (automatic) m_fadeLength=int(qMin(qint64(m_fadeLength),duration()-position()));
+    if (automatic) m_fadeLength=int(qMin(qint64(m_fadeLength),wallMilliseconds(duration()-position(), playbackRate())));
     if (m_fadeLength<250) { m_pendingIndex=-1; return false; }
     m_recovering = false;
     m_outgoingGain = m_masterVolume > 0 ? m_audio->volume() / m_masterVolume : 1;
@@ -995,6 +1003,7 @@ bool Player::beginTransition(int index,bool automatic,bool backward)
     m_transitionGuard=true;
     otherAudio()->setVolume(0);
     otherMedia()->setSource(m_queue.at(index));
+    applyPlaybackRate();
     m_transitionGuard=false;
     m_pendingClock.start();
     m_transitionClock.start();
@@ -1020,11 +1029,11 @@ void Player::activateIncoming()
     auto *incoming=otherMedia();
     auto *output=otherAudio();
     if (!m_fadeOut)
-        m_fadeLength=int(qBound(qint64(40),duration()-position(),qint64(m_fadeLength)));
+        m_fadeLength=int(qBound(qint64(40),wallMilliseconds(duration()-position(), playbackRate()),qint64(m_fadeLength)));
     // A short incoming track must reach its intended gain before it ends,
     // especially when the user selects it during a long manual transition.
     if (incoming->duration()>0) {
-        const qint64 remaining=qMax(qint64(0),incoming->duration()-incoming->position());
+        const qint64 remaining=wallMilliseconds(incoming->duration()-incoming->position(), incoming->playbackRate());
         const qint64 limit=m_fadeOut ? 2*qMin(remaining,qint64(m_fadeLength)) : remaining;
         m_fadeLength=int(qBound(qint64(40),limit,qint64(m_fadeLength)));
     }
@@ -1097,7 +1106,7 @@ void Player::tickTransition()
             }
             // Preload for the whole window, but only the first half of a
             // sequential fade belongs to the outgoing deck.
-            if (m_automatic && duration() - position() > m_fadeLength / 2
+            if (m_automatic && wallMilliseconds(duration() - position(), playbackRate()) > m_fadeLength / 2
                 && m_media->mediaStatus() != QMediaPlayer::EndOfMedia) {
                 m_transitionClock.restart();
                 return;
@@ -1173,8 +1182,8 @@ void Player::maybeTransition()
     if (!playRequested() || !m_transitionMode || !m_autoTransitions || transitioning() || m_autoAttempted || !playing()
         || m_repeat==2 || !seekable() || duration()<1000 || !isTransitionEligibleUrl(source())) return;
     // Short tracks get a shorter transition instead of losing the feature.
-    const qint64 window=qMin(qint64(m_transitionDuration),duration()/2);
-    if (duration()-position()>window) return;
+    const qint64 window=qMin(qint64(m_transitionDuration),wallMilliseconds(duration()/2, playbackRate()));
+    if (wallMilliseconds(duration()-position(), playbackRate())>window) return;
     const int index=nextIndex();
     if (index>=0) beginTransition(index,true);
 }
@@ -3360,6 +3369,7 @@ void Player::select(int index, bool backward)
     clearAnalysis();
     checkMp3Duration();
     if (source() != effectiveSource()) m_media->setSource(source());
+    applyPlaybackRate();
     emit positionChanged();
     emit stateChanged();
 }
@@ -3701,6 +3711,30 @@ void Player::seek(qint64 position)
             m_transport = PlaybackState::Stopped;
             emit stateChanged();
         }
+    }
+}
+
+void Player::setPreferredPlaybackRate(double rate)
+{
+    if (!std::isfinite(rate) || rate < MinRate || rate > MaxRate || rate == m_preferredRate) return;
+    m_preferredRate = rate;
+    m_settings.setValue("playback/rate", rate);
+    applyPlaybackRate();
+    emit stateChanged();
+}
+
+void Player::applyPlaybackRate()
+{
+    // Never carry a recording's speed onto a live connection. Keep the
+    // preference for the next recording, including after a backend refusal.
+    m_variableRate = !isStream(source());
+    const double rate = m_variableRate ? m_preferredRate : 1.;
+    m_deckA.setPlaybackRate(rate);
+    m_deckB.setPlaybackRate(rate);
+    if (!qFuzzyCompare(m_deckA.playbackRate(), rate) || !qFuzzyCompare(m_deckB.playbackRate(), rate)) {
+        m_variableRate = false;
+        m_deckA.setPlaybackRate(1.);
+        m_deckB.setPlaybackRate(1.);
     }
 }
 
