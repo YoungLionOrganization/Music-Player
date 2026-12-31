@@ -222,11 +222,11 @@ bool Discovery::start(const QHostAddress &address,const QString &label,quint16 p
     stop();
     if (!visible && !discover) return true;
     QNetworkAddressEntry matchedEntry;
-    for (const auto &interface : QNetworkInterface::allInterfaces()) {
-        if (!lanInterface(interface)) continue;
-        for (const auto &entry : interface.addressEntries()) {
+    for (const auto &adapter : QNetworkInterface::allInterfaces()) {
+        if (!lanInterface(adapter)) continue;
+        for (const auto &entry : adapter.addressEntries()) {
             if (entry.ip()==address) {
-                network=interface;
+                network=adapter;
                 matchedEntry=entry;
                 break;
             }
