@@ -30,6 +30,10 @@ For local MP3 files, duration can be zero while the host checks the selected tra
 
 In `player.queueModel`, `trackData.playbackFailed` marks a local file or content entry after an active decoder error and any provider fallback. The marker follows that occurrence through queue edits. It clears on decoded audio or playback progress, removal or session replacement. Offer `player.playAt(index)` for an explicit retry. Repeat modes stop on the failed entry. Network recovery is separate.
 
+### Shuffle controls
+
+Bind the Next button to `player.canGoNext` and call `player.next()`. The last visible row may still have a next turn. Duplicate URLs have separate turns, and removing the active row can change the selection without changing its URL. Use `entryGeneration` to guard decoder callbacks. The host tracks [shuffle order](playlists.md#shuffle-and-navigation) separately.
+
 ### Playback speed
 
 Write a finite multiplier between 0.5 and 2 to `player.preferredPlaybackRate`. The host saves this preference, which defaults to 1. Read `player.playbackRate` for the current decoder rate and `minimumPlaybackRate` and `maximumPlaybackRate` for the current bounds. Out-of-range writes leave the setting unchanged. HTTP(S) sources use fixed 1× playback. If either deck rejects a requested rate, both return to normal speed. The preference survives for the next supported entry. The bundled slider uses quarter steps. Qt 6.8 controls pitch behavior and faster playback can raise pitch.
