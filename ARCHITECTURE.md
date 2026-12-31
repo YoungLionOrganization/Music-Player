@@ -67,7 +67,15 @@ One C++ Player owns playback, queue and persistent state; shells and platform co
 
 ### 1.4.1 Bound startup and stalled playback
 
-Preserve the selected occurrence and user intent through asynchronous load. Start a 15-second inactivity deadline only after focus. Valid PCM or position progress refreshes it. Pause, focus interruption, stop and source replacement cancel the deadline. A timeout releases playback intent and exposes an explicit retry on the same entry. Never seek to disguise #67. Verify physical timing separately in [manual acceptance](MANUAL_TESTS.md).
+Preserve the selected occurrence and user intent through asynchronous load.
+
+#### 1.4.1.1 Enforce the playback inactivity deadline
+
+Start a 15-second inactivity deadline only after focus. Valid PCM or forward position progress refreshes it. Repeated Play commands and unchanged positions must not extend it. Pause, focus interruption, stop and source replacement cancel the deadline. Cancel any pending decoder start when playback loses authorization, even if the backend reports a stopped deck during loading. A timeout releases playback intent and exposes an explicit retry on the same entry.
+
+#### 1.4.1.2 Verify startup and recovery on physical Android
+
+Follow [manual acceptance](MANUAL_TESTS.md) for the affected MP3 and control tracks. Record first audible output, position, focus changes and the timing and result of any explicit retry. Never seek to disguise [#67](https://github.com/YoungLionOrganization/Music-Player/issues/67).
 
 ### 1.5 Qualify local audio formats and backend
 
