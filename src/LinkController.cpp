@@ -8,6 +8,7 @@
 #include <QStorageInfo>
 #include <QRandomGenerator>
 #include <QDirIterator>
+#include <algorithm>
 #ifdef Q_OS_ANDROID
 #include <QJniObject>
 #endif
@@ -25,13 +26,23 @@ public:
         };
         watch.setInterval(3000);
         connect(&watch,&QTimer::timeout,this,[this] {
-            if (local.isNull() || LinkSession::onLink(local,local)) return;
+            if (!local.isNull() && LinkSession::onLink(local,local)) {
+                const bool nowScanning = discovery.active() && discovery.scanning();
+                if (view.value("scanning").toBool() != nowScanning) {
+                    view["scanning"] = nowScanning;
+                    emit updated(view);
+                }
+                return;
+            }
             outbound=false;
             retry.stop();
             discovery.stop();
             session.stop();
             watch.stop();
             view.remove("visible");
+            view.remove("scanning");
+            view.remove("listening");
+            view.remove("local");
             addresses();
             status(tr("Network changed. Select a trusted interface."));
         });
@@ -44,10 +55,16 @@ public:
         connect(&session,&LinkSession::connected,this,[this] {
             retry.stop();
             retryDelay=3000;
+            discovery.stop();
+            view.remove("visible");
+            view.remove("scanning");
             QSettings settings;
             settings.setValue("link/address",local.toString());
             settings.setValue("link/remote",outbound ? peer.toString() : QString());
             settings.setValue("link/port",number);
+            view["local"] = local.toString();
+            view["port"] = number;
+            view["listening"] = session.isListening();
             view["links"] = exchange.links();
             view.remove("compare");
             view["peer"] = session.peer();
@@ -56,6 +73,7 @@ public:
         });
         connect(&session,&LinkSession::disconnected,this,[this] {
             clearSession();
+            view["listening"] = session.isListening();
             if (running && outbound) {
                 const int jitter=QRandomGenerator::global()->bounded(retryDelay/4);
                 retry.start(retryDelay-jitter);
@@ -128,13 +146,20 @@ public:
             exchange.allowReceiving(receiving);
             view["receive"] = receiving;
             view["links"] = exchange.links();
-            status(tr("Select a local interface"));
             QSettings settings;
+            deviceName = normalizedDeviceName(settings.value("link/deviceName").toString());
+            view["deviceName"] = deviceName;
             const auto saved = settings.value("link/address").toString();
             const auto remote = settings.value("link/remote").toString();
-            if (!identity.peers().isEmpty() && view.value("interfaces").toStringList().contains(saved))
-                perform(remote.isEmpty() ? "listen" : "connect",
-                        {{"local",saved},{"peer",remote},{"port",settings.value("link/port")}});
+            const int savedPort = settings.value("link/port",46238).toInt();
+            const auto interfaces = view.value("interfaces").toStringList();
+            if (!identity.peers().isEmpty() && !remote.isEmpty() && interfaces.contains(saved)) {
+                perform("connect", {{"local",saved},{"peer",remote},{"port",savedPort > 0 ? savedPort : 46238}});
+            } else if (!interfaces.isEmpty()) {
+                startReady(saved, savedPort > 0 ? savedPort : 46238, deviceName, true, true);
+            } else {
+                status(tr("No local Wi-Fi or Ethernet network found. Connect to Wi-Fi and refresh."));
+            }
             return;
         }
         if (!running) return;
@@ -148,6 +173,19 @@ public:
         } else if (action=="interfaces") {
             addresses();
             emit updated(view);
+        } else if (action=="setName") {
+            deviceName = normalizedDeviceName(args.value("label").toString());
+            QSettings().setValue("link/deviceName",deviceName);
+            view["deviceName"] = deviceName;
+            if (discovery.active() && !local.isNull() && session.isListening())
+                discovery.start(local,deviceName,session.port(),view.value("visible").toBool(),discovery.scanning());
+            emit updated(view);
+        } else if (action=="ready") {
+            if (session.authorized()) return;
+            retry.stop();
+            outbound = false;
+            const bool visible = args.contains("visible") ? args.value("visible").toBool() : true;
+            startReady(args.value("local").toString(),args.value("port").toInt(),args.value("label").toString(),visible,true);
         } else if (action=="receive") {
             receiving = args.value("allow").toBool();
             exchange.allowReceiving(receiving);
@@ -161,22 +199,43 @@ public:
             emit updated(view);
         } else if (action=="discover" || action=="visibility") {
             const bool visible = action=="visibility" ? args.value("visible").toBool() : view.value("visible").toBool();
-            const QHostAddress selected(args.value("local").toString());
+            QHostAddress selected(args.value("local").toString());
+            if (selected.isNull()) {
+                addresses();
+                const auto interfaces = view.value("interfaces").toStringList();
+                if (!interfaces.isEmpty()) selected = QHostAddress(interfaces.first());
+            }
             if (selected.isNull() || selected.isLoopback() || !LinkSession::onLink(selected,selected))
                 return status(tr("Choose a trusted network first"));
             if ((session.isListening() || session.authorized()) && local!=selected)
                 return status(tr("Disconnect before changing interfaces"));
-            if (visible && !session.isListening()) return status(tr("Start listening before advertising"));
+            if (visible && !session.isListening()) {
+                const quint16 targetPort = number ? number : 46238;
+                if (!session.listen(selected,targetPort,true) && !session.listen(selected,0,true))
+                    return status(tr("Could not listen on this interface"));
+                local = selected;
+                number = session.port();
+                view["local"] = local.toString();
+                view["port"] = number;
+                view["listening"] = true;
+            }
             local = selected;
             watch.start();
-            const auto label = args.value("label").toString().trimmed().left(48);
-            const bool ok = discovery.start(local,label.isEmpty() ? "Music Player" : label,
-                                             session.port(),visible,action=="discover");
+            const auto supplied = args.value("label").toString().trimmed();
+            if (!supplied.isEmpty()) {
+                deviceName = normalizedDeviceName(supplied);
+                QSettings().setValue("link/deviceName",deviceName);
+                view["deviceName"] = deviceName;
+            }
+            const bool wantScan = action=="discover" || discovery.scanning();
+            const bool ok = discovery.start(local,deviceName,session.port(),visible,wantScan);
             view["visible"] = visible && ok;
+            view["scanning"] = wantScan && ok;
             status(ok ? tr("Discovery settings updated") : tr("Multicast unavailable. Enter the IP address instead."));
         } else if (action=="listen" || action=="connect") {
             discovery.stop();
             view.remove("visible");
+            view.remove("scanning");
             watch.start();
             retry.stop();
             outbound = false;
@@ -189,9 +248,18 @@ public:
             number = quint16(requested);
             const bool pairing = args.value("pair").toBool();
             if (action=="listen") {
-                if (!session.listen(local,number,pairing)) return status(tr("Could not listen on this interface"));
+                if (!session.listen(local,number,pairing)) {
+                    view["listening"] = false;
+                    return status(tr("Could not listen on this interface"));
+                }
+                view["local"] = local.toString();
+                view["port"] = number;
+                view["listening"] = true;
                 status(tr("Listening on %1 port %2").arg(local.toString()).arg(number));
             } else {
+                view["local"] = local.toString();
+                view["port"] = number;
+                view["listening"] = false;
                 status(tr("Connecting"));
                 session.dial(local,peer,number,pairing);
                 outbound = true;
@@ -206,9 +274,13 @@ public:
             status(tr("Link updated"));
         } else if (action=="disconnect") {
             QSettings().remove("link/address");
+            QSettings().remove("link/remote");
             discovery.stop();
             watch.stop();
             view.remove("visible");
+            view.remove("scanning");
+            view.remove("listening");
+            view.remove("local");
             outbound = false;
             retry.stop();
             session.stop();
@@ -286,11 +358,94 @@ private:
         view["limitMiB"]=value;
         exchange.setBudget(qint64(value)*1024*1024);
     }
+    static QString normalizedDeviceName(const QString &raw)
+    {
+        QString clean = raw.trimmed();
+        clean.remove(QLatin1Char('<'));
+        clean.remove(QLatin1Char('>'));
+        clean = clean.left(48).trimmed();
+        return clean.isEmpty() ? QStringLiteral("Music Player") : clean;
+    }
+    static int addressPriority(const QHostAddress &addr)
+    {
+        if (addr.protocol() == QAbstractSocket::IPv4Protocol) {
+            const quint32 ip = addr.toIPv4Address();
+            const bool rfc1918 = ((ip & 0xff000000u) == 0x0a000000u) ||
+                                 ((ip & 0xfff00000u) == 0xac100000u) ||
+                                 ((ip & 0xffff0000u) == 0xc0a80000u);
+            if (rfc1918) return 0;
+            return addr.isLinkLocal() ? 2 : 1;
+        }
+        if (addr.protocol() == QAbstractSocket::IPv6Protocol)
+            return addr.isLinkLocal() ? 4 : 3;
+        return 5;
+    }
+    void startReady(const QString &preferredInterface, int requestedPort, const QString &label, bool visible, bool scan)
+    {
+        addresses();
+        const auto interfaces = view.value("interfaces").toStringList();
+        if (interfaces.isEmpty()) {
+            discovery.stop();
+            session.stop();
+            watch.stop();
+            view.remove("visible");
+            view.remove("scanning");
+            view.remove("listening");
+            view.remove("local");
+            status(tr("No local Wi-Fi or Ethernet network found. Connect to Wi-Fi and refresh."));
+            return;
+        }
+        const QString saved = QSettings().value("link/address").toString();
+        const QString selected = interfaces.contains(preferredInterface) ? preferredInterface
+                               : interfaces.contains(saved) ? saved : interfaces.first();
+        const QHostAddress chosen(selected);
+        const quint16 targetPort = (requestedPort >= 1 && requestedPort <= 65535) ? quint16(requestedPort) : quint16(46238);
+        const bool needListen = !session.isListening() || local != chosen ||
+                                (requestedPort >= 1 && requestedPort <= 65535 && number != targetPort);
+        if (needListen) {
+            session.stop();
+            if (!session.listen(chosen, targetPort, true) && !session.listen(chosen, 0, true)) {
+                view["listening"] = false;
+                status(tr("Could not listen on this interface"));
+                return;
+            }
+            local = chosen;
+            number = session.port();
+        }
+        view["local"] = local.toString();
+        view["port"] = number;
+        view["listening"] = true;
+        watch.start();
+        if (!label.trimmed().isEmpty()) {
+            deviceName = normalizedDeviceName(label);
+            QSettings().setValue("link/deviceName", deviceName);
+            view["deviceName"] = deviceName;
+        }
+        const bool ok = discovery.start(local, deviceName, number, visible, scan);
+        view["visible"] = visible && ok;
+        view["scanning"] = scan && ok;
+        if (ok && scan)
+            status(tr("Ready on %1 — searching for nearby devices").arg(local.toString()));
+        else if (ok)
+            status(tr("Listening on %1 port %2").arg(local.toString()).arg(number));
+        else
+            status(tr("Listening on %1 port %2 (enter IP manually if discovery is blocked)").arg(local.toString()).arg(number));
+    }
     void addresses()
     {
-        QStringList choices;
+        QList<QHostAddress> candidates;
         for (const auto &address : QNetworkInterface::allAddresses())
-            if (!address.isLoopback() && LinkSession::onLink(address,address)) choices.append(address.toString());
+            if (!address.isLoopback() && LinkSession::onLink(address,address)) candidates.append(address);
+        std::sort(candidates.begin(), candidates.end(), [](const QHostAddress &a, const QHostAddress &b) {
+            const int pa = addressPriority(a), pb = addressPriority(b);
+            return pa != pb ? pa < pb : a.toString() < b.toString();
+        });
+        QStringList choices;
+        choices.reserve(candidates.size());
+        for (const auto &address : std::as_const(candidates)) {
+            const QString text = address.toString();
+            if (!choices.contains(text)) choices.append(text);
+        }
         view["interfaces"] = choices;
     }
     void clearSession()
@@ -317,6 +472,7 @@ private:
     QElapsedTimer progress;
     QVariantMap view;
     QHostAddress local, peer;
+    QString deviceName = QStringLiteral("Music Player");
     quint16 number = 0;
     bool ready = false, running = false, outbound = false, receiving = false;
     Discovery discovery;

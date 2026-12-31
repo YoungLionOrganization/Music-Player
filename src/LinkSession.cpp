@@ -5,6 +5,7 @@
 #include <unistd.h>
 #endif
 #include "LinkSession.h"
+#include "LinkDiscovery.h"
 #include <QJsonArray>
 #include <QNetworkInterface>
 #include <QNetworkProxy>
@@ -24,8 +25,7 @@ bool LinkSession::onLink(const QHostAddress &local, const QHostAddress &other)
     if (local.isLoopback()) return other == local;
     if (other.isLoopback() || (!other.isPrivateUse() && !other.isLinkLocal())) return false;
     for (const auto &nic : QNetworkInterface::allInterfaces()) {
-        if (!nic.flags().testFlag(QNetworkInterface::IsRunning) ||
-            (nic.type() != QNetworkInterface::Ethernet && nic.type() != QNetworkInterface::Wifi)) continue;
+        if (!Discovery::lanInterface(nic)) continue;
         for (const auto &entry : nic.addressEntries()) {
             if (entry.ip() == local && entry.prefixLength() > 0 && other != entry.broadcast() &&
                 other.isInSubnet(local, entry.prefixLength()) &&

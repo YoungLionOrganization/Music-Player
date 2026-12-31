@@ -3,10 +3,17 @@
 #include <QNetworkDatagram>
 #include <QUuid>
 #include <QtEndian>
+#include <algorithm>
+#ifdef _WIN32
+#include <winsock2.h>
+#else
+#include <sys/socket.h>
+#endif
 
 namespace younglion::link {
 namespace {
 const QByteArray service("_yl-local-link._tcp.local");
+constexpr quint16 discoveryBroadcastPort = 46238;
 
 template<typename T> QByteArray bytes(T value)
 {
@@ -156,10 +163,57 @@ QVariantMap Discovery::parse(const QByteArray &packet,const QHostAddress &from)
     return {{"address",from.toString()},{"name",name},{"port",port},{"ttl",ttl}};
 }
 
+bool Discovery::lanInterfaceNameAllowed(const QString &name)
+{
+    const QString lower = name.trimmed().toLower();
+    if (lower.isEmpty()) return false;
+    static constexpr const char *deniedPrefixes[] = {
+        "lo", "rmnet", "ccmni", "seth_lte", "pdp", "wwan", "clat", "v4-rmnet",
+        "tun", "tap", "wg", "ppp", "ipsec", "dummy", "sit", "gre",
+        "docker", "br-", "virbr", "tailscale", "utun", "zt"
+    };
+    for (const char *prefix : deniedPrefixes)
+        if (lower.startsWith(QLatin1String(prefix))) return false;
+#ifdef Q_OS_ANDROID
+    return true;
+#else
+    static constexpr const char *allowedPrefixes[] = {
+        "wlan", "wl", "eth", "en", "swlan", "ap", "usb", "rndis"
+    };
+    for (const char *prefix : allowedPrefixes)
+        if (lower.startsWith(QLatin1String(prefix))) return true;
+    return false;
+#endif
+}
+
+bool Discovery::lanInterface(const QNetworkInterface &nic)
+{
+    if (!nic.isValid()) return false;
+    const auto flags = nic.flags();
+    if (!flags.testFlag(QNetworkInterface::IsUp) || !flags.testFlag(QNetworkInterface::IsRunning) ||
+        flags.testFlag(QNetworkInterface::IsLoopBack) || flags.testFlag(QNetworkInterface::IsPointToPoint))
+        return false;
+    if (nic.type() == QNetworkInterface::Ethernet || nic.type() == QNetworkInterface::Wifi)
+        return true;
+    // Android 10+ SELinux blocks /sys/class/net/<iface>/wireless, so Qt often reports wlan0 as Unknown.
+    return nic.type() == QNetworkInterface::Unknown && lanInterfaceNameAllowed(nic.name());
+}
+
+QHostAddress Discovery::normalizeSender(const QHostAddress &sender, const QHostAddress &local)
+{
+    if (local.protocol() == QAbstractSocket::IPv4Protocol && sender.protocol() == QAbstractSocket::IPv6Protocol) {
+        bool ok = false;
+        const quint32 v4 = sender.toIPv4Address(&ok);
+        if (ok) return QHostAddress(v4);
+    }
+    return sender;
+}
+
 Discovery::Discovery()
 {
     ticker.setInterval(1000);
-    QObject::connect(&socket,&QUdpSocket::readyRead,&ticker,[this]{ read(); });
+    QObject::connect(&socket,&QUdpSocket::readyRead,&ticker,[this]{ readFrom(socket,5353,false); });
+    QObject::connect(&broadcastSocket,&QUdpSocket::readyRead,&ticker,[this]{ readFrom(broadcastSocket,discoveryBroadcastPort,true); });
     QObject::connect(&ticker,&QTimer::timeout,&socket,[this]{ expire(); });
 }
 
@@ -167,34 +221,82 @@ bool Discovery::start(const QHostAddress &address,const QString &label,quint16 p
 {
     stop();
     if (!visible && !discover) return true;
-    for (const auto &interface : QNetworkInterface::allInterfaces())
-            for (const auto &entry : interface.addressEntries())
-                if (entry.ip()==address) network=interface;
-    if (!network.isValid() || !network.flags().testFlag(QNetworkInterface::CanMulticast) ||
-        (network.type()!=QNetworkInterface::Ethernet && network.type()!=QNetworkInterface::Wifi)) return false;
+    QNetworkAddressEntry matchedEntry;
+    for (const auto &interface : QNetworkInterface::allInterfaces()) {
+        if (!lanInterface(interface)) continue;
+        for (const auto &entry : interface.addressEntries()) {
+            if (entry.ip()==address) {
+                network=interface;
+                matchedEntry=entry;
+                break;
+            }
+        }
+        if (network.isValid()) break;
+    }
+    if (!network.isValid() || matchedEntry.prefixLength()<=0) return false;
     const bool v4=address.protocol()==QAbstractSocket::IPv4Protocol;
     group = QHostAddress(v4 ? "224.0.0.251" : "ff02::fb");
     if (!v4) group.setScopeId(network.name());
+    if (v4) {
+        broadcastAddress = matchedEntry.broadcast();
+        if (broadcastAddress.isNull() && matchedEntry.prefixLength()>=8 && matchedEntry.prefixLength()<=30) {
+            const quint32 mask = 0xffffffffu << (32 - matchedEntry.prefixLength());
+            broadcastAddress = QHostAddress((address.toIPv4Address() & mask) | ~mask);
+        }
+    }
 #ifdef Q_OS_ANDROID
-    if (network.type()==QNetworkInterface::Wifi) {
+    if (network.type()!=QNetworkInterface::Ethernet) {
         const auto context=QNativeInterface::QAndroidApplication::context();
         multicastLock=QJniObject::callStaticObjectMethod("xyz/younglion/musicplayer/LinkMulticast",
             "acquire","(Landroid/content/Context;)Landroid/net/wifi/WifiManager$MulticastLock;",
             context.object<jobject>());
-        if (!multicastLock.isValid()) return false;
+        if (!multicastLock.isValid() && network.type()==QNetworkInterface::Wifi) return false;
     }
 #endif
-    if (!socket.bind(v4 ? QHostAddress::AnyIPv4 : QHostAddress::AnyIPv6,5353,
-                     QUdpSocket::ShareAddress|QUdpSocket::ReuseAddressHint) ||
-        !socket.joinMulticastGroup(group,network)) { stop(); return false; }
-    socket.setMulticastInterface(network);
-    socket.setSocketOption(QAbstractSocket::MulticastTtlOption,255);
+    bool mdnsReady=false;
+    if (network.flags().testFlag(QNetworkInterface::CanMulticast)) {
+        if (socket.bind(v4 ? QHostAddress::AnyIPv4 : QHostAddress::AnyIPv6,5353,
+                        QUdpSocket::ShareAddress|QUdpSocket::ReuseAddressHint) &&
+            socket.joinMulticastGroup(group,network)) {
+            socket.setMulticastInterface(network);
+            socket.setSocketOption(QAbstractSocket::MulticastTtlOption,255);
+            mdnsReady=true;
+        } else {
+            socket.close();
+        }
+    }
+    bool broadcastReady=false;
+    if (v4 && !broadcastAddress.isNull()) {
+        if (broadcastSocket.bind(QHostAddress::AnyIPv4,discoveryBroadcastPort,
+                                 QUdpSocket::ShareAddress|QUdpSocket::ReuseAddressHint)) {
+            const auto fd = broadcastSocket.socketDescriptor();
+            if (fd != -1) {
+#ifdef _WIN32
+                BOOL on = 1;
+                setsockopt(SOCKET(fd), SOL_SOCKET, SO_BROADCAST,
+                           reinterpret_cast<const char *>(&on), sizeof(on));
+#else
+                int on = 1;
+                setsockopt(int(fd), SOL_SOCKET, SO_BROADCAST, &on, sizeof(on));
+#endif
+            }
+            broadcastReady=true;
+        } else {
+            broadcastSocket.close();
+        }
+    }
+    if (!mdnsReady && !broadcastReady) {
+        stop();
+        return false;
+    }
     local=address;
     name=label;
     number=port;
     publish=visible;
     scan=discover;
     retries=0;
+    lastReply.invalidate();
+    lastBroadcastReply.invalidate();
     instance=QUuid::createUuid().toByteArray(QUuid::Id128);
     elapsed.start();
     ticker.start();
@@ -205,10 +307,22 @@ bool Discovery::start(const QHostAddress &address,const QString &label,quint16 p
 
 void Discovery::dispatch(const QByteArray &packet)
 {
-    QNetworkDatagram datagram(packet,group,5353);
-    datagram.setInterfaceIndex(network.index());
-    datagram.setSender(local);
-    socket.writeDatagram(datagram);
+    if (socket.state() == QAbstractSocket::BoundState) {
+        QNetworkDatagram datagram(packet,group,5353);
+        datagram.setInterfaceIndex(network.index());
+        datagram.setSender(local);
+        if (socket.writeDatagram(datagram) < 0) {
+            QNetworkDatagram fallback(packet,group,5353);
+            fallback.setInterfaceIndex(network.index());
+            socket.writeDatagram(fallback);
+        }
+    }
+    if (broadcastSocket.state() == QAbstractSocket::BoundState && !broadcastAddress.isNull()) {
+        QNetworkDatagram bcast(packet,broadcastAddress,discoveryBroadcastPort);
+        bcast.setInterfaceIndex(network.index());
+        if (broadcastSocket.writeDatagram(bcast) < 0)
+            broadcastSocket.writeDatagram(packet,broadcastAddress,discoveryBroadcastPort);
+    }
 }
 
 void Discovery::advertise(quint32 ttl)
@@ -220,6 +334,7 @@ void Discovery::advertise(quint32 ttl)
 void Discovery::closeSocket()
 {
     socket.close();
+    broadcastSocket.close();
 #ifdef Q_OS_ANDROID
     if (multicastLock.isValid()) {
         multicastLock.callMethod<void>("release","()V");
@@ -230,55 +345,101 @@ void Discovery::closeSocket()
 
 void Discovery::stop()
 {
-    if (publish && socket.isOpen()) advertise(0);
+    if (publish && active()) advertise(0);
     scan=publish=false;
     ticker.stop();
     closeSocket();
     network={};
+    broadcastAddress={};
     records.clear();
+    lastEmitted.clear();
     if (changed) changed({});
 }
 
-void Discovery::read()
+void Discovery::readFrom(QUdpSocket &udp,quint16 expectedPort,bool replyUnicast)
 {
-    for (int i=0;i<32 && socket.hasPendingDatagrams();++i) {
-        auto dg=socket.receiveDatagram(1401);
-        if (dg.interfaceIndex()!=uint(network.index()) || dg.senderPort()!=5353 ||
-            dg.senderAddress()==local || dg.data().size()>1400) continue;
+    bool dirty=false;
+    for (int i=0;i<32 && udp.hasPendingDatagrams();++i) {
+        auto dg=udp.receiveDatagram(1401);
+        const QHostAddress sender=normalizeSender(dg.senderAddress(),local);
+        if ((dg.interfaceIndex()>0 && dg.interfaceIndex()!=uint(network.index())) ||
+            dg.senderPort()!=expectedPort || sender==local || dg.data().size()>1400) continue;
         bool onLink=false;
         for (const auto &entry : network.addressEntries())
             if (entry.ip()==local && entry.prefixLength()>0 &&
-                dg.senderAddress().isInSubnet(local,entry.prefixLength())) onLink=true;
+                sender.isInSubnet(local,entry.prefixLength())) onLink=true;
         if (!onLink) continue;
-        if (publish && lastReply.elapsed()>=1000 && asks(dg.data())) advertise(90);
-        if (!scan) continue;
-        auto info=parse(dg.data(),dg.senderAddress());
+        if (publish && asks(dg.data())) {
+            if (replyUnicast && (!lastBroadcastReply.isValid() || lastBroadcastReply.elapsed()>=250)) {
+                const auto reply=announcement(instance,name,local,number,90);
+                if (!reply.isEmpty()) udp.writeDatagram(reply,sender,discoveryBroadcastPort);
+                lastBroadcastReply.start();
+            }
+            if (!lastReply.isValid() || lastReply.elapsed()>=1000) advertise(90);
+        }
+        if (!scan && !publish) continue;
+        auto info=parse(dg.data(),sender);
         if (info.isEmpty()) continue;
         const auto key=info.value("address").toString() + ":" + info.value("port").toString();
+        const int ttl=info.value("ttl").toInt();
+        if (ttl<=0) {
+            if (records.remove(key)>0) dirty=true;
+            continue;
+        }
         if (!records.contains(key) && records.size()>=32) continue;
-        info["until"]=elapsed.elapsed()+info.value("ttl").toInt()*1000;
+        const auto prev=records.value(key);
+        if (prev.isEmpty() || prev.value("name")!=info.value("name") || prev.value("port")!=info.value("port"))
+            dirty=true;
+        info["until"]=elapsed.elapsed()+qBound(1,ttl,300)*1000;
         records.insert(key,info);
     }
-    if (socket.hasPendingDatagrams()) QTimer::singleShot(20,&ticker,[this]{read();});
+    if (dirty) emitVisible();
+    if (udp.hasPendingDatagrams()) QTimer::singleShot(20,&ticker,[this,&udp,expectedPort,replyUnicast]{
+        if (udp.state() == QAbstractSocket::BoundState) readFrom(udp,expectedPort,replyUnicast);
+    });
+}
+
+void Discovery::emitVisible()
+{
+    QVariantList visible;
+    visible.reserve(records.size());
+    for (auto it=records.cbegin();it!=records.cend();++it) {
+        visible.append(QVariantMap{
+            {"address",it.value().value("address")},
+            {"name",it.value().value("name")},
+            {"port",it.value().value("port")}
+        });
+    }
+    std::sort(visible.begin(),visible.end(),[](const QVariant &a,const QVariant &b) {
+        const auto am=a.toMap(), bm=b.toMap();
+        const int cmp=QString::compare(am.value("name").toString(),bm.value("name").toString(),Qt::CaseInsensitive);
+        return cmp!=0 ? cmp<0 : am.value("address").toString()<bm.value("address").toString();
+    });
+    if (visible==lastEmitted) return;
+    lastEmitted=visible;
+    if (changed) changed(visible);
 }
 
 void Discovery::expire()
 {
     const auto now=elapsed.elapsed();
-    if (scan && now>=10000) scan=false;
-    // A peer may still be suppressing replies after its initial announcement.
-    if (scan && retries<2 && now >= (retries==0 ? 1000 : 3000)) {
+    // Bounded, rate-limited active query schedule (stops querying after 60s).
+    static constexpr qint64 queryScheduleMs[] = {1000, 3000, 8000, 15000, 30000, 45000};
+    if (scan && retries<int(std::size(queryScheduleMs)) && now>=queryScheduleMs[retries]) {
         ++retries;
         dispatch(question());
     }
-    if (publish && lastReply.elapsed()>45000) advertise(90);
-    QVariantList visible;
+    if (scan && now>=60000) scan=false;
+    if (publish && (!lastReply.isValid() || lastReply.elapsed()>45000)) advertise(90);
+    bool removed=false;
     for (auto it=records.begin();it!=records.end();) {
-        if (it.value().value("until").toLongLong()<=now) it=records.erase(it);
-        else { visible.append(it.value()); ++it; }
+        if (it.value().value("until").toLongLong()<=now) {
+            it=records.erase(it);
+            removed=true;
+        } else ++it;
     }
-    if (changed) changed(visible);
-    if (!publish && !scan && socket.isOpen()) closeSocket();
+    if (removed) emitVisible();
+    if (!publish && !scan && active()) closeSocket();
     if (!publish && !scan && records.isEmpty()) ticker.stop();
 }
 }

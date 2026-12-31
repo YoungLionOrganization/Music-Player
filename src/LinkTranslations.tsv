@@ -136,3 +136,6 @@ Limit per transfer (MiB)	Aktarım başına sınır (MiB)	Hər ötürmə üçün 
 Download queue (%1)	İndirme kuyruğu (%1)	Endirmə növbəsi (%1)
 %1 MiB stored · %2 MiB free	%1 MiB depolandı · %2 MiB boş	%1 MiB saxlanılıb · %2 MiB boş
 Refresh storage	Depolama bilgilerini yenile	Yaddaş məlumatını yenilə
+No local Wi-Fi or Ethernet network found. Connect to Wi-Fi and refresh.	Yerel Wi-Fi veya Ethernet ağı bulunamadı. Wi-Fi'ye bağlanıp yenileyin.	Yerli Wi-Fi və ya Ethernet şəbəkəsi tapılmadı. Wi-Fi-yə qoşulub yeniləyin.
+Ready on %1 — searching for nearby devices	%1 üzerinde hazır — yakındaki cihazlar aranıyor	%1 ünvanında hazırdır — yaxınlıqdakı cihazlar axtarılır
+Listening on %1 port %2 (enter IP manually if discovery is blocked)	%1 adresinde %2 bağlantı noktası dinleniyor (keşif engelliyse IP adresini elle girin)	%1 ünvanında %2 portu dinlənilir (aşkarlama bloklanıbsa IP ünvanını əl ilə daxil edin)

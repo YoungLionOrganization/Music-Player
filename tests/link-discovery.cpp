@@ -22,5 +22,12 @@ int main(int argc, char **argv)
     if (!Discovery::asks(Discovery::question()) || Discovery::asks(packet)) return 7;
     Discovery discovery;
     if (discovery.active()) return 8;
+    for (const char *okName : {"wlan0", "swlan0", "ap0", "eth0", "enp3s0", "en0"})
+        if (!Discovery::lanInterfaceNameAllowed(QString::fromLatin1(okName))) return 9;
+    for (const char *badName : {"", "lo", "rmnet0", "rmnet_data0", "ccmni0", "tun0", "wg0", "ppp0", "docker0", "tailscale0"})
+        if (Discovery::lanInterfaceNameAllowed(QString::fromLatin1(badName))) return 10;
+    const auto mapped = QHostAddress("::ffff:192.168.1.25");
+    if (Discovery::normalizeSender(mapped, QHostAddress("192.168.1.10")) != QHostAddress("192.168.1.25")) return 11;
+    if (Discovery::normalizeSender(v6, v6) != v6) return 12;
     return 0;
 }
