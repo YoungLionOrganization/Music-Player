@@ -393,6 +393,7 @@ OBS, AUR, AppImage, public Flathub and the mobile/desktop app stores are not cur
 ## Play music and try extensions
 
 - Open **Add music** to select files, scan a folder, or enter a stream URL. Select an item in the queue to play it. When you select several files, you can keep listening or choose **Cancel** while the player prepares the queue. The supported files appear together in selection order, including duplicates.
+- On desktop, use **Settings → Playback → Audio output** to choose a device or follow **System default**. Linux builds with PulseAudio support remember the choice while the device remains available. If it disappears, playback falls back to the system default. Choose the device again after reconnecting it.
 - In **Settings → Playback → Playback speed**, choose 0.5× to 2× in steps of 0.25×. The player remembers the setting. Choose 1× for normal playback. Changing speed can also change pitch. HTTP(S) streams play at 1× and the next supported recording restores your preference.
 - The player restores the [last saved queue](docs/playlists.md#live-playlist-groups) without starting playback. Reopen any stream whose address contains login details, a query or a fragment after restarting.
 - If an HTTP(S) stream drops, the player keeps your place in the queue. It can retry twice, after one second and then two seconds. The player shows the attempt number. Seekable recordings resume near the last position. Live streams reconnect at the current broadcast. **Pause**, **Stop** or selecting another track cancels the wait. If the stream stays unavailable, check access and press **Play** to try again.
@@ -407,7 +408,7 @@ OBS, AUR, AppImage, public Flathub and the mobile/desktop app stores are not cur
 
 ## Build and test
 
-Install a Qt 6 kit with Qt Quick Controls, Qt Multimedia with its FFmpeg backend, Qt SQL with SQLite, Qt SVG, and Qt D-Bus on Linux. Desktop catalog support requires OpenSSL and libarchive.
+Install a Qt 6 kit with Qt Quick Controls, Qt Multimedia with its FFmpeg backend, Qt SQL with SQLite, Qt SVG, and Qt D-Bus on Linux. For Linux output preference and disconnect handling, install the PulseAudio development files (`libpulse-dev` on Debian or Ubuntu) before configuring. Without them, selection lasts for the session and device changes depend on Qt notifications. Desktop catalog support requires OpenSSL and libarchive.
 
 ```sh
 cmake -S . -B build

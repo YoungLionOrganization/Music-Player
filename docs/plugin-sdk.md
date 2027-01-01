@@ -44,6 +44,10 @@ In `player.queueModel`, `trackData.playbackFailed` marks a local file or content
 
 Bind Previous and Next to `player.canGoPrevious` and `player.canGoNext`. Call `player.previous()` and `player.next()` so the host applies the restart threshold and history cursor. While Previous prepares a return to the first row or a shuffle history visit, the host sets `canGoPrevious` to false and ignores further Previous commands. Next can cancel that return even at the end of a shuffle cycle. The last visible row may still have a next turn. Duplicate URLs have separate turns, and removing the active row can change the selection without changing its URL. Use `entryGeneration` to guard decoder callbacks. The host tracks [shuffle order](playlists.md#shuffle-and-navigation) separately.
 
+### Desktop audio output
+
+Bind a selector to `player.outputNames` and `player.outputIndex`. Write the selected row on user activation. Row zero follows the system default. Both properties refresh through `outputsChanged` after the host applies the route to both decks. Names may repeat and rows may move. Leave selection storage to the host. Linux builds with libpulse can restore a matching output ID on restart. Removing that output or choosing row zero clears the preference. Keep mobile routing under system control.
+
 ### Playback speed
 
 Write a finite multiplier between 0.5 and 2 to `player.preferredPlaybackRate`. The host saves this preference, which defaults to 1. Read `player.playbackRate` for the current decoder rate and `minimumPlaybackRate` and `maximumPlaybackRate` for the current bounds. Out-of-range writes leave the setting unchanged. HTTP(S) sources use fixed 1× playback. If either deck rejects a requested rate, both return to normal speed. The preference survives for the next supported entry. The bundled slider uses quarter steps. Qt 6.8 controls pitch behavior and faster playback can raise pitch.

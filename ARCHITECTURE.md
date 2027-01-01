@@ -285,6 +285,14 @@ Both decks must follow one routing and master-gain policy. Fade/crossfade/mix ar
 
 **Issue:** [#5](https://github.com/YoungLionOrganization/Music-Player/issues/5) — Manage audio output devices and hot-plug routing. Reproduce on current source before implementing; the original audit may be stale.
 
+#### 4.1.1 Verify Linux PulseAudio routing
+
+The host updates both decks before emitting `outputsChanged`. Track explicit choices by device ID through list reordering and system default changes. Linux builds with libpulse store a fingerprint of an explicit ID and restore it only if present. Forget it on removal, startup without the device or a return to system routing. Reconnection must preserve pause and the fallback route. Exercise the bundled selector, active and overlapping playback, actual monitor samples at 44.1 and 48 kHz, entry identity, progress and gain on a private server.
+
+#### 4.1.2 Qualify physical and native routing
+
+Repeat active and overlapping switches, unplug, reconnect and suspend with PipeWire, physical Linux outputs, Windows and macOS. Verify mobile system routing, focus and headset loss on hardware. Record actual output, speaker leakage and timing separately from software monitor signals.
+
 ### 4.2 Diagnose audible transition artifacts
 
 **Contract / acceptance:** Reproduce reported track-switch crackle using fixed real tones and music, capture output/loopback with consent, compare Off/Fade/Crossfade/Mix, sample rates, buffer discontinuity and route changes; distinguish gain envelope from backend underruns.

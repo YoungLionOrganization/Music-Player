@@ -39,6 +39,8 @@ Repeat Bluetooth disconnect with wired headphones. Verify no speaker leakage or 
 
 On Linux (PipeWire and PulseAudio), Windows and macOS switch default and selected devices at 44.1 and 48 kHz during play and overlap. Check volume, route loss, suspension and shutdown. Capture actual output for missing or doubled samples across compatible boundaries with blending off. Record unsupported modes explicitly. Compare CPU, frame times, GPU memory and mobile power in active, hidden, static and low-power modes. Check narrow and wide layouts, keyboard, D-pad, touch, reduced motion and assistive technology. Record hardware, build and backend with each observation.
 
+For a separate Linux software check, configure with testing enabled, libpulse development files, Python 3, `pulseaudio`, `pactl` and `parec`. Run `ctest --test-dir build -R '^output-routing$' -V`. The fixture starts a private server and checks a generated tone on virtual output monitors. Expect a row change with the same selected device, nonzero signal on the requested monitors and system routing after removal. This leaves the hardware checks above pending.
+
 
 Test revision [bcfa5665203273d5f26b4b762ad9574fc4162dc5](https://github.com/YoungLionOrganization/Music-Player/commit/bcfa5665203273d5f26b4b762ad9574fc4162dc5). [CI](https://github.com/YoungLionOrganization/Music-Player/actions/runs/51129905927) validated an unsigned ARM64 APK and skipped signing and upload. The download in the project README points to an older release.
 
