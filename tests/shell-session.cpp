@@ -218,5 +218,14 @@ int verifyShellSession(Player &player, Plugins &plugins, QObject *window,
     if (!next->property("enabled").toBool()) return 16;
     player.remove(2);
     if (next->property("enabled").toBool() || player.queueSize() != 2) return 17;
+
+    auto *clear = qmlContext(tracks)->objectForName("clearQueueButton");
+    player.play();
+    if (!clear || !clear->property("visible").toBool() || !clear->property("enabled").toBool() ||
+        !waitFor([&] { return player.playing() && player.position() > 100; }) ||
+        !QMetaObject::invokeMethod(clear, "click")) return 18;
+    if (!waitFor([&] { return tracks->property("count").toInt() == 0 && !clear->property("enabled").toBool(); }) ||
+        player.playRequested() || player.playing() || player.index() != -1 ||
+        !player.queueGroups().isEmpty() || player.playlistTracks("Live").size() != 1) return 19;
     return 0;
 }

@@ -1562,6 +1562,7 @@ Item {
                             onClicked: queueGroupsDialog.open()
                         }
                         Button {
+                            id: clearQueueButton
                             visible: shell.showingQueue
                             enabled: shell.player.queueGroups.length > 0
                             text: qsTr("Clear queue")
