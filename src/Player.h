@@ -195,6 +195,7 @@ public:
         return navigationIndex() + 1 < queueSize() || (!m_queue.isEmpty() && m_repeat == 1);
     }
     bool canGoPrevious() const {
+        if (previousAtLimit()) return false;
         return seekable() || (m_shuffle ? pendingId() || m_order.previous() : navigationIndex() > 0);
     }
     int entryGeneration() const { return m_entryGeneration; }
@@ -404,6 +405,11 @@ private:
     qint64 m_mp3Duration = 0; // -1 pending, 0 use backend, positive counted frame duration
     int navigationIndex() const { return m_pendingIndex >= 0 && !m_automatic ? m_pendingIndex : m_index; }
     quint64 pendingId() const { return m_automatic ? 0 : m_ids.value(m_pendingIndex); }
+    bool previousAtLimit() const {
+        // A pending return to row zero cannot go back further. Shuffle
+        // consumes one history visit at handoff, so wait for it to commit.
+        return m_pendingBackward && pendingId() && (m_shuffle || m_pendingIndex == 0);
+    }
     void appendIds();
     quint64 nextShuffleId() const {
         // Until a manual Previous commits, Next returns to the outgoing deck.

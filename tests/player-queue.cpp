@@ -1303,7 +1303,39 @@ static bool navigation(const QTemporaryDir &data)
     if (!check(waitFor([&] { return player.index() == 0 && progressing(); }),
                "Append redirected an explicit Next")) return false;
     player.stop();
-    return true;
+    bool ok = true;
+    for (bool shuffled : {false, true}) {
+        player.clearQueue();
+        player.setShuffle(shuffled);
+        player.setRepeat(0);
+        player.enqueueMany({tone, tone});
+        const auto first = player.entryId();
+        player.playAt(1);
+        if (!check(waitFor(progressing), "Previous setup did not advance")) return false;
+        const auto second = player.entryId();
+        const int drag = player.entryGeneration();
+        player.previous();
+        if (!check(player.transitioning() && player.canGoNext(), "No pending Previous to reverse")) return false;
+        player.next();
+        ok &= check(!player.transitioning() && player.entryId() == second &&
+                    player.entryGeneration() == drag && player.position() > 0,
+                    "Reversing Previous changed the outgoing entry");
+        player.previous();
+        ok &= check(!player.canGoPrevious(), "Advertised Previous beyond the first pending turn");
+        player.previous();
+        ok &= check(player.transitioning(), "Repeated Previous cancelled the pending return");
+        if (!player.transitioning()) continue;
+        if (!check(waitFor([&] { return player.entryId() == first && progressing(); }),
+                   "Repeated Previous missed the first entry")) return false;
+        player.pause();
+        player.seekEntry(drag, 1800);
+        ok &= check(player.entryGeneration() == drag + 1 && player.position() < 1500 &&
+                    player.paused(), "Stale seek crossed a duplicate handoff");
+        player.next();
+        ok &= check(player.entryId() == second && player.paused(), "Paused Next lost the return visit");
+    }
+    player.stop();
+    return ok;
 }
 
 static bool emptyCheckpoint()

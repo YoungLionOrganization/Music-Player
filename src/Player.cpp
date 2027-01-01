@@ -3691,6 +3691,7 @@ void Player::next()
 
 void Player::previous()
 {
+    if (previousAtLimit()) return;
     const int current = navigationIndex();
     if (current == m_index && seekable() && position() > 3000
         && m_media->mediaStatus() != QMediaPlayer::EndOfMedia)
@@ -3700,7 +3701,7 @@ void Player::previous()
     else if (m_shuffle && m_order.previous())
         navigate(int(m_ids.indexOf(m_order.previous())), true);
     else if (!m_shuffle && current > 0)
-        navigate(current - 1);
+        navigate(current - 1, true);
     else if (current != m_index)
         cancelTransition();
     else
