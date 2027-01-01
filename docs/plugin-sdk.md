@@ -32,6 +32,8 @@ Queue rows are positions. The host assigns each copy of a URL its own session ID
 
 Use the `queueGroup` role of `player.queueModel` for section labels. Its numeric prefix indexes `player.queueGroups`, which includes empty links. Group membership is available when the model announces inserted or changed rows. Discard cached menu indices on `queueChanged`. Check `canMoveQueueTrack(from, to)` or `canRemoveQueueTrack(row)` before offering individual edits. Moves stay within one manual group. To edit a linked copy independently, call `unlinkQueueGroup(group)`.
 
+Enable **Clear queue** when `player.queueGroups.length > 0`, even if the model has no tracks. Call `player.clearQueue()` once to stop both decks, remove all groups and save the empty queue. The host sets `index` to −1. Repeating the call on an empty queue emits no additional `queueChanged` signal.
+
 In `player.queueModel`, `trackData.playbackFailed` marks a local file or content entry after an active decoder error and any provider fallback. The marker follows that occurrence through queue edits. It clears on decoded audio or playback progress, removal or session replacement. Offer `player.playAt(index)` for an explicit retry. Repeat modes stop on the failed entry. Network recovery is separate.
 
 ### Shuffle controls

@@ -21,9 +21,9 @@ Folder creation runs in the background, displays progress, and selects the new p
 
 ## Edit and play
 
-Choose a saved playlist from the searchable collection. Its track count and track list are displayed. **Add tracks…** adds local files directly to the saved playlist. The track menu moves a track up/down, removes it from the saved list or appends it to the temporary queue. Edits are saved immediately and never change the active queue. An empty playlist remains visible.
+Choose a saved playlist from the searchable collection. Its track count and track list are displayed. **Add tracks…** adds local files directly to the saved playlist. The track menu moves a track up/down, removes it from the saved list or appends it to the temporary queue. Edits are saved immediately and update any [linked queue groups](#live-playlist-groups). An empty playlist remains visible.
 
-Select **Play** to start from the first track, or select a track to start at that position. Playback uses a separate queue snapshot so further edits to the saved playlist do not unexpectedly alter the current session. No manual queue transfer is required. Use the playlist actions menu for rename, export, append to queue and confirmed deletion. Deleting a playlist or removing a track never deletes the audio file. Existing saved playlists retain their storage format.
+Select **Play** to start from the first track, or select a track to start at that position. Playback links the playlist to the queue. Unlink the group to keep a separate copy. Use the playlist actions menu for rename, export, append to queue and confirmed deletion. Deleting a playlist or removing a track never deletes the audio file. Existing saved playlists retain their storage format.
 
 ## Import and export
 
@@ -56,6 +56,11 @@ from its current position. Unlink a group to edit its copy independently.
 An empty linked group receives tracks when you add them to the saved
 playlist. Unlinking an empty group removes it from the queue. If you linked
 the same playlist twice, the other group still receives updates.
+
+Choose **Clear queue** to stop playback and remove all queued tracks and
+links, including empty groups. The queue stays empty after a restart.
+Your library, saved playlists and audio files remain intact. Play or append
+a playlist again to restore its link.
 
 If the queue changes while a track menu is open, the menu closes. Open it
 again on the track you want to move or remove.

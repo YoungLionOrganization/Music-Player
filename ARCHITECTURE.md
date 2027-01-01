@@ -347,7 +347,7 @@ The C++ session gives each occurrence a monotonic ID. ShuffleOrder previews with
 
 ### 5.5 Validate clear queue contract
 
-**Contract / acceptance:** Stop playback, cancel transitions, clear selection and persist empty queue; never modify library or saved lists.
+**Contract / acceptance:** Stop playback, cancel transitions, clear selection and persist empty queue; never modify library or saved lists. Player clears all groups, including empty links, and synchronizes the empty snapshot even if restore filtered out every row. Pause without a selection leaves transport stopped.
 
 ### 5.6 Qualify repeat, next, previous and seek
 
