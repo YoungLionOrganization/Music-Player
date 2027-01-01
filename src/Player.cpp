@@ -1645,12 +1645,19 @@ QVariantList Player::queue() const
     return rows;
 }
 
+QVariantMap Player::queueGroupAt(int group) const
+{
+    if (group < 0 || group >= queueGroupCount()) return {};
+    const auto &item = m_queueGroups.at(group);
+    return {{"playlist", item.playlist}, {"name", item.playlist.isEmpty() ? tr("Individual tracks") : item.playlist},
+            {"count", item.count}, {"linked", !item.playlist.isEmpty()}};
+}
+
 QVariantList Player::queueGroups() const
 {
     QVariantList rows;
-    for (const auto &group : m_queueGroups)
-        rows.append(QVariantMap{{"playlist",group.playlist},{"name",group.playlist.isEmpty() ? tr("Individual tracks") : group.playlist},
-                                {"count",group.count},{"linked",!group.playlist.isEmpty()}});
+    rows.reserve(queueGroupCount());
+    for (int i = 0; i < queueGroupCount(); ++i) rows.append(queueGroupAt(i));
     return rows;
 }
 
@@ -1669,6 +1676,8 @@ void Player::appendQueueGroup(const QString &playlist, int count)
 int Player::queueGroupIndex(int row) const
 {
     if (row < 0 || row >= m_queue.size()) return -1;
+    if (m_queueModel.hasOccurrences(m_ids)) return m_queueModel.groupIndex(row);
+    // A stateChanged observer can run before queueChanged publishes the new rows.
     int end = 0;
     for (int i = 0; i < m_queueGroups.size(); ++i) {
         end += m_queueGroups.at(i).count;
@@ -1691,17 +1700,19 @@ bool Player::canMoveQueueTrack(int from, int to) const
 
 void Player::refreshQueueModel()
 {
-    QStringList keys;
+    QStringList names;
     QList<int> ends;
+    names.reserve(queueGroupCount());
+    ends.reserve(queueGroupCount());
+    const auto manual = tr("Individual tracks");
     int end = 0;
-    for (int i = 0; i < m_queueGroups.size(); ++i) {
-        const auto &group = m_queueGroups.at(i);
+    for (const auto &group : std::as_const(m_queueGroups)) {
         end += group.count;
-        if (group.count == 0) continue;
-        keys.append(QString::number(i) + "|" + (group.playlist.isEmpty() ? tr("Individual tracks") : group.playlist));
+        // Equal ends preserve empty links in the group numbering.
+        names.append(group.playlist.isEmpty() ? manual : group.playlist);
         ends.append(end);
     }
-    m_queueModel.setUrls(m_queue, m_ids, keys, ends);
+    m_queueModel.setUrls(m_queue, m_ids, names, ends);
 }
 
 void Player::restoreQueueGroups(int storedCount)
@@ -1780,7 +1791,7 @@ void Player::rebuildQueueGroups(const QString &playlist, int removedGroup, Playl
             // Whole snapshots and stale edits require matching by URL within this group.
             QHash<QUrl, QList<quint64>> occurrences;
             for (int j = 0; j < group.count; ++j)
-                occurrences[previous[j]].append(m_ids[oldStart + j]);
+                occurrences[previous[j]].append(m_ids.at(oldStart + j));
             for (const auto &url : tracks) {
                 auto &matches = occurrences[url];
                 ids.append(matches.isEmpty() ? ++m_lastId : matches.takeFirst());

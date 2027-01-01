@@ -59,6 +59,7 @@ class Player final : public QObject
     Q_PROPERTY(QAbstractItemModel* libraryModel READ libraryModel CONSTANT)
     Q_PROPERTY(QAbstractItemModel* selectedPlaylistModel READ selectedPlaylistModel CONSTANT)
     Q_PROPERTY(int queueCount READ queueSize NOTIFY queueChanged)
+    Q_PROPERTY(int queueGroupCount READ queueGroupCount NOTIFY queueChanged)
     Q_PROPERTY(QVariantList queueGroups READ queueGroups NOTIFY queueChanged)
     Q_PROPERTY(int libraryCount READ libraryCount NOTIFY libraryChanged)
     Q_PROPERTY(int selectedPlaylistCount READ selectedPlaylistCount NOTIFY selectedPlaylistCountChanged)
@@ -140,6 +141,8 @@ public:
         emit stateChanged();
     }
     QVariantList queue() const;
+    int queueGroupCount() const { return int(m_queueGroups.size()); }
+    Q_INVOKABLE QVariantMap queueGroupAt(int group) const;
     QVariantList queueGroups() const;
     Q_INVOKABLE void removeQueueGroup(int group);
     Q_INVOKABLE void moveQueueGroup(int from, int to);

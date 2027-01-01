@@ -75,9 +75,8 @@ public:
         if (!index.isValid() || index.column() != 0 || index.row() < 0 || index.row() >= urls.size()) return {};
         const auto &url = urls.at(index.row());
         if (role == GroupRole) {
-            const auto it = std::upper_bound(groupEnds.cbegin(),groupEnds.cend(),index.row());
-            const auto group = it - groupEnds.cbegin();
-            return group < groupKeys.size() ? groupKeys.at(group) : QString();
+            const int group = groupIndex(index.row());
+            return group < 0 ? QString() : QString::number(group) + "|" + groupNames.at(group);
         }
         if (role == TrackListModel::UrlRole) return url;
         if (role == TrackListModel::TitleRole || role == Qt::DisplayRole) return label ? label(url) : url.fileName();
@@ -85,6 +84,13 @@ public:
             return QVariantMap{{"url",url},{"title",label ? label(url) : url.fileName()},
                                {"playbackFailed", failed.contains(ids.value(index.row()))}};
         return {};
+    }
+    bool hasOccurrences(const QList<quint64> &current) const { return ids.isSharedWith(current); }
+    int groupIndex(int row) const {
+        if (row < 0 || row >= rowCount()) return -1;
+        const auto it = std::upper_bound(groupEnds.cbegin(), groupEnds.cend(), row);
+        const auto group = it - groupEnds.cbegin();
+        return group < groupNames.size() ? int(group) : -1;
     }
     void setLabel(Label source) { label = std::move(source); }
     void refreshLabels() { if (rowCount() > 0) emit dataChanged(index(0,0), index(rowCount()-1,0), {TrackListModel::TitleRole, TrackListModel::TrackDataRole, Qt::DisplayRole}); }
@@ -96,8 +102,8 @@ public:
         if (row >= 0) emit dataChanged(index(row,0), index(row,0), {TrackListModel::TrackDataRole});
     }
     void setUrls(const QList<QUrl> &next, const QList<quint64> &nextIds = {},
-                 const QStringList &keys = {}, const QList<int> &ends = {}) {
-        const bool groupsChanged = keys != groupKeys || ends != groupEnds;
+                 const QStringList &names = {}, const QList<int> &ends = {}) {
+        const bool groupsChanged = names != groupNames || ends != groupEnds;
         const int oldSize = rowCount(), newSize = int(next.size());
         // A move or replacement can change the occurrence without changing its URL.
         const auto same = [&](int a, int b) {
@@ -105,7 +111,7 @@ public:
         };
         const auto update = [&] {
             // Observers can read section membership as soon as a row change ends.
-            groupKeys = keys;
+            groupNames = names;
             groupEnds = ends;
             urls = next;
             ids = nextIds;
@@ -118,8 +124,10 @@ public:
         int prefix = 0;
         while (prefix < oldSize && prefix < newSize && same(prefix, prefix)) ++prefix;
         if (prefix == oldSize && prefix == newSize) {
+            // An empty group can move without changing the occurrence order.
+            ids = nextIds;
             if (!groupsChanged) return;
-            groupKeys = keys;
+            groupNames = names;
             groupEnds = ends;
             if (newSize) emit dataChanged(index(0,0), index(newSize-1,0), {GroupRole});
             return;
@@ -148,7 +156,7 @@ private:
     QList<QUrl> urls;
     QList<quint64> ids;
     QSet<quint64> failed;
-    QStringList groupKeys;
+    QStringList groupNames;
     QList<int> groupEnds;
     Label label;
 };

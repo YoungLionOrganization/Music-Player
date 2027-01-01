@@ -1492,6 +1492,77 @@ static bool queueClear(const QTemporaryDir &data)
     return ok;
 }
 
+static bool queueScale(const QTemporaryDir &data)
+{
+    constexpr int count = 12000;
+    const auto tone = QUrl::fromLocalFile(data.filePath("scale.wav"));
+    if (!writeWave(tone.toLocalFile(), 6)) return false;
+    // Unlinked groups can have independent boundaries even for identical URLs.
+    QStringList urls;
+    QVariantList groups;
+    for (int i = 0; i < count; ++i) {
+        urls.append(tone.toString(QUrl::FullyEncoded));
+        groups.append(QVariantMap{{"count", 1}, {"playlist", QString()}});
+    }
+    QSettings settings;
+    settings.setValue("queue", urls);
+    settings.setValue("queueGroups", groups);
+    settings.setValue("index", count - 1);
+    settings.sync();
+    QElapsedTimer clock;
+    clock.start();
+    const auto session = std::make_unique<Player>();
+    auto &player = *session;
+    const auto startup = clock.restart();
+    int editable = 0;
+    for (int row = 0; row < count; ++row)
+        editable += player.canRemoveQueueTrack(row);
+    const auto lookup = clock.nsecsElapsed() / 1000;
+    clock.restart();
+    const auto snapshot = player.queueGroups();
+    const auto snapshotUs = clock.nsecsElapsed() / 1000;
+    qInfo() << "Groups" << count << "startup ms" << startup << "membership us" << lookup
+            << "group snapshot us" << snapshotUs << "RSS KiB" << residentKiB();
+    if (!check(editable == count && snapshot.size() == count && player.index() == count - 1 &&
+               !player.canMoveQueueTrack(count - 2, count - 1) && !player.canRemoveQueueTrack(count),
+               "Group boundaries lost on restore")) return false;
+    if (!check(player.property("queueGroupCount").toInt() == count,
+               "Group count requires a full plugin snapshot")) return false;
+    clock.restart();
+    for (int i = 0; i < 1000; ++i) {
+        const int group = count - 1 - i;
+        if (player.queueGroupAt(group) != snapshot.at(group).toMap()) return false;
+    }
+    qInfo() << "1000 deep group reads us" << clock.nsecsElapsed() / 1000;
+    if (!check(player.queueGroupAt(-1).isEmpty() && player.queueGroupAt(count).isEmpty(),
+               "Invalid group returned data")) return false;
+    auto *model = player.queueModel();
+    const auto last = model->index(count - 1, 0);
+    const auto tracks = player.queue();
+    if (!check(tracks.size() == count && tracks.last().toMap().value("url") == tone &&
+               tracks.last().toMap().value("title") == model->data(last, TrackListModel::TitleRole) &&
+               model->data(last, QueueTrackModel::GroupRole).toString().startsWith("11999|"),
+               "Deep row disagreed with plugin snapshot")) return false;
+
+    player.setVisualizationActive(true);
+    player.play();
+    if (!check(waitFor([&] { return player.position() > 100 && player.scopeRms() > 0; }),
+               "Large queue playback failed to start")) return false;
+    const auto generation = player.entryGeneration();
+    const auto id = player.entryId();
+    const auto position = player.position();
+    clock.restart();
+    player.moveQueueGroup(count - 1, 0);
+    const auto moveMs = clock.elapsed();
+    if (!check(waitFor([&] { return player.position() > position && player.scopeRms() > 0; }) &&
+               player.index() == 0 && player.entryId() == id && player.entryGeneration() == generation,
+               "Group move restarted a duplicate or lost progress")) return false;
+    qInfo() << "Move ms" << moveMs << "entry" << id << "generation" << generation
+            << "position ms" << position << player.position() << "RMS" << player.scopeRms();
+    player.pause();
+    return true;
+}
+
 static bool queueGroups(const QTemporaryDir &data)
 {
     const auto a = QUrl::fromLocalFile(data.filePath("a.wav"));
@@ -1508,6 +1579,7 @@ static bool queueGroups(const QTemporaryDir &data)
         int row = 0, group = 0;
         for (const auto &value : player.queueGroups()) {
             const auto map = value.toMap();
+            coherent &= player.queueGroupAt(group) == map;
             const auto key = QString::number(group++) + "|" + map.value("name").toString();
             for (int i = 0; i < map.value("count").toInt(); ++i, ++row) {
                 const auto actual = model->data(model->index(row, 0), QueueTrackModel::GroupRole);
@@ -1516,7 +1588,7 @@ static bool queueGroups(const QTemporaryDir &data)
                 coherent &= actual.toString() == key;
             }
         }
-        coherent &= row == model->rowCount() && row == player.queueSize();
+        coherent &= group == player.queueGroupCount() && row == model->rowCount() && row == player.queueSize();
     };
     QObject::connect(model, &QAbstractItemModel::rowsInserted, &observer, inspect);
     QObject::connect(model, &QAbstractItemModel::rowsRemoved, &observer, inspect);
@@ -1993,6 +2065,7 @@ int main(int argc, char **argv)
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, data.path());
 
     if (app.arguments().value(1) == "--navigation") return navigation(data) ? 0 : 1;
+    if (app.arguments().value(1) == "--queue-scale") return queueScale(data) ? 0 : 1;
     if (app.arguments().value(1) == "--queue-clear") return queueClear(data) ? 0 : 1;
     if (app.arguments().value(1) == "--reopen-cleared") {
         app.setApplicationName(app.arguments().at(2));
