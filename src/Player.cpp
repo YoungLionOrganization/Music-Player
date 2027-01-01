@@ -481,6 +481,8 @@ Player::Player(QObject *parent)
             }
         });
     }
+    // A lifecycle flush must never queue behind a provider scan.
+    m_checkpointPool.setMaxThreadCount(1);
     m_saveTimer.setSingleShot(true);
     m_saveTimer.setInterval(25);
     connect(&m_saveTimer, &QTimer::timeout, this, &Player::writeCheckpoint);
@@ -3986,7 +3988,7 @@ void Player::writeCheckpoint()
     auto promise = std::make_shared<QPromise<bool>>();
     promise->start();
     watcher->setFuture(promise->future());
-    QThreadPool::globalInstance()->start([store, promise] {
+    m_checkpointPool.start([store, promise] {
         QSettings settings;
         store(settings);
         settings.sync();

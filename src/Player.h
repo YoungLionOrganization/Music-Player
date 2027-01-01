@@ -9,6 +9,7 @@
 #include <QMediaMetaData>
 #include <QSettings>
 #include <QTimer>
+#include <QThreadPool>
 #include <QFileSystemWatcher>
 #include <QFutureWatcher>
 #include <QSet>
@@ -598,6 +599,7 @@ private:
     void requestSave();
     void writeCheckpoint();
     void finishWrite();
+    QThreadPool m_checkpointPool;
     QTimer m_saveTimer;
     QFutureWatcher<bool> *m_queueWrite = nullptr;
     bool m_savePending = false;

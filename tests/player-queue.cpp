@@ -18,6 +18,7 @@
 #include <QJsonObject>
 #include <QElapsedTimer>
 #include <QThread>
+#include <QThreadPool>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QGuiApplication>
@@ -1533,8 +1534,20 @@ static bool slowCheckpoint(const QTemporaryDir &data)
     if (!writeWave(tone.toLocalFile())) return false;
     const auto session = std::make_unique<Player>();
     auto &player = *session;
+    // A slow library scan must not starve the checkpoint at shutdown.
+    static QSemaphore scan;
+    auto *pool = QThreadPool::globalInstance();
+    const int limit = pool->maxThreadCount();
+    pool->setMaxThreadCount(1);
+    pool->start([] { scan.tryAcquire(1, 8000); });
     player.enqueueMany(QVariantList(12000, tone));
-    if (!check(waitFor([] { return started.tryAcquire(); }), "No background write")) return false;
+    const bool writing = waitFor([] { return started.tryAcquire(); });
+    scan.release();
+    pool->setMaxThreadCount(limit);
+    if (!writing) {
+        resume.release();
+        return check(false, "Unrelated pool job starved queue persistence");
+    }
     for (int i = 0; i < 8; ++i) player.enqueue(tone);
     resume.release();
     if (!check(waitFor([] { return rows == 12008; }) && writes == 2 && !blocked,
