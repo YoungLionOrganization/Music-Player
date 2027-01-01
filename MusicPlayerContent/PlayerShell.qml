@@ -14,112 +14,122 @@ Item {
     property alias visualizationId: preferences.visualizationId
     property alias lowPowerMode: preferences.lowPowerMode
 
-    Dialog {
-        id: trackInfo
-        title: qsTr("Track information")
-        modal: true
-        anchors.centerIn: parent
-        width: Math.min(shell.width - 32, 420)
-        height: Math.min(shell.height - 32, 490)
-        standardButtons: Dialog.Close
-        property url trackUrl
-        property var metadata: ({})
-        property bool loading: false
-        property url artworkUrl
-        readonly property string currentLyric: {
-            const cues = metadata.timedLyrics
-            if (!visible || !cues || !cues.length || !shell.player ||
-                    String(shell.player.activeSource) !== String(trackUrl)) return ""
-            const time = shell.player.position
-            let lo = 0, hi = cues.length
-            while (lo < hi) {
-                const mid = (lo + hi) >> 1
-                if (cues[mid].ms <= time) lo = mid + 1
-                else hi = mid
-            }
-            return lo ? cues[lo - 1].text : ""
-        }
-        function inspect(url) {
-            trackUrl = url
-            metadata = ({})
-            artworkUrl = shell.player.trackArtwork(url)
-            loading = true
-            open()
-            shell.player.requestTrackMetadata(url)
-        }
-        onAboutToHide: {
-            metadata = ({})
-            artworkUrl = ""
-            trackUrl = ""
-            loading = false
-            shell.player.closeTrackDetails()
-        }
-        Component.onDestruction: if (visible && shell.player) shell.player.closeTrackDetails()
-        Connections {
-            target: shell.player
-            function onTrackDetailsClosed() {
-                if (trackInfo.visible && String(trackInfo.trackUrl)) trackInfo.close()
-            }
-            function onTrackMetadataReady(url, data) {
-                if (String(url) !== String(trackInfo.trackUrl)) return
-                trackInfo.metadata = data
-                trackInfo.loading = false
-            }
-            function onTrackArtworkReady(url, artwork) {
-                if (String(url) === String(trackInfo.trackUrl)) trackInfo.artworkUrl = artwork
-            }
-        }
-        contentItem: ScrollView {
-            id: detailsScroll
-            contentWidth: availableWidth
-            ColumnLayout {
-                width: detailsScroll.availableWidth
-                Image {
-                    source: trackInfo.artworkUrl
-                    visible: status === Image.Ready
-                    Layout.preferredWidth: 144
-                    Layout.preferredHeight: 144
-                    Layout.alignment: Qt.AlignHCenter
-                    asynchronous: true
-                    cache: false
-                    fillMode: Image.PreserveAspectFit
+    function inspectTrack(url) {
+        trackInfoLoader.active = true
+        if (trackInfoLoader.item)
+            trackInfoLoader.item.inspect(url)
+    }
+    Loader {
+        id: trackInfoLoader
+        active: false
+        sourceComponent: Dialog {
+            id: trackInfo
+            title: qsTr("Track information")
+            modal: true
+            anchors.centerIn: Overlay.overlay
+            width: Math.min(shell.width - 32, 420)
+            height: Math.min(shell.height - 32, 490)
+            standardButtons: Dialog.Close
+            property url trackUrl
+            property var metadata: ({})
+            property bool loading: false
+            property url artworkUrl
+            readonly property string currentLyric: {
+                const cues = metadata.timedLyrics
+                if (!visible || !cues || !cues.length || !shell.player ||
+                        String(shell.player.activeSource) !== String(trackUrl)) return ""
+                const time = shell.player.position
+                let lo = 0, hi = cues.length
+                while (lo < hi) {
+                    const mid = (lo + hi) >> 1
+                    if (cues[mid].ms <= time) lo = mid + 1
+                    else hi = mid
                 }
-                BusyIndicator { running: trackInfo.loading; visible: running; Layout.alignment: Qt.AlignHCenter }
-                component DetailText: Label {
-                    Layout.fillWidth: true
-                    wrapMode: Text.Wrap
-                    textFormat: Text.PlainText
+                return lo ? cues[lo - 1].text : ""
+            }
+            function inspect(url) {
+                trackUrl = url
+                metadata = ({})
+                artworkUrl = shell.player.trackArtwork(url)
+                loading = true
+                open()
+                shell.player.requestTrackMetadata(url)
+            }
+            onAboutToHide: {
+                metadata = ({})
+                artworkUrl = ""
+                trackUrl = ""
+                loading = false
+                shell.player.closeTrackDetails()
+            }
+            onClosed: Qt.callLater(function() { if (trackInfoLoader.item && !trackInfoLoader.item.visible) trackInfoLoader.active = false })
+            Component.onDestruction: if (visible && shell.player) shell.player.closeTrackDetails()
+            Connections {
+                target: shell.player
+                function onTrackDetailsClosed() {
+                    if (trackInfo.visible && String(trackInfo.trackUrl)) trackInfo.close()
                 }
-                DetailText { text: trackInfo.metadata.title || qsTr("No embedded title") }
-                DetailText { text: qsTr("Artist: %1").arg(trackInfo.metadata.artist || qsTr("Unknown")) }
-                DetailText { text: qsTr("Album: %1").arg(trackInfo.metadata.album || qsTr("Unknown")) }
-                DetailText { text: qsTr("Duration: %1 s").arg(Math.round((trackInfo.metadata.duration || 0) / 1000)) }
-                DetailText { visible: !!trackInfo.metadata.genre; text: qsTr("Genre: %1").arg(trackInfo.metadata.genre || "") }
-                DetailText { visible: !!trackInfo.metadata.composer; text: qsTr("Composer: %1").arg(trackInfo.metadata.composer || "") }
-                DetailText { visible: !!trackInfo.metadata.albumArtist; text: qsTr("Album artist: %1").arg(trackInfo.metadata.albumArtist || "") }
-                DetailText { visible: !!trackInfo.metadata.trackNumber; text: qsTr("Track: %1").arg(trackInfo.metadata.trackNumber || "") }
-                DetailText { visible: !!trackInfo.metadata.disc; text: qsTr("Disc: %1").arg(trackInfo.metadata.disc || "") }
-                DetailText { visible: !!trackInfo.metadata.copyright; text: qsTr("Copyright: %1").arg(trackInfo.metadata.copyright || "") }
-                DetailText { visible: !!trackInfo.metadata.codec; text: qsTr("Codec: %1").arg(trackInfo.metadata.codec || "") }
-                DetailText { visible: trackInfo.metadata.bitRate > 0; text: qsTr("%1 kbps").arg(Math.round((trackInfo.metadata.bitRate || 0) / 1000)) }
-                DetailText { visible: !!trackInfo.metadata.origin; text: qsTr("Origin: %1").arg(trackInfo.metadata.origin || "") }
-                DetailText { visible: !!trackInfo.metadata.generation; text: qsTr("Generation: %1").arg(trackInfo.metadata.generation || "") }
-                Repeater {
-                    model: Object.keys(trackInfo.metadata.custom || {})
-                    delegate: DetailText {
-                        required property string modelData
-                        text: qsTr("%1: %2").arg(modelData).arg((trackInfo.metadata.custom || {})[modelData] || "")
+                function onTrackMetadataReady(url, data) {
+                    if (String(url) !== String(trackInfo.trackUrl)) return
+                    trackInfo.metadata = data
+                    trackInfo.loading = false
+                }
+                function onTrackArtworkReady(url, artwork) {
+                    if (String(url) === String(trackInfo.trackUrl)) trackInfo.artworkUrl = artwork
+                }
+            }
+            contentItem: ScrollView {
+                id: detailsScroll
+                contentWidth: availableWidth
+                ColumnLayout {
+                    width: detailsScroll.availableWidth
+                    Image {
+                        source: trackInfo.artworkUrl
+                        visible: status === Image.Ready
+                        Layout.preferredWidth: 144
+                        Layout.preferredHeight: 144
+                        Layout.alignment: Qt.AlignHCenter
+                        asynchronous: true
+                        cache: false
+                        fillMode: Image.PreserveAspectFit
                     }
+                    BusyIndicator { running: trackInfo.loading; visible: running; Layout.alignment: Qt.AlignHCenter }
+                    component DetailText: Label {
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        textFormat: Text.PlainText
+                    }
+                    DetailText { text: trackInfo.metadata.title || qsTr("No embedded title") }
+                    DetailText { text: qsTr("Artist: %1").arg(trackInfo.metadata.artist || qsTr("Unknown")) }
+                    DetailText { text: qsTr("Album: %1").arg(trackInfo.metadata.album || qsTr("Unknown")) }
+                    DetailText { text: qsTr("Duration: %1 s").arg(Math.round((trackInfo.metadata.duration || 0) / 1000)) }
+                    DetailText { visible: !!trackInfo.metadata.genre; text: qsTr("Genre: %1").arg(trackInfo.metadata.genre || "") }
+                    DetailText { visible: !!trackInfo.metadata.composer; text: qsTr("Composer: %1").arg(trackInfo.metadata.composer || "") }
+                    DetailText { visible: !!trackInfo.metadata.albumArtist; text: qsTr("Album artist: %1").arg(trackInfo.metadata.albumArtist || "") }
+                    DetailText { visible: !!trackInfo.metadata.trackNumber; text: qsTr("Track: %1").arg(trackInfo.metadata.trackNumber || "") }
+                    DetailText { visible: !!trackInfo.metadata.disc; text: qsTr("Disc: %1").arg(trackInfo.metadata.disc || "") }
+                    DetailText { visible: !!trackInfo.metadata.copyright; text: qsTr("Copyright: %1").arg(trackInfo.metadata.copyright || "") }
+                    DetailText { visible: !!trackInfo.metadata.codec; text: qsTr("Codec: %1").arg(trackInfo.metadata.codec || "") }
+                    DetailText { visible: trackInfo.metadata.bitRate > 0; text: qsTr("%1 kbps").arg(Math.round((trackInfo.metadata.bitRate || 0) / 1000)) }
+                    DetailText { visible: !!trackInfo.metadata.origin; text: qsTr("Origin: %1").arg(trackInfo.metadata.origin || "") }
+                    DetailText { visible: !!trackInfo.metadata.generation; text: qsTr("Generation: %1").arg(trackInfo.metadata.generation || "") }
+                    Repeater {
+                        model: Object.keys(trackInfo.metadata.custom || {})
+                        delegate: DetailText {
+                            required property string modelData
+                            text: qsTr("%1: %2").arg(modelData).arg((trackInfo.metadata.custom || {})[modelData] || "")
+                        }
+                    }
+                    DetailText { visible: !!trackInfo.metadata.lyrics; text: qsTr("Lyrics"); font.bold: true }
+                    DetailText {
+                        visible: !!text
+                        text: trackInfo.currentLyric
+                        font.bold: true
+                        color: Material.accent
+                        Accessible.name: qsTr("Current lyric: %1").arg(text)
+                    }
+                    DetailText { visible: !!text; text: trackInfo.metadata.lyrics || "" }
                 }
-                DetailText { visible: !!trackInfo.metadata.lyrics; text: qsTr("Lyrics"); font.bold: true }
-                DetailText {
-                    visible: !!text
-                    text: trackInfo.currentLyric
-                    font.bold: true
-                    color: Material.accent
-                    Accessible.name: qsTr("Current lyric: %1").arg(text)
-                }
-                DetailText { visible: !!text; text: trackInfo.metadata.lyrics || "" }
             }
         }
     }
@@ -657,18 +667,38 @@ Item {
         }
     }
 
-    ColorDialog {
-        id: themeColorDialog
-        title: qsTr("General theme color")
-        onAccepted: {
-            function hex(channel) { return Math.round(channel * 255).toString(16).padStart(2, "0") }
-            Constants.customAccent = "#" + hex(selectedColor.r) + hex(selectedColor.g) + hex(selectedColor.b)
+    function openThemeColorDialog() {
+        themeColorDialogLoader.active = true
+        if (themeColorDialogLoader.item) {
+            themeColorDialogLoader.item.selectedColor = Constants.chosenAccent
+            themeColorDialogLoader.item.open()
         }
     }
-    ColorDialog {
-        id: logoColorDialog
-        title: qsTr("Logo color")
-        onAccepted: preferences.customLogoColor = selectedColor.toString()
+    Loader {
+        id: themeColorDialogLoader
+        active: false
+        sourceComponent: ColorDialog {
+            title: qsTr("General theme color")
+            onAccepted: {
+                function hex(channel) { return Math.round(channel * 255).toString(16).padStart(2, "0") }
+                Constants.customAccent = "#" + hex(selectedColor.r) + hex(selectedColor.g) + hex(selectedColor.b)
+            }
+        }
+    }
+    function openLogoColorDialog() {
+        logoColorDialogLoader.active = true
+        if (logoColorDialogLoader.item) {
+            logoColorDialogLoader.item.selectedColor = shell.logoColor
+            logoColorDialogLoader.item.open()
+        }
+    }
+    Loader {
+        id: logoColorDialogLoader
+        active: false
+        sourceComponent: ColorDialog {
+            title: qsTr("Logo color")
+            onAccepted: preferences.customLogoColor = selectedColor.toString()
+        }
     }
 
     FileDialog {
@@ -691,107 +721,143 @@ Item {
             shell.switchSection(2)
         }
     }
-    FolderDialog {
-        id: watchedFolder
-        title: qsTr("Watch a local music folder")
-        onAccepted: shell.player.watchFolder(selectedFolder)
+    function openWatchedFolderDialog() {
+        watchedFolderLoader.active = true
+        if (watchedFolderLoader.item) watchedFolderLoader.item.open()
+    }
+    Loader {
+        id: watchedFolderLoader
+        active: false
+        sourceComponent: FolderDialog {
+            title: qsTr("Watch a local music folder")
+            onAccepted: shell.player.watchFolder(selectedFolder)
+        }
     }
     FolderDialog {
         id: openFolder
         onAccepted: shell.player.scanFolder(selectedFolder)
     }
-    ThemeDialog {
-        id: queueGroupsDialog
-        anchors.centerIn: parent
-        title: qsTr("Queue groups")
-        width: Math.min(parent.width - 24, 480)
-        standardButtons: Dialog.Close
-        contentItem: ListView {
-            implicitHeight: Math.min(360, Math.max(60, contentHeight))
-            clip: true
-            model: shell.player.queueGroups
-            ScrollBar.vertical: ScrollBar {}
-            delegate: ItemDelegate {
-                id: queueGroupItem
-                required property var modelData
-                required property int index
-                width: Math.max(0, ListView.view.width - 12)
-                implicitHeight: 100
-                padding: 8
-                background: Rectangle {
-                    radius: 8
-                    color: queueGroupItem.hovered ? Constants.surfaceHover : "transparent"
-                    border.width: queueGroupItem.visualFocus ? 2 : 0
-                    border.color: Constants.focusRing
-                }
-                contentItem: ColumnLayout {
-                    spacing: 3
-                    Label {
-                        Layout.fillWidth: true
-                        text: queueGroupItem.modelData.name
-                        font.weight: Font.DemiBold
-                        elide: Text.ElideRight
+    function openQueueGroups() {
+        queueGroupsLoader.active = true
+        if (queueGroupsLoader.item) queueGroupsLoader.item.open()
+    }
+    Loader {
+        id: queueGroupsLoader
+        active: false
+        sourceComponent: ThemeDialog {
+            anchors.centerIn: Overlay.overlay
+            title: qsTr("Queue groups")
+            width: Math.min(shell.width - 24, 480)
+            standardButtons: Dialog.Close
+            onClosed: Qt.callLater(function() { if (queueGroupsLoader.item && !queueGroupsLoader.item.visible) queueGroupsLoader.active = false })
+            contentItem: ListView {
+                implicitHeight: Math.min(360, Math.max(60, contentHeight))
+                clip: true
+                model: shell.player.queueGroups
+                ScrollBar.vertical: ScrollBar {}
+                delegate: ItemDelegate {
+                    id: queueGroupItem
+                    required property var modelData
+                    required property int index
+                    width: Math.max(0, ListView.view.width - 12)
+                    implicitHeight: 100
+                    padding: 8
+                    background: Rectangle {
+                        radius: 8
+                        color: queueGroupItem.hovered ? Constants.surfaceHover : "transparent"
+                        border.width: queueGroupItem.visualFocus ? 2 : 0
+                        border.color: Constants.focusRing
                     }
-                    Label {
-                        Layout.fillWidth: true
-                        color: Constants.textSecondary
-                        elide: Text.ElideRight
-                        text: queueGroupItem.modelData.linked ? qsTr("Live · %1 tracks").arg(queueGroupItem.modelData.count) : qsTr("%1 tracks").arg(queueGroupItem.modelData.count)
-                    }
-                    RowLayout {
-                        Layout.fillWidth: true
+                    contentItem: ColumnLayout {
                         spacing: 3
-                        Item { Layout.fillWidth: true; Layout.minimumWidth: 0 }
-                        ToolButton {
-                            Layout.preferredWidth: 32
-                            Layout.preferredHeight: 32
-                            padding: 0
-                            text: "↑"
-                            enabled: queueGroupItem.index > 0
-                            Accessible.name: qsTr("Move queue group up")
-                            onClicked: shell.player.moveQueueGroup(queueGroupItem.index, queueGroupItem.index - 1)
+                        Label {
+                            Layout.fillWidth: true
+                            text: queueGroupItem.modelData.name
+                            font.weight: Font.DemiBold
+                            elide: Text.ElideRight
                         }
-                        ToolButton {
-                            Layout.preferredWidth: 32
-                            Layout.preferredHeight: 32
-                            padding: 0
-                            text: "↓"
-                            enabled: queueGroupItem.index + 1 < shell.player.queueGroups.length
-                            Accessible.name: qsTr("Move queue group down")
-                            onClicked: shell.player.moveQueueGroup(queueGroupItem.index, queueGroupItem.index + 1)
+                        Label {
+                            Layout.fillWidth: true
+                            color: Constants.textSecondary
+                            elide: Text.ElideRight
+                            text: queueGroupItem.modelData.linked ? qsTr("Live · %1 tracks").arg(queueGroupItem.modelData.count) : qsTr("%1 tracks").arg(queueGroupItem.modelData.count)
                         }
-                        ToolButton {
-                            visible: queueGroupItem.modelData.linked
-                            Layout.preferredHeight: 32
-                            text: qsTr("Unlink")
-                            onClicked: shell.player.unlinkQueueGroup(queueGroupItem.index)
-                        }
-                        ToolButton {
-                            Layout.preferredHeight: 32
-                            text: qsTr("Remove")
-                            onClicked: shell.player.removeQueueGroup(queueGroupItem.index)
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 3
+                            Item { Layout.fillWidth: true; Layout.minimumWidth: 0 }
+                            ToolButton {
+                                Layout.preferredWidth: 32
+                                Layout.preferredHeight: 32
+                                padding: 0
+                                text: "↑"
+                                enabled: queueGroupItem.index > 0
+                                Accessible.name: qsTr("Move queue group up")
+                                onClicked: shell.player.moveQueueGroup(queueGroupItem.index, queueGroupItem.index - 1)
+                            }
+                            ToolButton {
+                                Layout.preferredWidth: 32
+                                Layout.preferredHeight: 32
+                                padding: 0
+                                text: "↓"
+                                enabled: queueGroupItem.index + 1 < shell.player.queueGroups.length
+                                Accessible.name: qsTr("Move queue group down")
+                                onClicked: shell.player.moveQueueGroup(queueGroupItem.index, queueGroupItem.index + 1)
+                            }
+                            ToolButton {
+                                visible: queueGroupItem.modelData.linked
+                                Layout.preferredHeight: 32
+                                text: qsTr("Unlink")
+                                onClicked: shell.player.unlinkQueueGroup(queueGroupItem.index)
+                            }
+                            ToolButton {
+                                Layout.preferredHeight: 32
+                                text: qsTr("Remove")
+                                onClicked: shell.player.removeQueueGroup(queueGroupItem.index)
+                            }
                         }
                     }
                 }
             }
         }
     }
-    FileDialog {
-        id: openResonanceHistory
-        title: qsTr("Select Resonance Studio history.json")
-        fileMode: FileDialog.OpenFile
-        nameFilters: [qsTr("JSON files (*.json)"), qsTr("All files (*)")]
-        onAccepted: shell.player.setResonanceHistory(selectedFile)
+    function openResonanceHistoryDialog() {
+        openResonanceHistoryLoader.active = true
+        if (openResonanceHistoryLoader.item) openResonanceHistoryLoader.item.open()
     }
-    FileDialog {
-        id: openManifest
-        nameFilters: [qsTr("Plugin manifest (*.json)")]
-        onAccepted: shell.plugins.loadManifest(selectedFile)
+    Loader {
+        id: openResonanceHistoryLoader
+        active: false
+        sourceComponent: FileDialog {
+            title: qsTr("Select Resonance Studio history.json")
+            fileMode: FileDialog.OpenFile
+            nameFilters: [qsTr("JSON files (*.json)"), qsTr("All files (*)")]
+            onAccepted: shell.player.setResonanceHistory(selectedFile)
+        }
     }
-    FileDialog {
-        id: openNative
-        nameFilters: [qsTr("Plugin library (*.so *.dll *.dylib)")]
-        onAccepted: shell.plugins.loadNative(selectedFile)
+    function openManifestDialog() {
+        openManifestLoader.active = true
+        if (openManifestLoader.item) openManifestLoader.item.open()
+    }
+    Loader {
+        id: openManifestLoader
+        active: false
+        sourceComponent: FileDialog {
+            nameFilters: [qsTr("Plugin manifest (*.json)")]
+            onAccepted: shell.plugins.loadManifest(selectedFile)
+        }
+    }
+    function openNativeDialog() {
+        openNativeLoader.active = true
+        if (openNativeLoader.item) openNativeLoader.item.open()
+    }
+    Loader {
+        id: openNativeLoader
+        active: false
+        sourceComponent: FileDialog {
+            nameFilters: [qsTr("Plugin library (*.so *.dll *.dylib)")]
+            onAccepted: shell.plugins.loadNative(selectedFile)
+        }
     }
     ThemeDialog {
         id: createPlaylistDialog
@@ -980,89 +1046,109 @@ Item {
         }
         contentItem: ThemeTextField { id: streamUrl; placeholderText: "https://"; Accessible.name: qsTr("Stream URL"); inputMethodHints: Qt.ImhUrlCharactersOnly }
     }
-    ThemeDialog {
-        id: catalogDialog
-        anchors.centerIn: parent
-        width: Math.min(parent.width - 24, 560)
-        height: Math.min(parent.height - 24, 610)
-        title: qsTr("Plugin catalog")
-        standardButtons: Dialog.Close
-        readonly property var catalog: shell.plugins.catalog
+    function openCatalogDialog() {
+        catalogLoader.active = true
+        if (catalogLoader.item) catalogLoader.item.open()
+    }
+    Loader {
+        id: catalogLoader
+        active: false
+        sourceComponent: ThemeDialog {
+            id: catalogDialog
+            anchors.centerIn: Overlay.overlay
+            width: Math.min(shell.width - 24, 560)
+            height: Math.min(shell.height - 24, 610)
+            title: qsTr("Plugin catalog")
+            standardButtons: Dialog.Close
+            readonly property var catalog: shell.plugins.catalog
+            onClosed: Qt.callLater(function() { if (catalogLoader.item && !catalogLoader.item.visible && !confirmInstall.visible) catalogLoader.active = false })
 
-        ColumnLayout {
-            anchors.fill: parent
-            ThemeTextField {
-                id: catalogUrl
-                Layout.fillWidth: true
-                placeholderText: qsTr("Catalog URL")
-            }
-            ScrollView {
-                Layout.fillWidth: true
-                Layout.preferredHeight: 90
-                TextArea { id: catalogKey; placeholderText: qsTr("Catalog public key (PEM)"); placeholderTextColor: Constants.textPlaceholder; wrapMode: TextEdit.Wrap }
-            }
-            ThemeButton {
-                text: qsTr("Refresh")
-                enabled: !!catalogDialog.catalog && !catalogDialog.catalog.busy
-                onClicked: catalogDialog.catalog.refresh(catalogUrl.text, catalogKey.text)
-            }
-            ThemeTextField { id: catalogSearch; Layout.fillWidth: true; placeholderText: qsTr("Find a plugin") }
-            Label {
-                Layout.fillWidth: true
-                wrapMode: Text.WordWrap
-                text: catalogDialog.catalog ? catalogDialog.catalog.status : ""
-            }
-            ListView {
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                clip: true
-                model: catalogDialog.catalog ? catalogDialog.catalog.releases : []
-                delegate: ItemDelegate {
-                    required property var modelData
-                    required property int index
-                    width: ListView.view.width
-                    visible: (modelData.name + " " + modelData.description).toLowerCase().includes(catalogSearch.text.toLowerCase())
-                    height: visible ? implicitHeight : 0
-                    text: modelData.name + " · " + (modelData.state === "published" ? qsTr("Install") : qsTr("Withdrawn"))
-                    enabled: catalogDialog.catalog && !catalogDialog.catalog.busy && modelData.state === "published"
-                    onClicked: {
-                        confirmInstall.releaseIndex = index
-                        confirmInstall.open()
+            ColumnLayout {
+                anchors.fill: parent
+                ThemeTextField {
+                    id: catalogUrl
+                    Layout.fillWidth: true
+                    placeholderText: qsTr("Catalog URL")
+                }
+                ScrollView {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 90
+                    TextArea { id: catalogKey; placeholderText: qsTr("Catalog public key (PEM)"); placeholderTextColor: Constants.textPlaceholder; wrapMode: TextEdit.Wrap }
+                }
+                ThemeButton {
+                    text: qsTr("Refresh")
+                    enabled: !!catalogDialog.catalog && !catalogDialog.catalog.busy
+                    onClicked: catalogDialog.catalog.refresh(catalogUrl.text, catalogKey.text)
+                }
+                ThemeTextField { id: catalogSearch; Layout.fillWidth: true; placeholderText: qsTr("Find a plugin") }
+                Label {
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    text: catalogDialog.catalog ? catalogDialog.catalog.status : ""
+                }
+                ListView {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
+                    model: catalogDialog.catalog ? catalogDialog.catalog.releases : []
+                    delegate: ItemDelegate {
+                        required property var modelData
+                        required property int index
+                        width: ListView.view.width
+                        visible: (modelData.name + " " + modelData.description).toLowerCase().includes(catalogSearch.text.toLowerCase())
+                        height: visible ? implicitHeight : 0
+                        text: modelData.name + " · " + (modelData.state === "published" ? qsTr("Install") : qsTr("Withdrawn"))
+                        enabled: catalogDialog.catalog && !catalogDialog.catalog.busy && modelData.state === "published"
+                        onClicked: {
+                            confirmInstall.releaseIndex = index
+                            confirmInstall.open()
+                        }
                     }
                 }
             }
+
+            ThemeDialog {
+                id: confirmInstall
+                property int releaseIndex: -1
+                anchors.centerIn: Overlay.overlay
+                width: Math.min(shell.width - 24, 420)
+                title: qsTr("Install plugin?")
+                implicitHeight: 214
+                standardButtons: Dialog.Ok | Dialog.Cancel
+                contentItem: Label {
+                    verticalAlignment: Text.AlignVCenter
+                    wrapMode: Text.WordWrap
+                    text: qsTr("This package can run code with your account's permissions. Install it if you trust the publisher.")
+                }
+                onAccepted: catalogDialog.catalog.install(releaseIndex)
+            }
         }
     }
 
-    ThemeDialog {
-        id: extensionDialog
-        anchors.centerIn: parent
-        width: Math.min(parent.width - 24, 720)
-        height: Math.min(parent.height - 24, 580)
-        standardButtons: Dialog.Close
-        function showExtension(contribution) {
-            title = contribution.name
-            extensionView.setSource(contribution.entry, { player: shell.player, plugins: shell.plugins })
-            open()
-        }
-        onClosed: extensionView.source = ""
-        Loader { id: extensionView; anchors.fill: parent }
+    function openExtension(contribution) {
+        extensionLoader.active = true
+        if (extensionLoader.item) extensionLoader.item.showExtension(contribution)
     }
-
-    ThemeDialog {
-        id: confirmInstall
-        property int releaseIndex: -1
-        anchors.centerIn: parent
-        width: Math.min(parent.width - 24, 420)
-        title: qsTr("Install plugin?")
-        implicitHeight: 214
-        standardButtons: Dialog.Ok | Dialog.Cancel
-        contentItem: Label {
-            verticalAlignment: Text.AlignVCenter
-            wrapMode: Text.WordWrap
-            text: qsTr("This package can run code with your account's permissions. Install it if you trust the publisher.")
+    Loader {
+        id: extensionLoader
+        active: false
+        sourceComponent: ThemeDialog {
+            id: extensionDialog
+            anchors.centerIn: Overlay.overlay
+            width: Math.min(shell.width - 24, 720)
+            height: Math.min(shell.height - 24, 580)
+            standardButtons: Dialog.Close
+            function showExtension(contribution) {
+                title = contribution.name
+                extensionView.setSource(contribution.entry, { player: shell.player, plugins: shell.plugins })
+                open()
+            }
+            onClosed: {
+                extensionView.source = ""
+                Qt.callLater(function() { if (extensionLoader.item && !extensionLoader.item.visible) extensionLoader.active = false })
+            }
+            Loader { id: extensionView; anchors.fill: parent }
         }
-        onAccepted: catalogDialog.catalog.install(releaseIndex)
     }
 
     Shortcut {
@@ -1119,7 +1205,7 @@ Item {
                 KeyNavigation.right: addMusic
                 text: qsTr("Mini player")
                 visible: !shell.compact && !Constants.preferTouch
-                onClicked: mini.show()
+                onClicked: shell.openMiniPlayer()
             }
             AccentButton {
                 id: addMusic
@@ -1147,7 +1233,7 @@ Item {
                         Accessible.description: shell.player.watchRoot
                         onTriggered: {
                             if (shell.player.watchRoot) shell.player.watchFolder("")
-                            else watchedFolder.open()
+                            else shell.openWatchedFolderDialog()
                         }
                     }
                     ThemeMenuItem { text: qsTr("Scan a folder…"); enabled: !shell.player.libraryBusy; icon.source: shell.artwork("folder-open"); onTriggered: openFolder.open() }
@@ -1424,6 +1510,7 @@ Item {
                                     readonly property bool selected: visualStack.stageActive && !preferences.lowPowerMode && shell.visualEffect.key === modelData.key
                                     readonly property bool builtin: modelData.key.indexOf("builtin:") === 0
                                     objectName: "visualLayer:" + modelData.key
+                                    asynchronous: Constants.mobileVisualBudget
                                     anchors.fill: parent
                                     z: selected ? 1 : 0
                                     opacity: selected ? 1 : 0
@@ -1552,7 +1639,7 @@ Item {
                             enabled: shell.player.queueGroups.length > 0
                             icon.source: shell.artwork("playlist")
                             Accessible.name: qsTr("Manage queue groups")
-                            onClicked: queueGroupsDialog.open()
+                            onClicked: shell.openQueueGroups()
                         }
                         Button {
                             visible: shell.showingQueue
@@ -1627,7 +1714,7 @@ Item {
                                 id: resonanceMenu
                                 x: resonanceAction.width - width
                                 y: resonanceAction.height
-                                ThemeMenuItem { text: qsTr("Select Studio history…"); icon.source: shell.artwork("file-text"); onTriggered: openResonanceHistory.open() }
+                                ThemeMenuItem { text: qsTr("Select Studio history…"); icon.source: shell.artwork("file-text"); onTriggered: shell.openResonanceHistoryDialog() }
                                 ThemeMenuItem { text: qsTr("Refresh Studio history"); icon.source: shell.artwork("refresh"); onTriggered: shell.player.refreshResonanceHistory() }
                                 ThemeMenuItem { text: qsTr("Use automatic discovery"); icon.source: shell.artwork("discover"); onTriggered: shell.player.setResonanceHistory("") }
                             }
@@ -1686,7 +1773,7 @@ Item {
                                     [{url: libraryTrackMenu.trackUrl, title: libraryTrackMenu.trackTitle}]))
                             }
                             ThemeMenuItem { text: qsTr("Add to queue"); icon.source: shell.artwork("plus"); onTriggered: shell.enqueueFromLibrary(libraryTrackMenu.trackUrl) }
-                            ThemeMenuItem { text: qsTr("Track information…"); icon.source: shell.artwork("info"); onTriggered: trackInfo.inspect(libraryTrackMenu.trackUrl) }
+                            ThemeMenuItem { text: qsTr("Track information…"); icon.source: shell.artwork("info"); onTriggered: shell.inspectTrack(libraryTrackMenu.trackUrl) }
                             ThemeMenuItem {
                                 text: qsTr("Add to playlist…")
                                 icon.source: shell.artwork("playlist-add")
@@ -2993,17 +3080,20 @@ Item {
                                         id: transitionPreview
                                         anchors.fill: parent
                                         anchors.margins: 12
-                                        onWidthChanged: requestPaint()
-                                        onHeightChanged: requestPaint()
+                                        readonly property bool active: shell.settingsOpen && settingsPanel.category === 0 && shell.player.transitionMode > 0
+                                        onActiveChanged: if (active) requestPaint()
+                                        onWidthChanged: if (active) requestPaint()
+                                        onHeightChanged: if (active) requestPaint()
                                         Connections {
                                             target: shell.player
-                                            function onTransitionSettingsChanged() { transitionPreview.requestPaint() }
+                                            function onTransitionSettingsChanged() { if (transitionPreview.active) transitionPreview.requestPaint() }
                                         }
                                         Connections {
                                             target: Constants
-                                            function onPaletteRevisionChanged() { transitionPreview.requestPaint() }
+                                            function onPaletteRevisionChanged() { if (transitionPreview.active) transitionPreview.requestPaint() }
                                         }
                                         onPaint: {
+                                            if (!active) return
                                             const ctx=getContext("2d")
                                             ctx.reset()
                                             ctx.clearRect(0,0,width,height)
@@ -3205,7 +3295,7 @@ Item {
                                     ThemeButton {
                                         Layout.fillWidth: true
                                         text: qsTr("Custom color…")
-                                        onClicked: { themeColorDialog.selectedColor = Constants.chosenAccent; themeColorDialog.open() }
+                                        onClicked: shell.openThemeColorDialog()
                                     }
                                     ThemeButton {
                                         text: qsTr("Reset")
@@ -3225,10 +3315,7 @@ Item {
                                     }
                                     ThemeButton {
                                         text: qsTr("Logo color…")
-                                        onClicked: {
-                                            logoColorDialog.selectedColor = shell.logoColor
-                                            logoColorDialog.open()
-                                        }
+                                        onClicked: shell.openLogoColorDialog()
                                     }
                                     ThemeButton {
                                         text: qsTr("Use theme color")
@@ -3343,14 +3430,14 @@ Item {
                                     model: shell.plugins.items.filter(function(item) {
                                         return item.kind === "page" || item.kind === "source" || item.kind === "settings"
                                     })
-                                    onActivated: extensionDialog.showExtension(model[currentIndex])
+                                    onActivated: shell.openExtension(model[currentIndex])
                                 }
-                                ThemeButton { text: qsTr("Browse catalog"); visible: !!shell.plugins.catalog; onClicked: catalogDialog.open() }
-                                ThemeButton { text: qsTr("Load QML manifest"); onClicked: openManifest.open() }
+                                ThemeButton { text: qsTr("Browse catalog"); visible: !!shell.plugins.catalog; onClicked: shell.openCatalogDialog() }
+                                ThemeButton { text: qsTr("Load QML manifest"); onClicked: shell.openManifestDialog() }
                                 ThemeButton {
                                     text: qsTr("Load native plugin")
                                     visible: Qt.platform.os !== "android" && Qt.platform.os !== "ios"
-                                    onClicked: openNative.open()
+                                    onClicked: shell.openNativeDialog()
                                 }
                                 Label {
                                     visible: text.length > 0
@@ -3651,48 +3738,60 @@ Item {
         }
     }
 
-    ApplicationWindow {
-        id: mini
-        visible: false
-        width: 330
-        height: 116
-        title: qsTr("YoungLion mini player")
-        flags: Qt.Tool
-        Material.theme: Constants.isDark ? Material.Dark : Material.Light
-        Material.accent: Constants.accent
-        Material.foreground: Constants.textPrimary
-        Material.background: Constants.background
-        color: Constants.background
-        palette.window: Constants.background
-        palette.base: Constants.surface
-        palette.button: Constants.controlSurface
-        palette.buttonText: Constants.textPrimary
-        palette.text: Constants.textPrimary
-        palette.highlight: Constants.accent
-        palette.highlightedText: Constants.textOnPrimary
-        ColumnLayout {
-            anchors.fill: parent
-            anchors.margins: 10
-            Label { text: shell.player.title || qsTr("No track selected"); Layout.fillWidth: true; elide: Text.ElideRight }
-            RowLayout {
-                Layout.alignment: Qt.AlignHCenter
-                ArtworkButton {
-                    icon.source: shell.artwork("skip-back")
-                    Accessible.name: qsTr("Previous track")
-                    enabled: shell.player.canGoPrevious
-                    onClicked: shell.player.previous()
-                }
-                AccentButton {
-                    text: shell.player.playRequested ? qsTr("Pause") : qsTr("Play")
-                    icon.source: shell.accentArtwork(shell.player.playRequested ? "pause" : "play")
-                    enabled: shell.player.index >= 0
-                    onClicked: shell.player.toggle()
-                }
-                ArtworkButton {
-                    icon.source: shell.artwork("skip-forward")
-                    Accessible.name: qsTr("Next track")
-                    enabled: shell.player.canGoNext
-                    onClicked: shell.player.next()
+    function openMiniPlayer() {
+        miniLoader.active = true
+        if (miniLoader.item) {
+            miniLoader.item.show()
+            miniLoader.item.raise()
+            miniLoader.item.requestActivate()
+        }
+    }
+    Loader {
+        id: miniLoader
+        active: false
+        sourceComponent: ApplicationWindow {
+            id: mini
+            visible: false
+            width: 330
+            height: 116
+            title: qsTr("YoungLion mini player")
+            flags: Qt.Tool
+            Material.theme: Constants.isDark ? Material.Dark : Material.Light
+            Material.accent: Constants.accent
+            Material.foreground: Constants.textPrimary
+            Material.background: Constants.background
+            color: Constants.background
+            palette.window: Constants.background
+            palette.base: Constants.surface
+            palette.button: Constants.controlSurface
+            palette.buttonText: Constants.textPrimary
+            palette.text: Constants.textPrimary
+            palette.highlight: Constants.accent
+            palette.highlightedText: Constants.textOnPrimary
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: 10
+                Label { text: shell.player.title || qsTr("No track selected"); Layout.fillWidth: true; elide: Text.ElideRight }
+                RowLayout {
+                    Layout.alignment: Qt.AlignHCenter
+                    ArtworkButton {
+                        icon.source: shell.artwork("skip-back")
+                        Accessible.name: qsTr("Previous track")
+                        enabled: shell.player.canGoPrevious
+                        onClicked: shell.player.previous()
+                    }
+                    AccentButton {
+                        text: shell.player.playRequested ? qsTr("Pause") : qsTr("Play")
+                        icon.source: shell.accentArtwork(shell.player.playRequested ? "pause" : "play")
+                        enabled: shell.player.index >= 0
+                        onClicked: shell.player.toggle()
+                    }
+                    ArtworkButton {
+                        icon.source: shell.artwork("skip-forward")
+                        Accessible.name: qsTr("Next track")
+                        enabled: shell.player.canGoNext
+                        onClicked: shell.player.next()
+                    }
                 }
             }
         }
