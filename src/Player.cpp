@@ -1732,16 +1732,16 @@ void Player::restoreQueueGroups(int storedCount)
     appendQueueGroup({}, int(m_queue.size()));
 }
 
-void Player::syncQueuedPlaylist(const QString &name)
+void Player::syncQueuedPlaylist(const QString &name, PlaylistEdit edit)
 {
     if (name.isEmpty()) return;
     bool linked = false;
     for (const auto &group : m_queueGroups)
         if (group.playlist == name) { linked = true; break; }
-    if (linked) rebuildQueueGroups(name);
+    if (linked) rebuildQueueGroups(name, -1, edit);
 }
 
-void Player::rebuildQueueGroups(const QString &playlist, int removedGroup)
+void Player::rebuildQueueGroups(const QString &playlist, int removedGroup, PlaylistEdit edit)
 {
     const bool sourceExists = removedGroup >= 0 || isSmartPlaylist(playlist) || m_playlistStore.contains(playlist);
     const auto replacement = removedGroup < 0 && sourceExists ? readPlaylist(playlist) : QList<QUrl>();
@@ -1750,41 +1750,28 @@ void Player::rebuildQueueGroups(const QString &playlist, int removedGroup)
     QList<quint64> ids;
     QList<QueueGroup> groups;
     groups.reserve(m_queueGroups.size());
-    int oldStart = 0, newIndex = -1, fallback = -1;
-    bool changed = false, retainedCurrent = false;
+    int oldStart = 0, fallback = -1;
+    bool changed = false;
     for (int i = 0; i < m_queueGroups.size(); ++i) {
         const auto &group = m_queueGroups.at(i);
         const bool target = removedGroup >= 0 ? i == removedGroup : group.playlist == playlist;
         const bool drop = target && (removedGroup >= 0 || !sourceExists);
         const auto previous = m_queue.mid(oldStart, group.count);
         const auto tracks = target ? (drop ? QList<QUrl>() : replacement) : previous;
-        const int newStart = int(next.size());
         if (target && (drop || tracks != previous)) changed = true;
-        if (m_index >= oldStart && m_index < oldStart + group.count) {
-            const int offset = m_index - oldStart;
-            if (!target) {
-                newIndex = newStart + offset;
-                retainedCurrent = true;
-            } else {
-                const auto current = previous.at(offset);
-                int occurrence = 0;
-                for (int j = 0; j < offset; ++j)
-                    if (previous.at(j) == current) ++occurrence;
-                for (int j = 0; j < tracks.size(); ++j) {
-                    if (tracks.at(j) == current && occurrence-- == 0) {
-                        newIndex = newStart + j;
-                        retainedCurrent = true;
-                        break;
-                    }
-                }
-                fallback = newStart + qMin(offset, qMax(0,int(tracks.size())-1));
-            }
-        }
+        if (target && m_index >= oldStart && m_index < oldStart + group.count)
+            fallback = int(next.size()) + qMin(m_index - oldStart, qMax(0, int(tracks.size()) - 1));
         if (!drop) groups.append(QueueGroup{group.playlist,int(tracks.size())});
-        // Match duplicate occurrences within their own linked group.
         if (!target) {
             ids.append(m_ids.mid(oldStart, group.count));
+        } else if (!drop && edit.from >= 0 && edit.from < group.count && edit.to < group.count &&
+                   tracks.size() == group.count - (edit.to < 0 ? 1 : 0)) {
+            auto groupIds = m_ids.mid(oldStart, group.count);
+            if (edit.to < 0) groupIds.removeAt(edit.from);
+            else groupIds.move(edit.from, edit.to);
+            ids.append(groupIds);
         } else if (!drop) {
+            // Whole snapshots have no row edit. Match occurrences within this group.
             QHash<QUrl, QList<quint64>> occurrences;
             for (int j = 0; j < group.count; ++j)
                 occurrences[previous[j]].append(m_ids[oldStart + j]);
@@ -1796,7 +1783,8 @@ void Player::rebuildQueueGroups(const QString &playlist, int removedGroup)
         next.append(tracks);
         oldStart += group.count;
     }
-    if (!changed) return;
+    if (!changed && ids == m_ids) return;
+    const int newIndex = int(ids.indexOf(entryId()));
     // Pending crossfade indices refer to the old flattened queue. Cancel only
     // when the queue actually changes; the active decoder/position is retained
     // if its exact occurrence still exists.
@@ -1805,7 +1793,7 @@ void Player::rebuildQueueGroups(const QString &playlist, int removedGroup)
     m_queueGroups = std::move(groups);
     if (m_shuffle) m_order.reconcile(m_ids, ids);
     m_ids = std::move(ids);
-    if (retainedCurrent) {
+    if (newIndex >= 0) {
         m_index = newIndex;
         m_autoAttempted = false;
         emit stateChanged();
@@ -1997,10 +1985,10 @@ bool Player::playlistError(const QString &message)
     return false;
 }
 
-bool Player::playlistEdited(const QString &name)
+bool Player::playlistEdited(const QString &name, PlaylistEdit edit)
 {
     m_error.clear();
-    syncQueuedPlaylist(name);
+    syncQueuedPlaylist(name, edit);
     notifyPlaylistsChanged();
     emit libraryChanged(); // Retain compatibility with existing extensions.
     emit stateChanged();
@@ -2082,7 +2070,7 @@ bool Player::removePlaylistTrack(const QString &name, int index)
     if (isSmartPlaylist(name)) return playlistError(tr("This automatic playlist is read-only."));
     if (!m_playlistStore.removeTrack(name, index))
         return playlistError(tr("Select an existing track."));
-    return playlistEdited(name);
+    return playlistEdited(name, {index, -1});
 }
 
 bool Player::movePlaylistTrack(const QString &name, int from, int to)
@@ -2090,7 +2078,7 @@ bool Player::movePlaylistTrack(const QString &name, int from, int to)
     if (isSmartPlaylist(name)) return playlistError(tr("This automatic playlist is read-only."));
     if (!m_playlistStore.moveTrack(name, from, to))
         return playlistError(tr("Select a valid track position."));
-    return playlistEdited(name);
+    return playlistEdited(name, {from, to});
 }
 
 void Player::replaceQueue(const QList<QUrl> &tracks, int index, bool startPlaying, const QString &playlist)

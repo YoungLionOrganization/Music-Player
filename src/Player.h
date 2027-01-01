@@ -373,13 +373,15 @@ private:
     void startLibraryImport(std::function<QList<QUrl>(LibraryImportControl *)> collect, const QString &source = QStringLiteral("manual"));
     bool storeLibraryTracks(const QList<QUrl> &tracks);
     bool playlistError(const QString &message);
-    bool playlistEdited(const QString &name);
+    // A committed row edit identifies duplicates that a URL snapshot cannot.
+    struct PlaylistEdit { int from; int to; }; // Negative destination removes the row.
+    bool playlistEdited(const QString &name, PlaylistEdit edit = {-1, -1});
     void appendQueueGroup(const QString &playlist, int count);
     int queueGroupIndex(int row) const;
     void refreshQueueModel();
     void restoreQueueGroups(int storedCount);
-    void syncQueuedPlaylist(const QString &name);
-    void rebuildQueueGroups(const QString &playlist, int removedGroup = -1);
+    void syncQueuedPlaylist(const QString &name, PlaylistEdit edit = {-1, -1});
+    void rebuildQueueGroups(const QString &playlist, int removedGroup, PlaylistEdit edit = {-1, -1});
     int resonancePlaylistCount() const;
     QVariantList resonancePlaylistRows(int first = 0, int limit = -1) const;
     bool storePlaylist(const QString &name, const QList<QUrl> &tracks, bool overwrite, bool allowEmpty = false);

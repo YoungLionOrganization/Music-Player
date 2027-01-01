@@ -1272,6 +1272,56 @@ static bool lockedTransport(const QUrl &later)
     return ok;
 }
 
+static bool queueIdentity(const QTemporaryDir &data)
+{
+    const auto tone = QUrl::fromLocalFile(data.filePath("identity.wav"));
+    if (!writeWave(tone.toLocalFile(), 5)) return false;
+    Player player;
+    player.clearQueue();
+    player.setVisualizationActive(true);
+    const QString name = "Duplicates";
+    if (!player.createPlaylist(name) || !player.addToPlaylist(name, {tone, tone}) ||
+        !player.appendPlaylist(name) || !player.appendPlaylist(name)) return false;
+    QList<quint64> ids;
+    for (int i = 0; i < 4; ++i) {
+        player.playAt(i);
+        const auto id = player.entryId();
+        if (!check(id && !ids.contains(id), "Repeated group reused an occurrence")) return false;
+        ids.append(id);
+    }
+    if (!check(waitFor([&] { return player.position() > 150 && player.scopeRms() > 0; }),
+               "Active duplicate never decoded")) return false;
+    const auto generation = player.entryGeneration();
+    const auto position = player.position();
+    const auto retained = [&](int row) {
+        return player.index() == row && player.entryId() == ids[3] && player.entryGeneration() == generation;
+    };
+
+    // Both groups still contain the same URLs in the same order.
+    bool ok = player.movePlaylistTrack(name, 0, 1);
+    qInfo() << "identity moved" << ids << player.index() << player.entryId();
+    ok &= check(retained(2), "Linked move ignored duplicate identity");
+    ok &= check(player.movePlaylistTrack(name, 1, 0) && retained(3), "Reverse move lost selection");
+    ok &= check(player.removePlaylistTrack(name, 0) && retained(1),
+                "Removing an earlier duplicate retired the active identity");
+    qInfo() << "identity after removal" << player.index() << player.entryId() << player.entryGeneration();
+    if (!ok) return false;
+    if (!check(player.playRequested() && waitFor([&] {
+            return player.position() > position && player.scopeRms() > 0;
+        }) && retained(1), "Linked edit interrupted playback")) return false;
+    player.pause();
+    const auto paused = player.position();
+    if (!check(!player.removePlaylistTrack(name, 2) && !player.movePlaylistTrack(name, 0, 1) &&
+               retained(1) && player.queueSize() == 2, "Rejected edit changed identity")) return false;
+    if (!check(player.addToPlaylist(name, {tone}) && retained(2) && player.paused() &&
+               player.position() == paused, "Appending duplicates changed the paused entry")) return false;
+    if (!check(player.removePlaylistTrack(name, 0) && player.index() == 1 && player.paused() &&
+               !ids.contains(player.entryId()) && player.entryGeneration() != generation,
+               "Removal kept a deleted occurrence alive")) return false;
+    player.seekEntry(generation, 2500);
+    return check(player.position() < 100, "A stale seek reached a replacement duplicate");
+}
+
 static bool shuffleHistory(const QTemporaryDir &data)
 {
     QList<quint64> ids;
@@ -1674,6 +1724,7 @@ int main(int argc, char **argv)
     if (app.arguments().contains("--watch")) return watchedLibrary(data) ? 0 : 1;
     if (app.arguments().contains("--folder-link")) return folderLinkPlaylists(data) ? 0 : 1;
     if (app.arguments().contains("--locked")) return lockedTransport(later) ? 0 : 1;
+    if (app.arguments().contains("--queue-identity")) return queueIdentity(data) ? 0 : 1;
     if (app.arguments().contains("--shuffle-history")) return shuffleHistory(data) ? 0 : 1;
     if (app.arguments().contains("--shuffle")) return shuffleQueue(data, restored) ? 0 : 1;
     if (app.arguments().contains("--stream-recovery")) return streamRecovery(restored) ? 0 : 1;
