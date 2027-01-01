@@ -325,6 +325,14 @@ Repeat #89 with physical device output capture. Compare rapid navigation, seek, 
 
 **Contract / acceptance:** Persist duration/mode/auto/manual separately, handle short tracks and streams, stop inactive deck, no silent change to musical output.
 
+#### 4.6.1 Recheck automatic transitions after queue edits
+
+For [#91](https://github.com/YoungLionOrganization/Music-Player/issues/91), compare local append, move and removal before and inside the automatic window in Fade, Crossfade and Mix. Preserve a surviving active occurrence and its decoder position. Prepare the eligible successor while at least 250 ms of playback time remain. A failed attempt belongs to a queue occurrence, even when URLs repeat. Unrelated edits must not retry that failure. Replacing the successor can start a new attempt. Advance once, switch directly below the threshold and respect explicit transport decisions.
+
+#### 4.6.2 Qualify independent transition preferences and fallback
+
+Verify separate mode, duration, automatic and manual preferences across restarts and changes during playback. Cover short recordings, streams, inactive deck shutdown and direct fallback. Keep the physical Android provider checks in [#77](https://github.com/YoungLionOrganization/Music-Player/issues/77) separate from desktop results.
+
 ### 4.7 Validate volume and device recovery
 
 **Contract / acceptance:** Master gain applies to both decks, mute/volume persist, route loss yields safe paused/recovered state; user-selected output and system-follow behavior documented.

@@ -53,6 +53,13 @@ appears twice, moving the second copy in the saved playlist moves that copy
 in every linked group. Removing the first copy keeps the second playing
 from its current position. Unlink a group to edit its copy independently.
 
+With automatic transitions enabled, the player checks the next track again
+after you add, move or remove queue entries. An eligible replacement can
+still blend in if at least 250 ms of playback time remain in the transition
+window. With less time left, playback switches directly at the end. If
+preloading fails, editing an unrelated row leaves that attempt alone.
+A different copy of the same file has its own turn.
+
 An empty linked group receives tracks when you add them to the saved
 playlist. Unlinking an empty group removes it from the queue. If you linked
 the same playlist twice, the other group still receives updates.
