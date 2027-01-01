@@ -53,8 +53,13 @@ appears twice, moving the second copy in the saved playlist moves that copy
 in every linked group. Removing the first copy keeps the second playing
 from its current position. Unlink a group to edit its copy independently.
 
-Empty linked playlists remain subscribed until their group is removed or
-the queue cleared.
+An empty linked group receives tracks when you add them to the saved
+playlist. Unlinking an empty group removes it from the queue. If you linked
+the same playlist twice, the other group still receives updates.
+
+If the queue changes while a track menu is open, the menu closes. Open it
+again on the track you want to move or remove.
+
 Group links are persisted alongside the queue. Legacy flat snapshots become
 individual tracks. Rename preserves links; deleting a playlist removes its
 linked groups, not its source audio. The queue group manager can remove a

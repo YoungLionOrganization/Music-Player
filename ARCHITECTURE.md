@@ -343,7 +343,7 @@ The C++ session gives each occurrence a monotonic ID. ShuffleOrder previews with
 
 ### 5.4 Qualify grouped queue operations
 
-**Contract / acceptance:** Move/remove/unlink groups and tracks, stable current item and group linkage, no partial invalid mutation; preserve linked playlist semantics.
+**Contract / acceptance:** Move/remove/unlink groups and tracks, stable current item and group linkage, no partial invalid mutation; preserve linked playlist semantics. QueueTrackModel publishes group boundaries with the corresponding rows. The bundled shell clears the selected menu row when the queue changes. Removing a later track refreshes navigation even if the current index stays the same.
 
 ### 5.5 Validate clear queue contract
 

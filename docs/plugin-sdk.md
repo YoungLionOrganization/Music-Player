@@ -30,6 +30,8 @@ For local MP3 files, duration can be zero while the host checks the selected tra
 
 Queue rows are positions. The host assigns each copy of a URL its own session ID, including copies in separate [linked groups](playlists.md). A move can change `player.index` while `entryGeneration` stays the same. Read the current row again after a queue change. Loading a replacement queue or restoring the session assigns fresh IDs. For a full playlist refresh without a matching row edit, the host pairs equal URLs in occurrence order within each group.
 
+Use the `queueGroup` role of `player.queueModel` for section labels. Its numeric prefix indexes `player.queueGroups`, which includes empty links. Group membership is available when the model announces inserted or changed rows. Discard cached menu indices on `queueChanged`. Check `canMoveQueueTrack(from, to)` or `canRemoveQueueTrack(row)` before offering individual edits. Moves stay within one manual group. To edit a linked copy independently, call `unlinkQueueGroup(group)`.
+
 In `player.queueModel`, `trackData.playbackFailed` marks a local file or content entry after an active decoder error and any provider fallback. The marker follows that occurrence through queue edits. It clears on decoded audio or playback progress, removal or session replacement. Offer `player.playAt(index)` for an explicit retry. Repeat modes stop on the failed entry. Network recovery is separate.
 
 ### Shuffle controls
