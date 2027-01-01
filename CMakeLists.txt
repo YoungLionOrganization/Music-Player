@@ -155,9 +155,10 @@ if(BUILD_TESTING AND NOT ANDROID AND NOT IOS)
     add_test(NAME player-deadline COMMAND PlayerQueueTest --deadline)
     add_test(NAME stream-recovery COMMAND PlayerQueueTest --stream-recovery)
     add_test(NAME playback-speed COMMAND PlayerQueueTest --speed)
+    add_test(NAME queue-groups COMMAND PlayerQueueTest --queue-groups)
     add_test(NAME queue-identity COMMAND PlayerQueueTest --queue-identity)
     add_test(NAME shuffle-history COMMAND PlayerQueueTest --shuffle-history)
-    set_tests_properties(player-deadline stream-recovery playback-speed queue-identity shuffle-history PROPERTIES TIMEOUT 40
+    set_tests_properties(player-deadline stream-recovery playback-speed queue-groups queue-identity shuffle-history PROPERTIES TIMEOUT 40
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_FORCE_STDERR_LOGGING=1;QT_MEDIA_BACKEND=ffmpeg;no_proxy=127.0.0.1")
     add_test(NAME player-shuffle COMMAND PlayerQueueTest --shuffle)
     add_test(NAME player-locked COMMAND PlayerQueueTest --locked)

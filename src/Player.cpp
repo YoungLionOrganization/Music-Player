@@ -1701,8 +1701,7 @@ void Player::refreshQueueModel()
         keys.append(QString::number(i) + "|" + (group.playlist.isEmpty() ? tr("Individual tracks") : group.playlist));
         ends.append(end);
     }
-    m_queueModel.setUrls(m_queue, m_ids);
-    m_queueModel.setGroups(keys, ends);
+    m_queueModel.setUrls(m_queue, m_ids, keys, ends);
 }
 
 void Player::restoreQueueGroups(int storedCount)
@@ -3437,8 +3436,8 @@ void Player::remove(int index)
     if (--m_queueGroups[group].count == 0) m_queueGroups.removeAt(group);
     if (index == m_index) {
         selectAfterRemoval(index);
-    } else if (index < m_index) {
-        --m_index;
+    } else {
+        if (index < m_index) --m_index;
         emit stateChanged();
     }
     emit queueChanged();

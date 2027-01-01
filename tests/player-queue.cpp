@@ -1272,6 +1272,95 @@ static bool lockedTransport(const QUrl &later)
     return ok;
 }
 
+static bool queueGroups(const QTemporaryDir &data)
+{
+    const auto a = QUrl::fromLocalFile(data.filePath("a.wav"));
+    const auto b = QUrl::fromLocalFile(data.filePath("b.wav"));
+    if (!writeWave(a.toLocalFile(), 5) || !writeWave(b.toLocalFile(), 2)) return false;
+    Player player;
+    player.clearQueue();
+    player.setVisualizationActive(true);
+    auto *model = player.queueModel();
+    bool coherent = true;
+    int changes = 0;
+    QObject observer;
+    const auto inspect = [&] {
+        int row = 0, group = 0;
+        for (const auto &value : player.queueGroups()) {
+            const auto map = value.toMap();
+            const auto key = QString::number(group++) + "|" + map.value("name").toString();
+            for (int i = 0; i < map.value("count").toInt(); ++i, ++row) {
+                const auto actual = model->data(model->index(row, 0), QueueTrackModel::GroupRole);
+                if (coherent && actual.toString() != key)
+                    qWarning() << "Group mismatch at row" << row << "expected" << key << "got" << actual;
+                coherent &= actual.toString() == key;
+            }
+        }
+        coherent &= row == model->rowCount() && row == player.queueSize();
+    };
+    QObject::connect(model, &QAbstractItemModel::rowsInserted, &observer, inspect);
+    QObject::connect(model, &QAbstractItemModel::rowsRemoved, &observer, inspect);
+    QObject::connect(model, &QAbstractItemModel::dataChanged, &observer, inspect);
+    QObject::connect(model, &QAbstractItemModel::modelReset, &observer, inspect);
+    QObject::connect(&player, &Player::queueChanged, &observer, [&] { ++changes; inspect(); });
+
+    player.enqueueMany({b, a});
+    if (!player.createPlaylist("Empty") || !player.appendPlaylist("Empty") ||
+        !player.createPlaylist("Live") || !player.addToPlaylist("Live", {a, b}) ||
+        !player.appendPlaylist("Live") || !player.appendPlaylist("Live")) return false;
+    player.playAt(1);
+    if (!check(waitFor([&] { return player.position() > 150 && player.scopeRms() > 0; }),
+               "Manual track never decoded")) return false;
+    const auto id = player.entryId();
+    const auto generation = player.entryGeneration();
+    const auto retained = [&](int row) {
+        return player.index() == row && player.entryId() == id && player.entryGeneration() == generation;
+    };
+    const auto before = player.queue();
+    const auto groups = player.queueGroups();
+    const auto position = player.position();
+    changes = 0;
+    player.moveQueueGroup(-1, 0);
+    player.moveQueueGroup(0, 4);
+    player.moveQueueGroup(2, 2);
+    player.unlinkQueueGroup(0);
+    player.unlinkQueueGroup(4);
+    player.removeQueueGroup(-1);
+    player.removeQueueGroup(4);
+    player.move(1, 2);
+    player.move(2, 3);
+    player.remove(2);
+    player.remove(6);
+    if (!check(!changes && player.queue() == before && player.queueGroups() == groups &&
+               retained(1) && player.playRequested(), "Invalid edit partially changed the queue")) return false;
+
+    player.moveQueueGroup(2, 0);
+    player.moveQueueGroup(2, 0); // Empty, Live, manual, Live.
+    if (!check(retained(3) && !player.canRemoveQueueTrack(0) && player.canMoveQueueTrack(3, 2) &&
+               waitFor([&] { return player.position() > position && player.scopeRms() > 0; }),
+               "Group move lost playback or row permissions")) return false;
+    player.pause();
+    const auto offset = player.position();
+    player.unlinkQueueGroup(1);
+    player.unlinkQueueGroup(0);
+    if (!player.addToPlaylist("Empty", {a}) || !player.addToPlaylist("Live", {b})) return false;
+    if (!check(player.queueSize() == 7 && player.queueGroups().size() == 3 && retained(3) &&
+               player.canMoveQueueTrack(0, 1) && !player.canMoveQueueTrack(1, 2) &&
+               !player.canRemoveQueueTrack(4), "Unlink changed the wrong subscription")) return false;
+    player.removeQueueGroup(0);
+    player.removeQueueGroup(1);
+    player.move(1, 0);
+    if (!check(retained(0) && player.paused() && player.position() == offset &&
+               player.playlistTracks("Live").size() == 3 && player.playlistTracks("Empty").size() == 1,
+               "Queue edit changed the saved list or paused selection")) return false;
+    bool nextEnabled = player.canGoNext();
+    QObject::connect(&player, &Player::stateChanged, &observer, [&] { nextEnabled = player.canGoNext(); });
+    player.remove(1);
+    bool ok = check(coherent, "Queue model published stale groups");
+    ok &= check(!nextEnabled && !player.canGoNext() && retained(0), "Next stayed enabled after tail removal");
+    return ok;
+}
+
 static bool queueIdentity(const QTemporaryDir &data)
 {
     const auto tone = QUrl::fromLocalFile(data.filePath("identity.wav"));
@@ -1763,6 +1852,7 @@ int main(int argc, char **argv)
     if (app.arguments().contains("--watch")) return watchedLibrary(data) ? 0 : 1;
     if (app.arguments().contains("--folder-link")) return folderLinkPlaylists(data) ? 0 : 1;
     if (app.arguments().contains("--locked")) return lockedTransport(later) ? 0 : 1;
+    if (app.arguments().contains("--queue-groups")) return queueGroups(data) ? 0 : 1;
     if (app.arguments().contains("--queue-identity")) return queueIdentity(data) ? 0 : 1;
     if (app.arguments().contains("--shuffle-history")) return shuffleHistory(data) ? 0 : 1;
     if (app.arguments().contains("--shuffle")) return shuffleQueue(data, restored) ? 0 : 1;

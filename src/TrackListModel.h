@@ -88,12 +88,6 @@ public:
     }
     void setLabel(Label source) { label = std::move(source); }
     void refreshLabels() { if (rowCount() > 0) emit dataChanged(index(0,0), index(rowCount()-1,0), {TrackListModel::TitleRole, TrackListModel::TrackDataRole, Qt::DisplayRole}); }
-    void setGroups(const QStringList &keys, const QList<int> &ends) {
-        if (keys == groupKeys && ends == groupEnds) return;
-        groupKeys = keys;
-        groupEnds = ends;
-        if (rowCount() > 0) emit dataChanged(index(0,0),index(rowCount()-1,0),{GroupRole});
-    }
     void setFailed(quint64 id, bool value) {
         if (!id || failed.contains(id) == value) return;
         if (value) failed.insert(id);
@@ -101,13 +95,18 @@ public:
         const int row = int(ids.indexOf(id));
         if (row >= 0) emit dataChanged(index(row,0), index(row,0), {TrackListModel::TrackDataRole});
     }
-    void setUrls(const QList<QUrl> &next, const QList<quint64> &nextIds = {}) {
+    void setUrls(const QList<QUrl> &next, const QList<quint64> &nextIds = {},
+                 const QStringList &keys = {}, const QList<int> &ends = {}) {
+        const bool groupsChanged = keys != groupKeys || ends != groupEnds;
         const int oldSize = rowCount(), newSize = int(next.size());
         // A move or replacement can change the occurrence without changing its URL.
         const auto same = [&](int a, int b) {
             return urls.at(a) == next.at(b) && ids.value(a) == nextIds.value(b);
         };
         const auto update = [&] {
+            // Observers can read section membership as soon as a row change ends.
+            groupKeys = keys;
+            groupEnds = ends;
             urls = next;
             ids = nextIds;
             if (failed.isEmpty()) return;
@@ -118,7 +117,13 @@ public:
         };
         int prefix = 0;
         while (prefix < oldSize && prefix < newSize && same(prefix, prefix)) ++prefix;
-        if (prefix == oldSize && prefix == newSize) return;
+        if (prefix == oldSize && prefix == newSize) {
+            if (!groupsChanged) return;
+            groupKeys = keys;
+            groupEnds = ends;
+            if (newSize) emit dataChanged(index(0,0), index(newSize-1,0), {GroupRole});
+            return;
+        }
         int suffix = 0;
         while (suffix < oldSize-prefix && suffix < newSize-prefix &&
                same(oldSize-1-suffix, newSize-1-suffix)) ++suffix;
@@ -128,10 +133,16 @@ public:
         } else if (inserted == 0 && removed > 0) {
             beginRemoveRows({},prefix,prefix+removed-1); update(); endRemoveRows();
         } else if (oldSize == newSize) {
-            update(); emit dataChanged(index(prefix,0),index(newSize-suffix-1,0));
+            update();
+            if (groupsChanged) prefix = suffix = 0;
+            emit dataChanged(index(prefix,0), index(newSize-suffix-1,0));
+            return;
         } else {
             beginResetModel(); update(); endResetModel();
+            return;
         }
+        if (groupsChanged && newSize)
+            emit dataChanged(index(0,0), index(newSize-1,0), {GroupRole});
     }
 private:
     QList<QUrl> urls;
