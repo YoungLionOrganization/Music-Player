@@ -309,6 +309,7 @@
   "Plugin manifest (*.json)": "Манифест плагина (*.json)",
   "Port": "Порт",
   "Preparing copy": "Подготовка копии",
+  "Preparing queue…": "Подготовка очереди…",
   "Previous track": "Предыдущий трек",
   "Protected identity or TLS unavailable": "Защищённое удостоверение или TLS недоступны",
   "Public device name": "Видимое имя устройства",

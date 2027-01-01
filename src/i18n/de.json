@@ -309,6 +309,7 @@
   "Plugin manifest (*.json)": "Plugin-Manifest (*.json)",
   "Port": "Port",
   "Preparing copy": "Kopie wird vorbereitet",
+  "Preparing queue…": "Warteschlange wird vorbereitet…",
   "Previous track": "Vorheriger Titel",
   "Protected identity or TLS unavailable": "Geschützte Identität oder TLS nicht verfügbar",
   "Public device name": "Öffentlicher Gerätename",

@@ -309,6 +309,7 @@
   "Plugin manifest (*.json)": "Eklenti manifesti (*.json)",
   "Port": "Bağlantı noktası",
   "Preparing copy": "Kopya hazırlanıyor",
+  "Preparing queue…": "Kuyruk hazırlanıyor…",
   "Previous track": "Önceki parça",
   "Protected identity or TLS unavailable": "Korumalı kimlik veya TLS kullanılamıyor",
   "Public device name": "Görünen cihaz adı",

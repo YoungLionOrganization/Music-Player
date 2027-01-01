@@ -691,7 +691,7 @@ Item {
         nameFilters: Qt.platform.os === "android" ? []
                      : [qsTr("Audio files (*.mp3 *.flac *.ogg *.opus *.wav *.m4a *.aac *.wma *.aiff *.alac)"),
                         qsTr("All files (*)")]
-        onAccepted: shell.player.enqueueMany(selectedFiles)
+        onAccepted: shell.player.enqueueFiles(selectedFiles)
     }
     FileDialog {
         id: addLibraryFiles
@@ -1094,7 +1094,7 @@ Item {
             search.selectAll()
         }
     }
-    Shortcut { sequences: [StandardKey.Open]; onActivated: openTracks.open() }
+    Shortcut { sequences: [StandardKey.Open]; enabled: !shell.player.queueBuilding; onActivated: openTracks.open() }
     Shortcut {
         sequence: "Ctrl+Space"
         enabled: shell.player.index >= 0
@@ -1106,6 +1106,22 @@ Item {
         anchors.fill: parent
         anchors.margins: shell.compact ? 12 : shell.shortViewport ? 8 : 24
         spacing: shell.compact || shell.shortViewport ? 8 : 16
+
+        RowLayout {
+            visible: shell.player.queueBuilding
+            Layout.fillWidth: true
+            Label {
+                Layout.fillWidth: true
+                elide: Text.ElideRight
+                text: qsTr("Preparing queue…")
+            }
+            ThemeButton {
+                id: cancelQueueBuild
+                text: qsTr("Cancel")
+                Accessible.name: text
+                onClicked: shell.player.cancelQueueBuild()
+            }
+        }
 
         RowLayout {
             id: mainHeader
@@ -1152,7 +1168,7 @@ Item {
                 ThemeMenu {
                     id: addMenu
                     y: addMusic.height
-                    ThemeMenuItem { text: qsTr("Add files to queue…"); icon.source: shell.artwork("file-audio"); onTriggered: openTracks.open() }
+                    ThemeMenuItem { text: qsTr("Add files to queue…"); enabled: !shell.player.queueBuilding; icon.source: shell.artwork("file-audio"); onTriggered: openTracks.open() }
                     ThemeMenuItem { text: qsTr("Add files to library…"); icon.source: shell.artwork("music"); onTriggered: addLibraryFiles.open() }
                     ThemeMenuItem {
                         visible: Qt.platform.os !== "android" && Qt.platform.os !== "ios"
@@ -1363,6 +1379,7 @@ Item {
                             AccentButton {
                                 text: qsTr("Open audio files")
                                 id: openAudioFiles
+                                enabled: !shell.player.queueBuilding
                                 KeyNavigation.right: browser.visible ? shell.browserAction : null
                                 KeyNavigation.up: addMusic
                                 KeyNavigation.down: shell.transportAction
@@ -1909,7 +1926,8 @@ Item {
                                 KeyNavigation.up: search.visible ? search : (queueTab.visible ? queueTab : addMusic)
                                 KeyNavigation.down: shell.transportAction
                                 Layout.alignment: Qt.AlignHCenter
-                                enabled: shell.browserSection === 1 || search.text.trim().length > 0 || !shell.player.libraryBusy
+                                enabled: shell.browserSection === 1 ? !shell.player.queueBuilding
+                                    : search.text.trim().length > 0 || !shell.player.libraryBusy
                                 text: shell.browserSection === 1 ? qsTr("Open audio files")
                                     : search.text.trim() ? qsTr("Clear search") : qsTr("Scan a folder")
                                 onClicked: {

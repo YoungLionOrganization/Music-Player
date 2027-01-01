@@ -283,5 +283,18 @@ int verifyShellSession(Player &player, Plugins &plugins, QObject *window,
     if (!click(previous) || !waitFor([&] {
             return player.entryId() == first && player.playing() && player.position() > 100;
         }) || !click(playPause) || !player.paused()) return 23;
+    auto *cancel = qmlContext(tracks)->objectForName("cancelQueueBuild");
+    auto *open = qmlContext(tracks)->objectForName("openAudioFiles");
+    const auto size = player.queueSize();
+    if (!cancel || !open || !player.enqueueFiles({tone, tone}) ||
+        !cancel->property("visible").toBool() || open->property("enabled").toBool() ||
+        !click(cancel) || !waitFor([&] { return !player.queueBuilding(); }) ||
+        cancel->property("visible").toBool() || !open->property("enabled").toBool() ||
+        player.queueSize() != size || !player.paused() || player.entryId() != first) return 32;
+    auto *picker = qmlContext(tracks)->objectForName("openTracks");
+    if (!picker || !picker->setProperty("currentFiles", QVariant::fromValue(QList<QUrl>{tone, tone})) ||
+        !QMetaObject::invokeMethod(picker, "accepted") || !player.queueBuilding() ||
+        !waitFor([&] { return !player.queueBuilding(); }) || player.queueSize() != size + 2 ||
+        !player.paused() || player.entryId() != first) return 33;
     return 0;
 }
