@@ -65,6 +65,10 @@ a playlist again to restore its link.
 If the queue changes while a track menu is open, the menu closes. Open it
 again on the track you want to move or remove.
 
+On restart the player restores the last completed queue checkpoint and waits for **Play**. If the app closes during a save, recent edits can be lost. The first run with older settings imports the queue. An empty, unreadable or newer checkpoint starts with an empty queue. Use a compatible app version to read a newer checkpoint.
+
+Addresses containing user information, a query (`?`) or a fragment (`#`) stay in the current session and are omitted from queue checkpoints. This includes public streams with query parameters. Ordinary direct stream addresses are restored. If the selected row is omitted, the next available row or the last remaining row starts at zero. A group that loses rows during saving keeps its remaining tracks as individual tracks. This rule applies to queue recovery. Avoid putting secrets in URL paths, playlist names, saved playlists or exports.
+
 Group links are persisted alongside the queue. Legacy flat snapshots become
 individual tracks. Rename preserves links; deleting a playlist removes its
 linked groups, not its source audio. The queue group manager can remove a

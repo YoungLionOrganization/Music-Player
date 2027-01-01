@@ -371,7 +371,7 @@ Coalesce superseded writes and bound background work. Preserve the latest queue 
 
 ### 5.8 Persist queue and recover interrupted writes
 
-**Contract / acceptance:** Versioned durable state and migration, safe empty/corrupt restore, no credential persistence; no unexpected autoplay.
+**Contract / acceptance:** Versioned durable state and migration, safe empty/corrupt restore, no credential persistence; no unexpected autoplay. Version 1 keeps ordered URLs, groups, selection and offset together in one QSettings value. Read legacy keys only if that value is absent. Reject malformed or unsupported checkpoints. Omit entries with user information, queries or fragments from both the checkpoint and compatibility keys. Verify interrupted atomic sync on a file backend and restart in a separate process.
 
 ## 6.0 Library import, provenance and reconciliation
 
