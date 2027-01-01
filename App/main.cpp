@@ -19,7 +19,10 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QKeyEvent>
+#include <QMutex>
+#include <QMutexLocker>
 #include <QQmlApplicationEngine>
 #include <QQmlComponent>
 #include <QQuickStyle>
@@ -74,22 +77,37 @@ public:
         if (size)
             *size = naturalSize;
         const QSize pixelSize = requestedSize.isEmpty() ? naturalSize : requestedSize;
-        QSvgRenderer renderer(QString::fromLatin1(logoResource));
-        if (!renderer.isValid())
+        const QString cacheKey = id + QLatin1Char('@') + QString::number(pixelSize.width())
+            + QLatin1Char('x') + QString::number(pixelSize.height());
+
+        QMutexLocker lock(&m_mutex);
+        if (const auto it = m_cache.constFind(cacheKey); it != m_cache.constEnd())
+            return it.value();
+        if (!m_renderer)
+            m_renderer = std::make_unique<QSvgRenderer>(QString::fromLatin1(logoResource));
+        if (!m_renderer->isValid())
             return {};
 
         QImage image(pixelSize, QImage::Format_ARGB32_Premultiplied);
         image.fill(Qt::transparent);
         QPainter painter(&image);
         painter.setRenderHint(QPainter::Antialiasing);
-        renderer.render(&painter);
+        m_renderer->render(&painter);
         const QColor tint(QStringLiteral("#") + id);
         if (tint.isValid()) {
             painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
             painter.fillRect(image.rect(), tint);
         }
+        if (m_cache.size() >= 8)
+            m_cache.clear();
+        m_cache.insert(cacheKey, image);
         return image;
     }
+
+private:
+    QMutex m_mutex;
+    std::unique_ptr<QSvgRenderer> m_renderer;
+    QHash<QString, QImage> m_cache;
 };
 }
 
@@ -143,7 +161,9 @@ int main(int argc, char **argv)
                                        : QStringLiteral("YoungLion Music Player"));
     app.setApplicationVersion(QStringLiteral(MUSICPLAYER_RELEASE));
     app.setDesktopFileName("xyz.younglion.musicplayer");
+#ifndef Q_OS_ANDROID
     app.setWindowIcon(QIcon(QString::fromLatin1(logoResource)));
+#endif
     QQuickStyle::setStyle("Material");
 
     std::unique_ptr<AppLocale> appLocale;

@@ -371,7 +371,7 @@ Player::Player(QObject *parent)
 #ifndef Q_OS_ANDROID
     , m_mediaDevices(this)
 #endif
-    , m_outputA(this), m_outputB(this)
+    , m_outputA(this)
 {
     m_traceClock.start();
 #ifndef Q_OS_ANDROID
@@ -382,13 +382,10 @@ Player::Player(QObject *parent)
     syncSystemAudioOutput();
 #endif
     m_deckA.setAudioOutput(&m_outputA);
-    m_deckB.setAudioOutput(&m_outputB);
     m_deckA.setAudioBufferOutput(&m_tapA);
-    m_deckB.setAudioBufferOutput(&m_tapB);
     const double storedVolume=m_settings.value("volume",0.7).toDouble();
     m_masterVolume=std::isfinite(storedVolume) ? qBound(0.0,storedVolume,1.0) : 0.7;
     m_outputA.setVolume(m_masterVolume);
-    m_outputB.setVolume(0);
     m_shuffle = m_settings.value("shuffle",false).toBool();
     m_repeat = qBound(0,m_settings.value("repeat",0).toInt(),2);
     m_transitionMode = qBound(0,m_settings.value("transition/mode",0).toInt(),3);
@@ -445,7 +442,7 @@ Player::Player(QObject *parent)
     });
     connect(&m_incomingZeroStartTimer, &QTimer::timeout, this, [this] {
         auto *media = otherMedia();
-        if (m_incomingZeroStartSerial != m_transitionSerial || m_incomingZeroStartRecovered
+        if (!media || m_incomingZeroStartSerial != m_transitionSerial || m_incomingZeroStartRecovered
             || m_pendingIndex < 0 || m_pendingIndex >= m_queue.size() || !m_incomingStarted
             || media->source() != m_queue.at(m_pendingIndex)
             || media->mediaStatus() != QMediaPlayer::BufferedMedia
@@ -459,7 +456,6 @@ Player::Player(QObject *parent)
     m_transitionTimer.setInterval(10);
     connect(&m_transitionTimer,&QTimer::timeout,this,&Player::tickTransition);
     connectDeck(&m_deckA,&m_tapA);
-    connectDeck(&m_deckB,&m_tapB);
     m_queueModel.setLabel([this](const QUrl &url) { return displayLabel(url); });
     connect(this, &Player::queueChanged, this, [this] {
         m_queueDirty = true;
@@ -506,6 +502,9 @@ Player::Player(QObject *parent)
     if (m_libraryDb.open()) {
         QSqlQuery schema(m_libraryDb);
         schema.exec("PRAGMA journal_mode=WAL");
+        schema.exec("PRAGMA synchronous=NORMAL");
+        schema.exec("PRAGMA temp_store=MEMORY");
+        schema.exec("PRAGMA cache_size=-2000");
         schema.finish();
         schema.exec("CREATE TABLE IF NOT EXISTS tracks (url TEXT PRIMARY KEY, title TEXT NOT NULL)");
         schema.exec("CREATE INDEX IF NOT EXISTS tracks_title_order ON tracks(title COLLATE NOCASE, url)");
@@ -525,17 +524,6 @@ Player::Player(QObject *parent)
     m_metadataTimeout.setSingleShot(true);
     m_metadataTimeout.setInterval(5000);
     connect(&m_metadataTimeout, &QTimer::timeout, this, [this] { finishMetadataProbe(false); });
-    connect(&m_metadataProbe, &QMediaPlayer::mediaStatusChanged, this, [this](auto status) {
-        if (m_metadataSource.isEmpty()) return;
-        if (status == QMediaPlayer::LoadedMedia || status == QMediaPlayer::BufferedMedia)
-            QTimer::singleShot(0, this, [this, generation=m_metadataGeneration] {
-                if (m_metadataGeneration == generation) finishMetadataProbe(true);
-            });
-        else if (status == QMediaPlayer::InvalidMedia)
-            QTimer::singleShot(0, this, [this, generation=m_metadataGeneration] {
-                if (m_metadataGeneration == generation) finishMetadataProbe(false);
-            });
-    });
     const auto storedQueue = m_settings.value("queue").toStringList();
     bool validIndex = false;
     const int storedIndex = m_settings.value("index", -1).toInt(&validIndex);
@@ -571,7 +559,9 @@ Player::Player(QObject *parent)
     for (const auto &group : restoredGroups)
         if (!group.playlist.isEmpty()) restoredPlaylists.insert(group.playlist);
     for (const auto &name : restoredPlaylists) syncQueuedPlaylist(name);
+#ifndef Q_OS_ANDROID
     initializeResonanceDiscovery();
+#endif
     m_folderDebounce.setSingleShot(true);
     m_folderDebounce.setInterval(350);
     connect(&m_folderWatcher, &QFileSystemWatcher::directoryChanged, this, [this](const QString &path) {
@@ -613,9 +603,16 @@ Player::Player(QObject *parent)
         QMutexLocker lock(&folderObserverMutex);
         s_folderObserverPlayer = this;
     }
-#endif
+    // Defer SAF/MediaStore watcher setup and initial scan past first painted frame
+    // so cold start stays responsive while live folder playlists still sync automatically.
+    QTimer::singleShot(600, this, [this] {
+        rebuildPlaylistFolderWatchers();
+        refreshFolderPlaylists();
+    });
+#else
     rebuildPlaylistFolderWatchers();
     QTimer::singleShot(0, this, &Player::refreshFolderPlaylists);
+#endif
 }
 
 Player::~Player()
@@ -639,12 +636,21 @@ Player::~Player()
     if (m_mp3Probe) m_mp3Probe->cancel();
     if (m_importControl) m_importControl->cancel();
     m_transitionTimer.stop();
+    if (m_metadataProbe) {
+        m_metadataProbe->disconnect(this);
+        m_metadataProbe->stop();
+        m_metadataProbe->setSource(QUrl());
+    }
     m_deckA.disconnect(this);
-    m_deckB.disconnect(this);
     m_tapA.disconnect(this);
-    m_tapB.disconnect(this);
     m_deckA.stop();
-    m_deckB.stop();
+    if (m_deckB) {
+        m_deckB->disconnect(this);
+        m_deckB->stop();
+        m_deckB->setAudioOutput(nullptr);
+        m_deckB->setAudioBufferOutput(nullptr);
+    }
+    if (m_tapB) m_tapB->disconnect(this);
 }
 
 QStringList Player::outputNames() const
@@ -688,10 +694,10 @@ void Player::syncSystemAudioOutput()
     // Switch only the output route, never the media source, position, volume,
     // active deck or queue. Both decks must follow the same route
     // so an incoming crossfade cannot play through the previous device.
-    for (auto *output : {&m_outputA, &m_outputB}) {
-        if (output->device().id() != device.id())
-            output->setDevice(device);
-    }
+    if (m_outputA.device().id() != device.id())
+        m_outputA.setDevice(device);
+    if (m_outputB && m_outputB->device().id() != device.id())
+        m_outputB->setDevice(device);
 }
 
 qint64 Player::duration() const
@@ -983,6 +989,22 @@ static bool isTransitionEligibleUrl(const QUrl &url)
     return url.isLocalFile() || younglion::transitionSchemeEligible(url.scheme().toStdString());
 }
 
+void Player::ensureSecondaryDeck()
+{
+    if (m_deckB) return;
+    m_outputB = std::make_unique<QAudioOutput>();
+    m_tapB = std::make_unique<QAudioBufferOutput>();
+    m_deckB = std::make_unique<QMediaPlayer>();
+#ifndef Q_OS_ANDROID
+    if (!m_outputA.device().isNull())
+        m_outputB->setDevice(m_outputA.device());
+#endif
+    m_outputB->setVolume(0);
+    m_deckB->setAudioOutput(m_outputB.get());
+    m_deckB->setAudioBufferOutput(m_tapB.get());
+    connectDeck(m_deckB.get(), m_tapB.get());
+}
+
 bool Player::beginTransition(int index,bool automatic,bool backward)
 {
     if (!m_transitionMode || (automatic ? !m_autoTransitions : !m_manualTransitions)
@@ -997,6 +1019,7 @@ bool Player::beginTransition(int index,bool automatic,bool backward)
     m_fadeLength=m_transitionDuration;
     if (automatic) m_fadeLength=int(qMin(qint64(m_fadeLength),duration()-position()));
     if (m_fadeLength<250) { m_pendingIndex=-1; return false; }
+    ensureSecondaryDeck();
     m_recovering = false;
     m_outgoingGain = m_masterVolume > 0 ? m_audio->volume() / m_masterVolume : 1;
     m_progress=0;
@@ -1132,8 +1155,10 @@ void Player::tickTransition()
 void Player::cancelTransition()
 {
     const bool was=transitioning();
-    if (!was && otherMedia()->source().isEmpty() && otherMedia()->playbackState()==QMediaPlayer::StoppedState) {
-        if (otherAudio()->volume()!=0) otherAudio()->setVolume(0);
+    auto *other = otherMedia();
+    auto *otherOut = otherAudio();
+    if (!was && (!other || (other->source().isEmpty() && other->playbackState()==QMediaPlayer::StoppedState))) {
+        if (otherOut && otherOut->volume()!=0) otherOut->setVolume(0);
         if (m_recovering && playing()) return;
         m_recovering = false;
         m_transitionTimer.stop();
@@ -1147,9 +1172,11 @@ void Player::cancelTransition()
     m_pendingIndex=-1; m_fading=false; m_fadeOut=false; m_incomingStarted=false;
     m_progress=0;
     m_transitionGuard=true;
-    otherAudio()->setVolume(0);
-    otherMedia()->stop();
-    otherMedia()->setSource(QUrl());
+    if (otherOut) otherOut->setVolume(0);
+    if (other) {
+        other->stop();
+        other->setSource(QUrl());
+    }
     m_recovering = playing() && m_audio->volume() + 0.00001 < m_masterVolume;
     if (m_recovering) m_transitionTimer.start();
     else m_audio->setVolume(m_masterVolume);
@@ -1490,6 +1517,25 @@ void Player::startMetadataIndex()
     QTimer::singleShot(0,this,&Player::nextMetadataProbe);
 }
 
+QMediaPlayer &Player::ensureMetadataProbe()
+{
+    if (!m_metadataProbe) {
+        m_metadataProbe = std::make_unique<QMediaPlayer>();
+        connect(m_metadataProbe.get(), &QMediaPlayer::mediaStatusChanged, this, [this](auto status) {
+            if (m_metadataSource.isEmpty()) return;
+            if (status == QMediaPlayer::LoadedMedia || status == QMediaPlayer::BufferedMedia)
+                QTimer::singleShot(0, this, [this, generation=m_metadataGeneration] {
+                    if (m_metadataGeneration == generation) finishMetadataProbe(true);
+                });
+            else if (status == QMediaPlayer::InvalidMedia)
+                QTimer::singleShot(0, this, [this, generation=m_metadataGeneration] {
+                    if (m_metadataGeneration == generation) finishMetadataProbe(false);
+                });
+        });
+    }
+    return *m_metadataProbe;
+}
+
 void Player::cancelMetadataIndex()
 {
     if (!m_metadataIndexing) return;
@@ -1497,7 +1543,7 @@ void Player::cancelMetadataIndex()
     ++m_metadataGeneration;
     m_metadataSource = QUrl();
     m_metadataTimeout.stop();
-    m_metadataProbe.setSource(QUrl());
+    if (m_metadataProbe) m_metadataProbe->setSource(QUrl());
     emit metadataIndexingChanged();
 }
 
@@ -1543,7 +1589,7 @@ void Player::closeTrackDetails()
     m_detailRevision.clear();
     m_metadataSource = QUrl();
     m_metadataTimeout.stop();
-    m_metadataProbe.setSource(QUrl());
+    if (m_metadataProbe) m_metadataProbe->setSource(QUrl());
     emit trackDetailsClosed();
 }
 
@@ -1553,7 +1599,7 @@ void Player::requestTrackMetadata(const QUrl &url)
     ++m_metadataGeneration;
     m_metadataTimeout.stop();
     m_metadataSource = QUrl();
-    m_metadataProbe.setSource(QUrl());
+    if (m_metadataProbe) m_metadataProbe->setSource(QUrl());
     releaseDetailPayload();
     m_detailUrl = QUrl();
     if (!supported(url) || (!url.isLocalFile() && url.scheme() != "content")) {
@@ -1570,10 +1616,11 @@ void Player::beginMetadataProbe(const QUrl &url)
 {
     ++m_metadataGeneration;
     m_metadataSource = QUrl();
-    m_metadataProbe.setSource(QUrl());
+    auto &probe = ensureMetadataProbe();
+    probe.setSource(QUrl());
     m_metadataSource = url;
     m_metadataTimeout.start();
-    m_metadataProbe.setSource(url);
+    probe.setSource(url);
 }
 
 void Player::finishMetadataProbe(bool success)
@@ -1589,11 +1636,11 @@ void Player::finishMetadataProbe(bool success)
     }
     QMediaMetaData tags;
     bool stored = false;
-    if (success && m_metadataProbe.source() == url) {
-        tags = m_metadataProbe.metaData();
-        stored = younglion::storeMetadata(m_libraryDb,url,tags,m_metadataProbe.duration());
+    if (success && m_metadataProbe && m_metadataProbe->source() == url) {
+        tags = m_metadataProbe->metaData();
+        stored = younglion::storeMetadata(m_libraryDb,url,tags,m_metadataProbe->duration());
     }
-    m_metadataProbe.setSource(QUrl());
+    if (m_metadataProbe) m_metadataProbe->setSource(QUrl());
     if (m_metadataIndexing) {
         if (stored) ++m_metadataIndexed;
         else ++m_metadataFailed;
@@ -3537,7 +3584,7 @@ void Player::scheduleZeroStartRecovery()
 void Player::scheduleIncomingZeroStartRecovery()
 {
     auto *media = otherMedia();
-    if (m_incomingZeroStartRecovered || m_incomingZeroStartTimer.isActive()
+    if (!media || m_incomingZeroStartRecovered || m_incomingZeroStartTimer.isActive()
         || m_pendingIndex < 0 || m_pendingIndex >= m_queue.size() || !m_incomingStarted
         || media->source() != m_queue.at(m_pendingIndex)
         || media->mediaStatus() != QMediaPlayer::BufferedMedia

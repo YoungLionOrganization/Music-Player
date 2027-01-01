@@ -407,17 +407,22 @@ private:
     void tickTransition();
     void maybeTransition();
     void applyTransitionGains();
-    QMediaPlayer *otherMedia() { return m_media == &m_deckA ? &m_deckB : &m_deckA; }
-    QAudioOutput *otherAudio() { return m_audio == &m_outputA ? &m_outputB : &m_outputA; }
+    void ensureSecondaryDeck();
+    QMediaPlayer &ensureMetadataProbe();
+    QMediaPlayer *otherMedia() { return m_media == &m_deckA ? m_deckB.get() : &m_deckA; }
+    QAudioOutput *otherAudio() { return m_audio == &m_outputA ? m_outputB.get() : &m_outputA; }
 #ifndef Q_OS_ANDROID
     QMediaDevices m_mediaDevices;
 #endif
     QList<QAudioDevice> m_outputs;
     QByteArray m_outputId;
-    QAudioOutput m_outputA, m_outputB;
-    QAudioBufferOutput m_tapA, m_tapB;
-    QMediaPlayer m_deckA, m_deckB;
-    QMediaPlayer m_metadataProbe;
+    QAudioOutput m_outputA;
+    QAudioBufferOutput m_tapA;
+    QMediaPlayer m_deckA;
+    std::unique_ptr<QAudioOutput> m_outputB;
+    std::unique_ptr<QAudioBufferOutput> m_tapB;
+    std::unique_ptr<QMediaPlayer> m_deckB;
+    std::unique_ptr<QMediaPlayer> m_metadataProbe;
     QTimer m_metadataTimeout;
     QUrl m_metadataSource, m_detailUrl;
     QString m_detailRevision;

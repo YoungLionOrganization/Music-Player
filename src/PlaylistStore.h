@@ -25,6 +25,11 @@ public:
         db.setDatabaseName(path);
         if (!db.open()) return false;
         QSqlQuery q(db);
+        q.exec("PRAGMA journal_mode=WAL");
+        q.exec("PRAGMA synchronous=NORMAL");
+        q.exec("PRAGMA temp_store=MEMORY");
+        q.exec("PRAGMA cache_size=-2000");
+        q.finish();
         if (!q.exec("PRAGMA foreign_keys=ON") ||
             !q.exec("CREATE TABLE IF NOT EXISTS playlists(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, track_count INTEGER NOT NULL DEFAULT 0)") ||
             !q.exec("CREATE TABLE IF NOT EXISTS playlist_tracks(playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE, position INTEGER NOT NULL, url TEXT NOT NULL, title TEXT NOT NULL, PRIMARY KEY(playlist_id, position))") ||
