@@ -227,5 +227,26 @@ int verifyShellSession(Player &player, Plugins &plugins, QObject *window,
     if (!waitFor([&] { return tracks->property("count").toInt() == 0 && !clear->property("enabled").toBool(); }) ||
         player.playRequested() || player.playing() || player.index() != -1 ||
         !player.queueGroups().isEmpty() || player.playlistTracks("Live").size() != 1) return 19;
+
+    auto *previous = qmlContext(tracks)->objectForName("previousTrack");
+    auto *playPause = qmlContext(tracks)->objectForName("playPause");
+    const auto click = [](QObject *control) {
+        return control && control->property("enabled").toBool() &&
+               QMetaObject::invokeMethod(control, "click");
+    };
+    if (!previous || previous->property("enabled").toBool() || next->property("enabled").toBool())
+        return 20;
+    player.setTransitionMode(1);
+    player.setTransitionDuration(1000);
+    player.enqueueMany({tone, tone});
+    const auto first = player.entryId();
+    if (!click(next) || player.index() != 1 || player.playRequested() || !click(playPause) ||
+        !waitFor([&] { return player.playing() && player.position() > 100; })) return 21;
+    const auto second = player.entryId();
+    if (!click(previous) || !player.transitioning() || previous->property("enabled").toBool() ||
+        !click(next) || player.transitioning() || player.entryId() != second) return 22;
+    if (!click(previous) || !waitFor([&] {
+            return player.entryId() == first && player.playing() && player.position() > 100;
+        }) || !click(playPause) || !player.paused()) return 23;
     return 0;
 }
