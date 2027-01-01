@@ -1632,10 +1632,12 @@ static bool queueRecovery(const QTemporaryDir &data)
     const auto clean = [&] {
         settings.sync();
         const auto state = settings.value("queueCheckpoint").toMap();
+        const auto rows = QJsonDocument::fromJson(state.value("rows").toByteArray()).object();
         QFile file(settings.fileName());
         return file.open(QIODevice::ReadOnly) && !file.readAll().contains("fixtureSecret") &&
                state.value("version").toInt() == 1 && settings.value("unrelated") == 17 &&
-               state.value("queue").toStringList() == settings.value("queue").toStringList();
+               rows.value("queue").isArray() && rows.value("queueGroups").isArray() &&
+               rows.value("queue").toVariant().toStringList() == settings.value("queue").toStringList();
     };
     {
         const auto player = std::make_unique<Player>();
@@ -1666,10 +1668,32 @@ static bool queueRecovery(const QTemporaryDir &data)
                    !player->playRequested() && player->position() == 0, "Mixed checkpoint generations")) return false;
         player->clearQueue();
     }
+    // A filtered selection must never seek the next safe occurrence.
+    settings.remove("queueCheckpoint");
+    settings.setValue("queue", QStringList{local, privateUrls[1], local});
+    settings.setValue("index", 1);
+    settings.setValue("position", 900);
+    {
+        const auto player = std::make_unique<Player>();
+        if (!check(player->queueSize() == 2 && player->index() == 1 && clean() &&
+                   waitFor([&] { return player->seekable(); }) && player->position() == 0 &&
+                   settings.value("position").toLongLong() == 0, "Private offset reached another row"))
+            return false;
+        QVariantList large(300, tone);
+        large.insert(10, QUrl(privateUrls[0]));
+        player->enqueueMany(large);
+        player->save();
+        if (!check(player->queueSize() == 303 && clean() &&
+                   settings.value("queue").toStringList().size() == 302 &&
+                   settings.value("queueGroups").toList().value(0).toMap().value("count") == 302,
+                   "Worker persisted private rows or stale group boundaries")) return false;
+        player->clearQueue();
+    }
     const auto empty = settings.value("queueCheckpoint").toMap();
     settings.setValue("queue", QStringList{local});
     for (const auto &invalid : QVariantList{empty, QByteArray("truncated"),
-             QVariantMap{{"version", 1}, {"queue", QStringList{local}}, {"index", 99}},
+             QVariantMap{{"version", 1}, {"rows", QByteArray("{")}, {"position", 0}, {"index", 0}},
+             QVariantMap{{"version", 1}, {"rows", empty.value("rows")}, {"position", 0}, {"index", 99}},
              QVariantMap{{"version", 42}, {"queue", QStringList{local}}}}) {
         settings.setValue("queueCheckpoint", invalid);
         settings.sync();

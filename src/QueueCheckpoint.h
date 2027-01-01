@@ -1,5 +1,8 @@
 #pragma once
 
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QSettings>
 #include <QUrl>
 #include <algorithm>
@@ -28,13 +31,21 @@ inline QVariantMap read(const QSettings &settings)
     bool validIndex = false, validOffset = false;
     const int index = state.value("index").toInt(&validIndex);
     const auto offset = state.value("position").toLongLong(&validOffset);
-    const auto urls = state.value("queue");
-    if (state.value("version").toInt() != 1 || !validIndex || !validOffset || offset < 0 ||
-        !urls.canConvert<QStringList>() || !state.value("queueGroups").canConvert<QVariantList>())
+    if (state.value("version").toInt() != 1 || !validIndex || !validOffset || offset < 0)
         return {};
-    const auto count = urls.toStringList().size();
-    if (count ? index < 0 || index >= count : index != -1 || offset != 0) return {};
-    return state;
+    const auto rows = QJsonDocument::fromJson(state.value("rows").toByteArray()).object();
+    if (!rows.value("queue").isArray() || !rows.value("queueGroups").isArray()) return {};
+    const auto encoded = rows.value("queue").toArray();
+    if (encoded.isEmpty() ? index != -1 || offset != 0 : index < 0 || index >= encoded.size())
+        return {};
+    QStringList urls;
+    urls.reserve(encoded.size());
+    for (const auto &url : encoded) {
+        if (!url.isString()) return {};
+        urls.append(url.toString());
+    }
+    return {{"queue", urls}, {"queueGroups", rows.value("queueGroups").toVariant()},
+            {"index", index}, {"position", offset}};
 }
 
 inline void write(QSettings &settings, const QList<QUrl> &queue, const QList<QueueGroup> &groups,
@@ -61,7 +72,11 @@ inline void write(QSettings &settings, const QList<QUrl> &queue, const QList<Que
             if (kept || !link.isEmpty())
                 rows.append(QVariantMap{{"playlist", link}, {"count", kept}});
         }
-        state = {{"version", 1}, {"queue", urls}, {"queueGroups", rows}};
+        // Keep the large part as shared UTF-8 bytes. Position updates reuse
+        // it without re-encoding URLs or storing a second UTF-16 list.
+        const QJsonObject payload{{"queue", QJsonArray::fromStringList(urls)},
+                                  {"queueGroups", QJsonArray::fromVariantList(rows)}};
+        state = {{"version", 1}, {"rows", QJsonDocument(payload).toJson(QJsonDocument::Compact)}};
         settings.setValue("queue", urls);
         settings.setValue("queueGroups", rows);
     }
