@@ -1680,6 +1680,53 @@ static bool transitionRecovery(const QTemporaryDir &data)
                    "Recovery step, endpoint or identity mismatch")) return false;
         qInfo() << "Largest increase" << largest << "final" << b->volume() << player.position();
     }
+    for (bool backward : {false, true}) {
+        if (!check(overlap(backward ? 3 : 2), "No overlap to replace")) return false;
+        const auto generation = player.entryGeneration();
+        const float before = b->volume();
+        if (backward) player.previous();
+        else player.next();
+        if (!check(b->volume() <= before + 0.00001f &&
+                   waitFor([&] { return !player.transitioning() && player.position() > 0; }) &&
+                   player.index() == (backward ? 0 : 2) && player.entryGeneration() == generation + 1 &&
+                   a->volume() == 0.7f && b->volume() == 0 && player.playing(),
+                   "Rapid navigation boosted or lost a deck")) return false;
+    }
+    const auto silent = [&] {
+        for (auto *deck : player.findChildren<QMediaPlayer *>())
+            if (deck->isPlaying()) return false;
+        return !player.transitioning() && !player.playing() && player.volume() == 0.7;
+    };
+    if (!overlap(2)) return false;
+    player.pause();
+    if (!check(silent() && player.paused() && !player.focusRequest(), "Pause waited for gain recovery"))
+        return false;
+    if (!overlap(3)) return false;
+    player.stop();
+    if (!check(silent() && !player.playRequested(), "Stop waited for gain recovery")) return false;
+    if (!overlap(2)) return false;
+    const auto request = player.focusRequest();
+    player.interruptAudioFocus(request);
+    if (!check(silent() && player.focusRequest() == request && player.playRequested(),
+               "Focus interruption delayed silence or lost intent")) return false;
+    player.pause();
+    player.resolveAudioFocus(request, true);
+    if (!check(silent() && !player.playRequested(), "Late focus grant resumed playback")) return false;
+
+    if (!overlap(3)) return false;
+    player.setVolume(0.000008);
+    if (!check(a->volume() > 0 && b->volume() > 0, "Quiet mix discarded a deck")) return false;
+    player.setVolume(0);
+    if (!check(a->volume() == 0 && b->volume() == 0, "Quiet mix did not mute")) return false;
+    player.setVolume(0.7);
+    player.setManualTransitions(false);
+    player.setVolume(0);
+    if (!check(a->volume() == 0 && b->volume() == 0 && player.playing(),
+               "Mute was delayed during recovery")) return false;
+    // An absolute epsilon must not terminate a quiet ramp after the first tick.
+    player.setVolume(0.000008);
+    if (!check(waitFor([&] { return b->volume() == 0.000008f; }, 1000) && a->volume() == 0,
+               "Recovery stopped short of a quiet master setting")) return false;
     return check(safe, "Intermediate volume writes exceeded headroom");
 }
 

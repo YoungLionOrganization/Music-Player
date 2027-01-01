@@ -1174,16 +1174,14 @@ void Player::applyTransitionGains()
     auto *incoming = m_fading ? m_audio : otherAudio();
     const younglion::TransitionGains target{gains.outgoing * m_outgoingGain, m_fading ? gains.incoming : 0.0};
     const younglion::TransitionGains current{outgoing->volume(),incoming->volume()};
-    const auto apply = [](QAudioOutput *output,double gain) {
-        // Avoid redundant backend volume commands at identical endpoints.
-        if (std::abs(output->volume()-gain)>0.00001) output->setVolume(gain);
-    };
+    // QAudioOutput already skips identical float values. An absolute
+    // tolerance here would suppress quiet changes, including a mute.
     if (younglion::outgoingFirst(current,target)) {
-        apply(outgoing,target.outgoing);
-        apply(incoming,target.incoming);
+        outgoing->setVolume(target.outgoing);
+        incoming->setVolume(target.incoming);
     } else {
-        apply(incoming,target.incoming);
-        apply(outgoing,target.outgoing);
+        incoming->setVolume(target.incoming);
+        outgoing->setVolume(target.outgoing);
     }
 }
 
@@ -1191,9 +1189,10 @@ void Player::tickTransition()
 {
     if (m_recovering) {
         // Bound the gain step even after a delayed timer tick.
-        const qreal gain = qMin(m_masterVolume, m_audio->volume() + 0.1 * m_masterVolume);
+        const float target = float(m_masterVolume);
+        const float gain = qMin(target, m_audio->volume() + 0.1f * target);
         m_audio->setVolume(gain);
-        if (gain >= m_masterVolume - 0.00001) {
+        if (gain == target) {
             m_recovering = false;
             m_transitionTimer.stop();
         }
@@ -1236,7 +1235,7 @@ void Player::cancelTransition()
         if (m_recovering && playing()) return;
         m_recovering = false;
         m_transitionTimer.stop();
-        if (std::abs(m_audio->volume()-m_masterVolume)>0.00001) m_audio->setVolume(m_masterVolume);
+        m_audio->setVolume(m_masterVolume);
         return;
     }
     ++m_transitionSerial;
@@ -1249,7 +1248,7 @@ void Player::cancelTransition()
     otherAudio()->setVolume(0);
     otherMedia()->stop();
     otherMedia()->setSource(QUrl());
-    m_recovering = playing() && m_audio->volume() + 0.00001 < m_masterVolume;
+    m_recovering = playing() && m_audio->volume() < float(m_masterVolume);
     if (m_recovering) m_transitionTimer.start();
     else m_audio->setVolume(m_masterVolume);
     m_transitionGuard=false;
