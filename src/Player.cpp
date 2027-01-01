@@ -536,14 +536,17 @@ Player::Player(QObject *parent)
                 if (m_metadataGeneration == generation) finishMetadataProbe(false);
             });
     });
-    const auto storedQueue = m_settings.value("queue").toStringList();
+    const bool legacy = !m_settings.contains("queueCheckpoint") &&
+                        (m_settings.contains("queue") || m_settings.contains("queueGroups"));
+    const auto checkpointState = younglion::checkpoint::read(m_settings);
+    const auto storedQueue = checkpointState.value("queue").toStringList();
     bool validIndex = false;
-    const int storedIndex = m_settings.value("index", -1).toInt(&validIndex);
+    const int storedIndex = checkpointState.value("index", -1).toInt(&validIndex);
     int restoredIndex = -1;
     int nextAvailable = -1;
     for (qsizetype i = 0; i < storedQueue.size(); ++i) {
         const QUrl url(storedQueue.at(i), QUrl::StrictMode);
-        if (!supported(url))
+        if (!supported(url) || younglion::checkpoint::sessionOnly(url))
             continue;
         if (validIndex && i == storedIndex)
             restoredIndex = int(m_queue.size());
@@ -559,12 +562,19 @@ Player::Player(QObject *parent)
             : (nextAvailable >= 0 ? nextAvailable : int(m_queue.size()) - 1);
         select(track);
         if (restoredIndex >= 0) {
-            const auto offset = m_settings.value("position", 0).toLongLong();
+            const auto offset = checkpointState.value("position", 0).toLongLong();
             if (offset > 0) m_resume = offset;
             restorePosition();
         }
     }
-    restoreQueueGroups(int(storedQueue.size()));
+    restoreQueueGroups(int(storedQueue.size()), checkpointState.value("queueGroups").toList());
+    if (storedQueue.size() != m_queue.size()) {
+        // Remove unsafe legacy rows before handing control to a shell.
+        save();
+        m_settings.sync();
+    } else if (legacy) {
+        requestSave();
+    }
     refreshQueueModel();
     const auto restoredGroups = m_queueGroups;
     QSet<QString> restoredPlaylists;
@@ -1729,13 +1739,12 @@ void Player::refreshQueueModel()
     m_queueModel.setUrls(m_queue, m_ids, names, ends);
 }
 
-void Player::restoreQueueGroups(int storedCount)
+void Player::restoreQueueGroups(int storedCount, const QVariantList &stored)
 {
     m_queueGroups.clear();
     // Old releases stored only a flat queue. Invalid or partially filtered
     // snapshots are safely treated as manual tracks, not guessed memberships.
     if (storedCount == m_queue.size()) {
-        const auto stored = m_settings.value("queueGroups").toList();
         qint64 sum = 0;
         bool valid = !stored.isEmpty();
         for (const auto &value : stored) {
@@ -3953,22 +3962,9 @@ void Player::writeCheckpoint()
     m_savePending = false;
     const auto offset = m_resume < 0 ? position() : m_resume;
     const auto store = [dirty = m_queueDirty, queue = m_queue, groups = m_queueGroups,
-                        index = m_index, resume = unsafeMp3Seek() ? 0 : offset,
+                        omitted = m_queueIndex.omitted, index = m_index, resume = unsafeMp3Seek() ? 0 : offset,
                         gain = volume(), shuffled = shuffle(), mode = repeat()](QSettings &settings) {
-        if (dirty) {
-            QStringList urls;
-            urls.reserve(queue.size());
-            for (const auto &url : queue)
-                urls.append(url.toString(QUrl::FullyEncoded));
-            QVariantList rows;
-            rows.reserve(groups.size());
-            for (const auto &group : groups)
-                rows.append(QVariantMap{{"playlist",group.playlist},{"count",group.count}});
-            settings.setValue("queue", urls);
-            settings.setValue("queueGroups", rows);
-        }
-        settings.setValue("index", index);
-        settings.setValue("position", resume);
+        younglion::checkpoint::write(settings, queue, groups, omitted, dirty, index, resume);
         settings.setValue("volume", gain);
         settings.setValue("shuffle", shuffled);
         settings.setValue("repeat", mode);

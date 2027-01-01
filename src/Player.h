@@ -16,6 +16,7 @@
 #include <QVector>
 #include "TrackTransition.h"
 #include "ShuffleOrder.h"
+#include "QueueCheckpoint.h"
 #include <QSqlDatabase>
 #include <QVariantList>
 #include <QVariantMap>
@@ -393,7 +394,7 @@ private:
     void appendQueueGroup(const QString &playlist, int count);
     int queueGroupIndex(int row) const;
     void refreshQueueModel();
-    void restoreQueueGroups(int storedCount);
+    void restoreQueueGroups(int storedCount, const QVariantList &stored);
     void syncQueuedPlaylist(const QString &name, PlaylistEdit edit = {-1, -1});
     void rebuildQueueGroups(const QString &playlist, int removedGroup, PlaylistEdit edit = {-1, -1});
     int resonancePlaylistCount() const;
@@ -520,7 +521,7 @@ private:
     bool m_librarySearchIndexed = false;
     QString m_selectedPlaylist;
     QString m_resonancePlaylistName = QStringLiteral("YoungLion Resonance Studio");
-    struct QueueGroup { QString playlist; int count = 0; };
+    using QueueGroup = younglion::QueueGroup;
     QList<QueueGroup> m_queueGroups;
     QList<QUrl> m_queue;
     QList<quint64> m_ids;
@@ -528,11 +529,14 @@ private:
     struct QueueIndex {
         QHash<quint64, int> byId;
         QHash<QUrl, int> first;
+        QList<int> omitted;
         void append(quint64 id, const QUrl &url, int row) {
+            if (younglion::checkpoint::sessionOnly(url)) omitted.append(row);
             byId.insert(id, row);
             if (!first.contains(url)) first.insert(url, row);
         }
         void rebuild(const QList<quint64> &ids, const QList<QUrl> &urls) {
+            omitted.clear();
             byId.clear();
             first.clear();
             byId.reserve(ids.size());

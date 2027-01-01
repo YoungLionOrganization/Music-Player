@@ -33,6 +33,7 @@
 #include <limits>
 #include <memory>
 #include <cstdio>
+#include <cstdlib>
 #include <QDataStream>
 
 namespace {
@@ -1556,6 +1557,129 @@ static bool slowCheckpoint(const QTemporaryDir &data)
     return check(emptyCheckpoint() && writes == 2, "Older write overtook clear");
 }
 
+// Use QSettings' real atomic file replacement. Terminate the writer after a
+// partial device write, before it returns to QSettings to commit the file.
+static bool crashCheckpoint(const QTemporaryDir &data, const QStringList &args)
+{
+    static bool interrupt = false;
+    const auto format = QSettings::registerFormat("recovery",
+        [](QIODevice &device, QSettings::SettingsMap &values) {
+            QDataStream in(&device);
+            in >> values;
+            return in.status() == QDataStream::Ok;
+        },
+        [](QIODevice &device, const QSettings::SettingsMap &values) {
+            if (interrupt) {
+                if (device.write("partial", 7) == 7) std::_Exit(23);
+                return false;
+            }
+            QDataStream out(&device);
+            out << values;
+            return out.status() == QDataStream::Ok;
+        });
+    const QString phase = args.value(2);
+    const auto root = phase.isEmpty() ? data.path() : args.at(4);
+    if (!phase.isEmpty()) QCoreApplication::setApplicationName(args.at(3));
+    QSettings::setDefaultFormat(format);
+    QSettings::setPath(format, QSettings::UserScope, root);
+    const auto tone = QUrl::fromLocalFile(QDir(root).filePath("committed.wav"));
+    if (phase.isEmpty()) {
+        if (!writeWave(tone.toLocalFile(), 4)) return false;
+        for (const auto &step : {QString("write"), QString("interrupt"), QString("read")}) {
+            const int result = QProcess::execute(QCoreApplication::applicationFilePath(),
+                {"--crash-checkpoint", step, QCoreApplication::applicationName(), root});
+            if (!check(result == (step == "interrupt" ? 23 : 0), "Unexpected checkpoint child exit"))
+                return false;
+        }
+        return true;
+    }
+    const auto player = std::make_unique<Player>();
+    if (phase == "write") {
+        player->enqueueMany({tone, tone});
+        player->next();
+        if (!waitFor([&] { return player->seekable(); })) return false;
+        player->seek(1200);
+        player->save();
+        QSettings settings;
+        settings.sync();
+        return settings.status() == QSettings::NoError;
+    }
+    if (phase == "interrupt") {
+        interrupt = true;
+        player->clearQueue();
+        return false;
+    }
+    return check(player->queueSize() == 2 && player->source() == tone && player->index() == 1 &&
+                 waitFor([&] { return player->position() == 1200; }) &&
+                 !player->playRequested() && !player->playing(), "Interrupted save lost committed state");
+}
+
+static bool queueRecovery(const QTemporaryDir &data)
+{
+    const auto tone = QUrl::fromLocalFile(data.filePath("recovery.wav"));
+    if (!writeWave(tone.toLocalFile(), 5)) return false;
+    const auto local = tone.toString(QUrl::FullyEncoded);
+    const QString plain = "https://example.invalid/radio";
+    const QStringList privateUrls{"https://dummy:fixtureSecret@example.invalid/radio",
+                                  "https://example.invalid/radio?key=fixtureSecret",
+                                  "https://example.invalid/radio#fixtureSecret"};
+    QSettings settings;
+    settings.setValue("queue", QStringList{local, privateUrls[0], local, privateUrls[1], plain, privateUrls[2]});
+    settings.setValue("index", 2);
+    settings.setValue("position", 850);
+    settings.setValue("unrelated", 17);
+    settings.sync();
+    const auto clean = [&] {
+        settings.sync();
+        const auto state = settings.value("queueCheckpoint").toMap();
+        QFile file(settings.fileName());
+        return file.open(QIODevice::ReadOnly) && !file.readAll().contains("fixtureSecret") &&
+               state.value("version").toInt() == 1 && settings.value("unrelated") == 17 &&
+               state.value("queue").toStringList() == settings.value("queue").toStringList();
+    };
+    {
+        const auto player = std::make_unique<Player>();
+        qInfo() << "Migrated rows" << player->queueSize() << "index" << player->index()
+                << "clean checkpoint" << clean();
+        if (!check(player->queueSize() == 3 && player->index() == 1 &&
+                   waitFor([&] { return player->position() == 850; }) && !player->playRequested() &&
+                   clean(), "Legacy migration failed to remove private URLs or preserve selection")) return false;
+        player->clearQueue();
+        player->enqueueMany({tone, QUrl(privateUrls[0]), tone, QUrl(privateUrls[1]), QUrl(plain), QUrl(privateUrls[2])});
+        player->move(2, 0);
+        player->save();
+        if (!check(player->queueSize() == 6 && player->index() == 1 && clean() &&
+                   settings.value("queue").toStringList() == QStringList{local,local,plain},
+                   "Checkpoint exposed a private URL or changed live entries")) return false;
+        player->move(0, 2);
+        player->save();
+        if (!check(settings.value("queueCheckpoint").toMap().value("index").toInt() == 0,
+                   "Checkpoint retained a stale selection")) return false;
+    }
+    // A partial older client write must not replace part of the committed state.
+    settings.setValue("queue", QStringList{plain});
+    settings.setValue("position", 750);
+    settings.sync();
+    {
+        const auto player = std::make_unique<Player>();
+        if (!check(player->queueSize() == 3 && player->source() == tone &&
+                   !player->playRequested() && player->position() == 0, "Mixed checkpoint generations")) return false;
+        player->clearQueue();
+    }
+    const auto empty = settings.value("queueCheckpoint").toMap();
+    settings.setValue("queue", QStringList{local});
+    for (const auto &invalid : QVariantList{empty, QByteArray("truncated"),
+             QVariantMap{{"version", 1}, {"queue", QStringList{local}}, {"index", 99}},
+             QVariantMap{{"version", 42}, {"queue", QStringList{local}}}}) {
+        settings.setValue("queueCheckpoint", invalid);
+        settings.sync();
+        const auto player = std::make_unique<Player>();
+        if (!check(player->queueSize() == 0 && player->index() == -1 && !player->playRequested(),
+                   "Empty or incompatible checkpoint revived stale rows")) return false;
+    }
+    return true;
+}
+
 static bool queuePersistence(const QTemporaryDir &data)
 {
     constexpr int count = 12000;
@@ -2321,6 +2445,8 @@ int main(int argc, char **argv)
 
     if (app.arguments().value(1) == "--navigation") return navigation(data) ? 0 : 1;
     if (app.arguments().value(1) == "--slow-checkpoint") return slowCheckpoint(data) ? 0 : 1;
+    if (app.arguments().value(1) == "--crash-checkpoint") return crashCheckpoint(data, app.arguments()) ? 0 : 1;
+    if (app.arguments().value(1) == "--queue-recovery") return queueRecovery(data) ? 0 : 1;
     if (app.arguments().value(1) == "--queue-persistence") return queuePersistence(data) ? 0 : 1;
     if (app.arguments().value(1) == "--reopen-checkpoint") {
         app.setApplicationName(app.arguments().at(2));
