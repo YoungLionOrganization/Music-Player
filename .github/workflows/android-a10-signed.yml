@@ -1,0 +1,116 @@
+name: Android A10 Signed APK
+on:
+  push:
+    branches:
+      - samsung-a10-optimized
+permissions:
+  contents: read
+jobs:
+  apk-armv7:
+    name: Android armeabi-v7a (Samsung A10)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Verify Android Java unit tests
+        run: |
+          javac -d "$RUNNER_TEMP" \
+            integrations/android/src/xyz/younglion/musicplayer/AudioRouting.java \
+            integrations/android/src/xyz/younglion/musicplayer/AudioType.java \
+            integrations/android/src/xyz/younglion/musicplayer/GrantQueue.java \
+            tests/android/AudioRoutingTest.java \
+            tests/android/AudioTypeTest.java \
+            tests/android/GrantQueueTest.java
+          java -cp "$RUNNER_TEMP" xyz.younglion.musicplayer.AudioRoutingTest
+          java -cp "$RUNNER_TEMP" xyz.younglion.musicplayer.AudioTypeTest
+          java -cp "$RUNNER_TEMP" xyz.younglion.musicplayer.GrantQueueTest
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.3'
+          target: android
+          arch: android_armv7
+          modules: qtmultimedia
+          cache: true
+      - name: Prepare Android SDK
+        shell: bash
+        run: |
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$sdkmanager"
+          printf 'y\n%.0s' {1..32} | "$sdkmanager" --licenses >/dev/null
+          "$sdkmanager" 'ndk;26.1.10909125' 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Build unsigned armeabi-v7a APK
+        shell: bash
+        run: |
+          export ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/26.1.10909125"
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE="$QT_ROOT_DIR/lib/cmake/Qt6/qt.toolchain.cmake" \
+            -DANDROID_ABI=armeabi-v7a -DANDROID_NDK="$ANDROID_NDK_ROOT" \
+            -DQT_ANDROID_TARGET_SDK_VERSION=35 -DBUILD_TESTING=OFF
+          cmake --build build --target apk --parallel 3
+      - name: Verify APK runtime libraries, locales, and DEX
+        shell: bash
+        run: |
+          apk=$(find build -type f -name '*-release-unsigned.apk' -print -quit)
+          test -n "$apk"
+          python3 tests/link-apk.py "$apk" armeabi-v7a
+          aapt="$ANDROID_HOME/build-tools/35.0.0/aapt2"
+          "$aapt" dump badging "$apk" > "$RUNNER_TEMP/apk-badging.txt"
+          grep -q 'launchable-activity:' "$RUNNER_TEMP/apk-badging.txt"
+          for locale in az tr ru de; do
+            grep -q "^locales:.*'$locale'" "$RUNNER_TEMP/apk-badging.txt"
+          done
+          python3 - "$apk" "$aapt" <<'PY'
+          import os, re, subprocess, sys, zipfile
+          apk, aapt = sys.argv[1], sys.argv[2]
+          with zipfile.ZipFile(apk) as z:
+              present = {os.path.basename(n) for n in z.namelist() if n.startswith("lib/armeabi-v7a/") and n.endswith(".so")}
+          res = subprocess.check_output([aapt, "dump", "resources", apk], text=True)
+          def arr(name):
+              m = re.search(rf"array/{name}\n\s+\(\) \(array\) size=\d+\n(.*?)(?=\n\s+(?:resource|type|Package)|\Z)", res, re.S)
+              assert m, f"Missing array/{name}"
+              return re.findall(r'"([^"]+)"', m.group(1))
+          missing = []
+          for entry in arr("bundled_libs") + arr("qt_libs"):
+              _, lib = entry.split(";", 1)
+              if f"lib{lib}.so" not in present:
+                  missing.append(f"lib{lib}.so")
+          for entry in arr("load_local_libs"):
+              _, libs = entry.split(";", 1)
+              for lib in libs.split(":"):
+                  if lib and lib not in present:
+                      missing.append(lib)
+          assert not missing, f"Missing QtLoader libs: {missing}"
+          print("All QtLoader libs verified present:", len(arr("qt_libs")), "qt_libs,", len(present), "total .so")
+          PY
+      - name: Sign and verify APK with release keystore
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          test -n "$KEYSTORE_BASE64" && test -n "$STORE_PASSWORD" && test -n "$KEY_ALIAS" && test -n "$KEY_PASSWORD"
+          umask 077
+          keystore=$(mktemp)
+          trap 'rm -- "$keystore"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          apk=$(find build -type f -name '*-release-unsigned.apk' -print -quit)
+          test -n "$apk"
+          mkdir -p dist
+          signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$signer" sign --ks "$keystore" --ks-type JKS --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD \
+            --out "dist/younglion-music-player-a10-optimized-armeabi-v7a.apk" "$apk"
+          "$signer" verify --verbose "dist/younglion-music-player-a10-optimized-armeabi-v7a.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-android-a10-armeabi-v7a
+          path: dist/younglion-music-player-a10-optimized-armeabi-v7a.apk
+          if-no-files-found: error
