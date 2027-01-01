@@ -22,6 +22,7 @@
 #include <QTcpSocket>
 #include <QGuiApplication>
 #include <QSettings>
+#include <QSemaphore>
 #include <QProcess>
 #include <QStandardPaths>
 #include <QTemporaryDir>
@@ -1499,6 +1500,49 @@ static bool queueClear(const QTemporaryDir &data)
     return ok;
 }
 
+// Hold the first disk write while the owner processes another burst. The
+// custom backend also detects serialization on the application thread.
+static bool slowCheckpoint(const QTemporaryDir &data)
+{
+    static QSemaphore started, resume;
+    static std::atomic_int writes = 0, rows = 0;
+    static std::atomic_bool blocked = false;
+    const auto format = QSettings::registerFormat("checkpoint",
+        [](QIODevice &device, QSettings::SettingsMap &values) {
+            QDataStream in(&device);
+            in >> values;
+            return in.status() == QDataStream::Ok;
+        },
+        [](QIODevice &device, const QSettings::SettingsMap &values) {
+            const int count = int(values.value("queue").toStringList().size());
+            if (count >= 12000) {
+                if (QThread::currentThread() == qApp->thread()) blocked = true;
+                if (writes++ == 0) {
+                    started.release();
+                    if (!resume.tryAcquire(1, 5000)) blocked = true;
+                }
+                rows = count;
+            }
+            QDataStream out(&device);
+            out << values;
+            return out.status() == QDataStream::Ok;
+        });
+    QSettings::setDefaultFormat(format);
+    QSettings::setPath(format, QSettings::UserScope, data.path());
+    const auto tone = QUrl::fromLocalFile(data.filePath("slow.wav"));
+    if (!writeWave(tone.toLocalFile())) return false;
+    const auto session = std::make_unique<Player>();
+    auto &player = *session;
+    player.enqueueMany(QVariantList(12000, tone));
+    if (!check(waitFor([] { return started.tryAcquire(); }), "No background write")) return false;
+    for (int i = 0; i < 8; ++i) player.enqueue(tone);
+    resume.release();
+    if (!check(waitFor([] { return rows == 12008; }) && writes == 2 && !blocked,
+               "Slow save stalled the UI or failed to coalesce edits")) return false;
+    player.clearQueue();
+    return check(emptyCheckpoint() && writes == 2, "Older write overtook clear");
+}
+
 static bool queuePersistence(const QTemporaryDir &data)
 {
     constexpr int count = 12000;
@@ -2263,6 +2307,7 @@ int main(int argc, char **argv)
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, data.path());
 
     if (app.arguments().value(1) == "--navigation") return navigation(data) ? 0 : 1;
+    if (app.arguments().value(1) == "--slow-checkpoint") return slowCheckpoint(data) ? 0 : 1;
     if (app.arguments().value(1) == "--queue-persistence") return queuePersistence(data) ? 0 : 1;
     if (app.arguments().value(1) == "--reopen-checkpoint") {
         app.setApplicationName(app.arguments().at(2));
