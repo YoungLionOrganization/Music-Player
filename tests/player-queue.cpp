@@ -1625,8 +1625,9 @@ static bool transitionEdits(const QTemporaryDir &data, int mode)
     player.setTransitionDuration(1000);
     player.setManualTransitions(false);
     player.setVolume(0.375);
-    enum Edit { Append, Move, Remove, Early, Late };
-    for (const auto edit : {Append, Move, Remove, Early, Late}) {
+    enum Edit { Append, Move, Remove, Early, Late, Duplicate, Cancel };
+    for (const auto edit : {Append, Move, Remove, Early, Late, Duplicate, Cancel}) {
+        if (edit == Cancel && mode != 1) continue;
         player.stop();
         player.clearQueue();
         player.enqueue(first);
@@ -1637,9 +1638,19 @@ static bool transitionEdits(const QTemporaryDir &data, int mode)
         QObject::connect(&player, &Player::transitionSettingsChanged, &observer, [&] {
             if (player.entryId() == id && player.transitioning()) ++attempts;
         });
-        const bool replace = edit == Move || edit == Remove;
-        if (replace) player.enqueueMany({missing, next});
+        const bool replace = edit == Move || edit == Remove || edit == Duplicate;
+        if (edit == Duplicate) player.enqueueMany({missing, missing, next});
+        else if (replace) player.enqueueMany({missing, next});
+        else if (edit == Cancel) player.enqueue(next);
         player.play();
+        if (edit == Cancel) {
+            if (!waitFor([&] { return player.transitioning(); })) return false;
+            player.playAt(0);
+            if (!check(waitFor([&] { return player.position() > 1500; }) && !player.transitioning() &&
+                       player.entryId() == id && attempts == 1,
+                       "Explicitly cancelled automatic fade restarted")) return false;
+            continue;
+        }
         if (replace) {
             if (!check(waitFor([&] {
                     return attempts && !player.transitioning() && player.position() >= 1250;
@@ -1650,7 +1661,15 @@ static bool transitionEdits(const QTemporaryDir &data, int mode)
             if (!waitFor([&] { return player.position() >= when; })) return false;
         }
         const auto before = player.position();
-        if (edit == Move) player.move(2, 1);
+        if (edit == Duplicate) {
+            // The same URL can become readable while its first occurrence
+            // remains blocked. Only changing the successor should retry it.
+            if (!QFile::copy(next.toLocalFile(), missing.toLocalFile())) return false;
+            player.move(3, 2);
+            if (!check(!player.transitioning() && attempts == 1, "Unrelated edit retried failed preload"))
+                return false;
+            player.move(3, 1);
+        } else if (edit == Move) player.move(2, 1);
         else if (edit == Remove) player.remove(1);
         else if (edit == Early) {
             player.enqueueMany({missing, next, first});
@@ -1665,7 +1684,8 @@ static bool transitionEdits(const QTemporaryDir &data, int mode)
         });
         qInfo() << "mode" << mode << "edit" << int(edit) << "at" << before << "attempts" << attempts
                 << "row" << player.index() << "generation" << generation << player.entryGeneration();
-        if (!check(advanced && player.index() == 1 && player.source() == next &&
+        const auto expected = edit == Duplicate ? missing : next;
+        if (!check(advanced && player.index() == 1 && player.source() == expected &&
                    player.entryGeneration() == generation + 1 && player.error().isEmpty(),
                    "Queue edit did not advance once to the replacement")) return false;
         if (!check(attempts == (replace ? 2 : edit == Late ? 0 : 1),

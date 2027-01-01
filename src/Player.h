@@ -424,6 +424,8 @@ private:
     void appendIds();
     void prepareFiles(const QList<QUrl> &files, int offset = -1);
     void finishAppend(int count);
+    void cancelTransitionForEdit();
+    void publishQueueEdit();
     void cancelAutomaticWrap();
     quint64 nextShuffleId() const {
         // Until a manual Previous commits, Next returns to the outgoing deck.
@@ -507,7 +509,7 @@ private:
     int m_pendingIndex = -1, m_fadeLength = 0;
     bool m_fading = false, m_incomingStarted = false, m_transitionGuard = false;
     bool m_fadeOut = false;
-    quint64 m_blockedSuccessor = 0;
+    quint64 m_attemptedSuccessor = 0;
     bool m_autoTransitions = true, m_manualTransitions = true;
     quint64 m_transitionSerial = 0;
     QSettings m_settings;
