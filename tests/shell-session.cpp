@@ -308,5 +308,26 @@ int verifyShellSession(Player &player, Plugins &plugins, QObject *window,
         !QMetaObject::invokeMethod(picker, "accepted") || !player.queueBuilding() ||
         !waitFor([&] { return !player.queueBuilding(); }) || player.queueSize() != size + 2 ||
         !player.paused() || player.entryId() != first) return 33;
+
+    // An immediate volume key after cancelling a blend must update the
+    // slider's master value without jumping the quieter output to it.
+    auto *volume = qmlContext(tracks)->objectForName("desktopVolume");
+    player.setTransitionMode(2);
+    player.setTransitionDuration(2000);
+    if (!volume || !click(playPause) || !waitFor([&] { return player.position() > 100; }) ||
+        !click(next) || !waitFor([&] {
+            return player.entryId() == second && player.transitioning() && player.position() > 0;
+        })) return 34;
+    player.setTransitionMode(0);
+    const auto gain = [&] { return outputs[0]->volume() + outputs[1]->volume(); };
+    const float startGain = gain();
+    const auto start = player.position();
+    const auto master = player.volume();
+    QKeyEvent louder(QEvent::KeyPress, Qt::Key_Right, Qt::NoModifier);
+    QCoreApplication::sendEvent(volume, &louder);
+    if (player.volume() <= master || gain() != startGain || !waitFor([&] {
+            return gain() == float(player.volume()) && player.position() > start;
+        }) || player.entryId() != second || !player.playing()) return 35;
+    qInfo() << "Volume key after cancellation" << startGain << gain() << start << player.position();
     return 0;
 }
