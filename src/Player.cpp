@@ -615,6 +615,7 @@ Player::Player(QObject *parent)
 
 Player::~Player()
 {
+    cancelQueueBuild();
     cancelStreamRetry();
 #ifdef Q_OS_ANDROID
     {
@@ -946,17 +947,24 @@ void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
     });
 }
 
-void Player::appendIds()
+void Player::cancelAutomaticWrap()
 {
     // A new turn belongs to this cycle. Retire only a speculative automatic
     // wrap, leaving manual requests and in-cycle handoffs intact.
-    if (m_ids.size() < m_queue.size() && m_automatic &&
+    if (m_automatic &&
         m_pendingIndex >= 0 && (m_shuffle ? !m_order.next() : m_pendingIndex == 0)) {
         cancelTransition();
         m_autoAttempted = false;
     }
+}
+
+void Player::appendIds()
+{
+    if (m_ids.size() < m_queue.size()) cancelAutomaticWrap();
     while (m_ids.size() < m_queue.size()) {
+        const int row = int(m_ids.size());
         m_ids.append(++m_lastId);
+        m_queueIndex.append(m_lastId, m_queue.at(row), row);
         if (m_shuffle) m_order.append(m_lastId);
     }
 }
@@ -968,7 +976,7 @@ int Player::nextIndex()
     if (m_shuffle) {
         auto id = nextShuffleId();
         if (!id && m_repeat == 1 && !pendingId()) id = m_order.wrap(m_ids, m_order.current());
-        return int(m_ids.indexOf(id));
+        return m_queueIndex.byId.value(id, -1);
     }
     if (current+1<m_queue.size()) return current+1;
     return m_repeat==1 ? 0 : -1;
@@ -1801,7 +1809,7 @@ void Player::rebuildQueueGroups(const QString &playlist, int removedGroup, Playl
         oldStart += group.count;
     }
     if (!changed && ids == m_ids) return;
-    const int newIndex = int(ids.indexOf(entryId()));
+    const auto active = entryId();
     // Pending crossfade indices refer to the old flattened queue. Cancel only
     // when the queue actually changes; the active decoder/position is retained
     // if its exact occurrence still exists.
@@ -1810,6 +1818,8 @@ void Player::rebuildQueueGroups(const QString &playlist, int removedGroup, Playl
     m_queueGroups = std::move(groups);
     if (m_shuffle) m_order.reconcile(m_ids, ids);
     m_ids = std::move(ids);
+    m_queueIndex.rebuild(m_ids, m_queue);
+    const int newIndex = m_queueIndex.byId.value(active, -1);
     if (newIndex >= 0) {
         m_index = newIndex;
         m_autoAttempted = false;
@@ -1858,6 +1868,7 @@ void Player::moveQueueGroup(int from, int to)
         m_ids.append(idSegments.at(i));
     }
     m_queue = std::move(next);
+    m_queueIndex.rebuild(m_ids, m_queue);
     m_autoAttempted = false;
     emit queueChanged();
     emit stateChanged();
@@ -1891,15 +1902,99 @@ void Player::enqueueMany(const QVariantList &urls)
 #endif
         accepted.append(url);
     }
-    if (accepted.isEmpty()) {
+    if (!accepted.isEmpty()) {
+        m_queue.append(accepted);
+        appendIds();
+    }
+    finishAppend(int(accepted.size()));
+}
+
+bool Player::enqueueFiles(const QList<QUrl> &files)
+{
+    if (queueBuilding() || files.isEmpty()) return false;
+    if (files.size() == 1) {
+        enqueue(files.first());
+        return true;
+    }
+    m_queueCancel = std::make_shared<std::atomic_bool>(false);
+    prepareFiles(files);
+    emit queueBuildingChanged();
+    return true;
+}
+
+void Player::cancelQueueBuild()
+{
+    if (m_queueCancel) m_queueCancel->store(true);
+}
+
+void Player::prepareFiles(const QList<QUrl> &files, int offset)
+{
+    // Only implicitly shared values cross threads. The worker owns the copies
+    // it modifies and never touches the model, settings or transport.
+    struct Batch {
+        QList<QUrl> urls;
+        QList<quint64> ids;
+        QueueIndex index;
+        quint64 lastId;
+    };
+    auto batch = std::make_shared<Batch>(Batch{m_queue, m_ids, m_queueIndex, m_lastId});
+    auto *watcher = new QFutureWatcher<void>(this);
+    connect(watcher, &QFutureWatcher<void>::finished, this,
+            [this, watcher, batch, base = m_ids, last = m_lastId] {
+        watcher->deleteLater();
+        const int count = int(batch->urls.size() - base.size());
+        // Retiring a wrap can emit signals and trigger another edit.
+        if (count && !m_queueCancel->load()) cancelAutomaticWrap();
+        if (!m_queueCancel->load()) {
+            // Edits won the race. Rebase only the validated suffix on the
+            // latest queue without repeating Android grant requests.
+            if (!base.isSharedWith(m_ids) || last != m_lastId) {
+                prepareFiles(batch->urls, int(base.size()));
+                return;
+            }
+            const int start = queueSize();
+            if (count) {
+                m_queue = std::move(batch->urls);
+                m_ids = std::move(batch->ids);
+                m_queueIndex = std::move(batch->index);
+                m_lastId = batch->lastId;
+                if (m_shuffle)
+                    for (int i = start; i < queueSize(); ++i) m_order.append(m_ids.at(i));
+            }
+            finishAppend(count);
+        }
+        m_queueCancel.reset();
+        emit queueBuildingChanged();
+    });
+    auto job = std::make_shared<QPromise<void>>();
+    job->start();
+    watcher->setFuture(job->future());
+    QThreadPool::globalInstance()->start([files, offset, batch, job, cancel = m_queueCancel] {
+        for (qsizetype i = qMax(0, offset); i < files.size() && !cancel->load(); ++i) {
+            const auto &url = files.at(i);
+            if (offset < 0) {
+                if (!supported(url)) continue;
+#ifdef Q_OS_ANDROID
+                persistDocument(url);
+#endif
+            }
+            batch->index.append(++batch->lastId, url, int(batch->urls.size()));
+            batch->urls.append(url);
+            batch->ids.append(batch->lastId);
+        }
+        job->finish();
+    });
+}
+
+void Player::finishAppend(int count)
+{
+    if (!count) {
         m_error = tr("Select a local file or enter an HTTP or HTTPS stream URL.");
         emit stateChanged();
         return;
     }
     m_error.clear();
-    m_queue.append(accepted);
-    appendIds();
-    appendQueueGroup({}, int(accepted.size()));
+    appendQueueGroup({}, count);
     if (m_index < 0)
         select(0);
     else
@@ -2100,11 +2195,13 @@ bool Player::movePlaylistTrack(const QString &name, int from, int to)
 
 void Player::replaceQueue(const QList<QUrl> &tracks, int index, bool startPlaying, const QString &playlist)
 {
+    cancelQueueBuild();
     cancelTransition();
     m_media->stop();
     if (!startPlaying) m_transport = PlaybackState::Stopped;
     m_queue = tracks;
     m_ids.clear();
+    m_queueIndex = {};
     m_order.reset({}, 0);
     appendIds();
     m_queueGroups.clear();
@@ -2143,7 +2240,7 @@ void Player::playLibraryTrack(const QUrl &url)
     // Playing a single library track is not a request to enqueue the library.
     // Keep explicitly queued tracks; select an existing entry or append just
     // the requested track. A cleared queue therefore stays a single-track queue.
-    int index = m_queue.indexOf(url);
+    int index = m_queueIndex.first.value(url, -1);
     if (index < 0) {
         index = m_queue.size();
         m_queue.append(url);
@@ -3405,6 +3502,7 @@ void Player::move(int from, int to)
     cancelTransition();
     m_queue.move(from, to);
     m_ids.move(from, to);
+    m_queueIndex.rebuild(m_ids, m_queue);
     if (m_index == from)
         m_index = to;
     else if (from < m_index && m_index <= to)
@@ -3428,7 +3526,7 @@ void Player::selectAfterRemoval(int fallback)
         } else {
             // Leave the last surviving selection available for explicit Play.
             if (playRequested()) m_transport = PlaybackState::Stopped;
-            if (m_order.current()) target = int(m_ids.indexOf(m_order.current()));
+            if (m_order.current()) target = m_queueIndex.byId.value(m_order.current(), -1);
         }
     }
     select(target);
@@ -3443,6 +3541,7 @@ void Player::remove(int index)
     m_queue.removeAt(index);
     const auto before = m_ids;
     m_ids.removeAt(index);
+    m_queueIndex.rebuild(m_ids, m_queue);
     if (m_shuffle) m_order.reconcile(before, m_ids);
     if (--m_queueGroups[group].count == 0) m_queueGroups.removeAt(group);
     if (index == m_index) {
@@ -3457,6 +3556,7 @@ void Player::remove(int index)
 
 void Player::clearQueue()
 {
+    cancelQueueBuild();
     closeTrackDetails();
     // Restore may have filtered every saved row. Flush that empty snapshot
     // without publishing a second selection or queue change.
@@ -3710,7 +3810,7 @@ void Player::previous()
     else if (m_shuffle && pendingId())
         cancelTransition();
     else if (m_shuffle && m_order.previous())
-        navigate(int(m_ids.indexOf(m_order.previous())), true);
+        navigate(m_queueIndex.byId.value(m_order.previous(), -1), true);
     else if (!m_shuffle && current > 0)
         navigate(current - 1, true);
     else if (current != m_index)

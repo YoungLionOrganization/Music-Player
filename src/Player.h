@@ -58,6 +58,7 @@ class Player final : public QObject
     Q_PROPERTY(QAbstractItemModel* queueModel READ queueModel CONSTANT)
     Q_PROPERTY(QAbstractItemModel* libraryModel READ libraryModel CONSTANT)
     Q_PROPERTY(QAbstractItemModel* selectedPlaylistModel READ selectedPlaylistModel CONSTANT)
+    Q_PROPERTY(bool queueBuilding READ queueBuilding NOTIFY queueBuildingChanged)
     Q_PROPERTY(int queueCount READ queueSize NOTIFY queueChanged)
     Q_PROPERTY(int queueGroupCount READ queueGroupCount NOTIFY queueChanged)
     Q_PROPERTY(QVariantList queueGroups READ queueGroups NOTIFY queueChanged)
@@ -242,6 +243,9 @@ public:
 
     Q_INVOKABLE void enqueue(QUrl url);
     Q_INVOKABLE void enqueueMany(const QVariantList &urls);
+    bool queueBuilding() const { return bool(m_queueCancel); }
+    Q_INVOKABLE bool enqueueFiles(const QList<QUrl> &files);
+    Q_INVOKABLE void cancelQueueBuild();
     Q_INVOKABLE void enqueueStream(const QString &address);
     Q_INVOKABLE bool savePlaylist(const QString &name);
     Q_INVOKABLE bool createPlaylist(const QString &name);
@@ -328,6 +332,7 @@ signals:
     void activeTagsChanged();
     void outputsChanged();
     void queueChanged();
+    void queueBuildingChanged();
     void libraryChanged();
     void libraryFieldChanged();
     void watchRootChanged();
@@ -414,6 +419,9 @@ private:
         return m_pendingBackward && pendingId() && (m_shuffle || m_pendingIndex == 0);
     }
     void appendIds();
+    void prepareFiles(const QList<QUrl> &files, int offset = -1);
+    void finishAppend(int count);
+    void cancelAutomaticWrap();
     quint64 nextShuffleId() const {
         // Until a manual Previous commits, Next returns to the outgoing deck.
         return m_pendingBackward && pendingId() ? entryId() : m_order.next(pendingId());
@@ -516,6 +524,21 @@ private:
     QList<QUrl> m_queue;
     QList<quint64> m_ids;
     quint64 m_lastId = 0;
+    struct QueueIndex {
+        QHash<quint64, int> byId;
+        QHash<QUrl, int> first;
+        void append(quint64 id, const QUrl &url, int row) {
+            byId.insert(id, row);
+            if (!first.contains(url)) first.insert(url, row);
+        }
+        void rebuild(const QList<quint64> &ids, const QList<QUrl> &urls) {
+            byId.clear();
+            first.clear();
+            byId.reserve(ids.size());
+            for (int i = 0; i < ids.size(); ++i) append(ids.at(i), urls.at(i), i);
+        }
+    } m_queueIndex;
+    std::shared_ptr<std::atomic_bool> m_queueCancel;
     younglion::ShuffleOrder m_order;
     bool m_pendingBackward = false;
     QVariantList m_waveform;

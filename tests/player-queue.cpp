@@ -1492,6 +1492,123 @@ static bool queueClear(const QTemporaryDir &data)
     return ok;
 }
 
+static bool queueBuild(const QTemporaryDir &data)
+{
+    const auto tone = QUrl::fromLocalFile(data.filePath("active.wav"));
+    if (!writeWave(tone.toLocalFile(), 12)) return false;
+    const auto session = std::make_unique<Player>();
+    auto &player = *session;
+    player.setVisualizationActive(true);
+    player.enqueue(tone);
+    QList<QUrl> files;
+    for (int i = 0; i < 12000; ++i)
+        files.append(QUrl::fromLocalFile(data.filePath(QString("row-%1.wav").arg(i))));
+    files.insert(200, QUrl("https://"));
+    files.append(tone);
+    files.append(tone);
+    player.play();
+    if (!check(waitFor([&] { return player.position() > 100 && player.scopeRms() > 0; }),
+               "No playback before queue build")) return false;
+    const auto entry = player.entryId();
+    const auto generation = player.entryGeneration();
+    const auto position = player.position();
+    const auto rss = residentKiB();
+    QElapsedTimer clock;
+    clock.start();
+    int changes = 0;
+    qint64 published = -1;
+    QObject observer;
+    QObject::connect(&player, &Player::queueChanged, &observer, [&] {
+        ++changes;
+        published = clock.elapsed();
+    });
+    if (!player.enqueueFiles(files)) return false;
+    const auto dispatch = clock.nsecsElapsed() / 1000;
+    qInfo() << "Dispatch us" << dispatch << "changes" << changes << "rows" << player.queueSize()
+            << "RSS KiB" << rss << residentKiB();
+    if (!check(changes == 0 && player.queueSize() == 1,
+               "File selection built and published inline")) return false;
+    if (!check(player.queueBuilding() && !player.enqueueFiles(files),
+               "A second file job overlapped the first")) return false;
+    qint64 last = 0, gap = 0;
+    auto tick = [&] {
+        const auto now = clock.elapsed();
+        gap = qMax(gap, now - last);
+        last = now;
+    };
+    QTimer heartbeat;
+    QObject::connect(&heartbeat, &QTimer::timeout, &observer, tick);
+    heartbeat.start(5);
+    if (!waitFor([&] { return !player.queueBuilding(); }, 10000)) return false;
+    tick();
+    heartbeat.stop();
+    qInfo() << "Published ms" << published << "finished ms" << last << "max event gap ms" << gap
+            << "RSS KiB" << residentKiB();
+    if (!check(changes == 1 && player.queueSize() == 12003 && player.queueGroupCount() == 1 &&
+               player.entryId() == entry && player.entryGeneration() == generation &&
+               waitFor([&] { return player.position() > position && player.scopeRms() > 0; }),
+               "File batch changed playback or published partially")) return false;
+    qInfo() << "Entry" << entry << "generation" << generation << "position ms" << position
+            << player.position() << "RMS" << player.scopeRms();
+    auto *model = player.queueModel();
+    for (int i = 0; i < 12002; ++i) {
+        const auto expected = files.at(i < 200 ? i : i + 1);
+        if (model->data(model->index(i + 1, 0), TrackListModel::UrlRole).toUrl() != expected)
+            return check(false, "Selection order or duplicate changed");
+    }
+
+    changes = 0;
+    if (!player.enqueueFiles(files)) return false;
+    clock.restart();
+    player.pause();
+    qInfo() << "Pause us" << clock.nsecsElapsed() / 1000;
+    player.cancelQueueBuild();
+    const auto idle = [&] { return !player.queueBuilding(); };
+    if (!check(waitFor(idle) && !changes && player.paused() && !player.playing(),
+               "Cancellation appended rows or undid pause")) return false;
+    if (!player.enqueueFiles(files)) return false;
+    player.clearQueue();
+    if (!check(waitFor(idle) && changes == 1 && !player.queueSize(), "Clear revived a batch")) return false;
+    if (!player.enqueueFiles(files)) return false;
+    player.clearQueue();
+    if (!check(waitFor(idle) && changes == 1 && !player.queueSize(), "Empty clear revived a batch")) return false;
+
+    if (!player.createPlaylist("Saved") || !player.addToPlaylist("Saved", {tone}) ||
+        !player.enqueueFiles(files) || !player.loadPlaylist("Saved", false)) return false;
+    if (!check(waitFor(idle) && player.queueSize() == 1 && !player.playRequested(),
+               "Replacement inherited pending files")) return false;
+    const auto linked = player.entryId();
+    if (!player.enqueueFiles(files)) return false;
+    player.enqueue(tone);
+    player.setShuffle(true);
+    if (!check(waitFor(idle) && player.queueSize() == 12004 && player.entryId() == linked &&
+               player.queueGroupCount() == 2 && player.canGoNext() && !player.playRequested(),
+               "Rebase lost an intervening edit or shuffle state")) return false;
+    player.setShuffle(false);
+    player.clearQueue();
+    if (!player.enqueueFiles({QUrl("https://"), QUrl()})) return false;
+    if (!check(waitFor(idle) && !player.queueSize() && !player.error().isEmpty(),
+               "Unsupported batch changed the queue or omitted the error")) return false;
+    const auto other = QUrl::fromLocalFile(data.filePath("other.wav"));
+    if (!writeWave(other.toLocalFile(), 2) || !player.addLibraryTracks({tone, other})) return false;
+    player.enqueueMany({other, tone, tone});
+    player.playLibraryTrack(tone);
+    const auto first = player.entryId();
+    if (!check(player.index() == 1, "Library lookup skipped the first duplicate")) return false;
+    player.move(2, 0);
+    player.playLibraryTrack(tone);
+    if (!check(player.index() == 0 && player.entryId() != first, "Stale lookup after move")) return false;
+    player.remove(0);
+    player.playLibraryTrack(tone);
+    if (!check(player.index() == 1 && player.entryId() == first, "Stale lookup after removal")) return false;
+    player.clearQueue();
+    player.playLibraryTrack(tone);
+    if (!check(player.queueSize() == 1 && player.entryId() != first, "Stale lookup after clear")) return false;
+    player.stop();
+    // The worker may still be running when its owner is destroyed.
+    return player.enqueueFiles(files);
+}
+
 static bool queueScale(const QTemporaryDir &data)
 {
     constexpr int count = 12000;
@@ -2065,6 +2182,7 @@ int main(int argc, char **argv)
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, data.path());
 
     if (app.arguments().value(1) == "--navigation") return navigation(data) ? 0 : 1;
+    if (app.arguments().value(1) == "--queue-build") return queueBuild(data) ? 0 : 1;
     if (app.arguments().value(1) == "--queue-scale") return queueScale(data) ? 0 : 1;
     if (app.arguments().value(1) == "--queue-clear") return queueClear(data) ? 0 : 1;
     if (app.arguments().value(1) == "--reopen-cleared") {
