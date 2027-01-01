@@ -301,6 +301,14 @@ Repeat active and overlapping switches, unplug, reconnect and suspend with PipeW
 
 **Contract / acceptance:** Test smooth endpoints, attenuation-before-raise order, master volume/headroom for correlated material, cancel/seek/stop and exact final gains; actual waveform capture required for audible claim.
 
+#### 4.3.1 Bound gain changes when replacing or cancelling transitions
+
+[Issue #89](https://github.com/YoungLionOrganization/Music-Player/issues/89) covers interrupted blends. Verify the envelope endpoints and the sum of both gains after each output write. During playback, a replacement starts from the surviving gain. On cancellation, retire the other output and increase the surviving gain by at most one tenth of the current master per timer tick, subject to output precision. Repeated volume commands must preserve the ramp. Apply reductions and mute immediately. Verify final gains, entry identity and progress with decoded audio. Never wait for gain recovery to pause, stop or suspend on focus loss.
+
+#### 4.3.2 Measure interrupted transitions on hardware
+
+Repeat #89 with physical device output capture. Compare rapid navigation, seek, pause, disabling effects and volume changes with uninterrupted transitions. Record sample discontinuities, clipping and underruns independently of the control values and software monitor. Keep the broader listening matrix in 4.2 open until separately verified.
+
 ### 4.4 Implement compatible true gapless playback
 
 **MP-02 implementation.** The Qt 6.8 QMediaPlayer API in this application has no next-source sample scheduling or reliable encoder padding contract. The two decks have independent output clocks. The analysis tap runs after decode and cannot splice the rendered stream. No selected backend exposes a verified sample-exact mode through this interface. With overlap off, use ordinary end-of-media advancement. With overlap on, retain the local dual-deck transition and single-source fallback. A shared PCM sink would need a separate timing, focus, routing and codec qualification before advertising seamless output.
