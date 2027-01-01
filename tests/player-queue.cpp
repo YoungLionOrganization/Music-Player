@@ -1290,7 +1290,9 @@ static bool queueClear(const QTemporaryDir &data)
     settings.setValue("index", 0);
     settings.setValue("position", 850);
     settings.sync();
-    Player player;
+    // Keep analysis buffers off the Windows test stack, including in the restart branch.
+    const auto session = std::make_unique<Player>();
+    auto &player = *session;
     if (!check(player.queueSize() == 0, "Unsupported entry unexpectedly restored")) return false;
     int changes = 0;
     QObject observer;
@@ -1886,10 +1888,10 @@ int main(int argc, char **argv)
         app.setApplicationName(app.arguments().at(2));
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, app.arguments().at(3));
         if (!check(emptyCheckpoint(), "Clear was not flushed to disk")) return 1;
-        Player player;
-        return check(player.index() == -1 && player.queueSize() == 0 && player.queueGroups().isEmpty() &&
-                     player.libraryCount() == 1 && player.playlistTracks("Saved").size() == 2 &&
-                     player.playlistTracks("Empty").size() == 1 && !player.playRequested(),
+        const auto player = std::make_unique<Player>();
+        return check(player->index() == -1 && player->queueSize() == 0 && player->queueGroups().isEmpty() &&
+                     player->libraryCount() == 1 && player->playlistTracks("Saved").size() == 2 &&
+                     player->playlistTracks("Empty").size() == 1 && !player->playRequested(),
                      "Restart resurrected the queue or lost saved tracks") ? 0 : 1;
     }
     if (app.arguments().value(1) == "--restore-case")
