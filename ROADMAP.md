@@ -99,7 +99,7 @@ Dependencies: 1/5 before 4 and platform transport; 6/7 before 8/9; 10 before 11;
   - [x] 5.1 Use a stable shuffle bag — [MP-14 evidence](#mp-14-shuffle-cycles) — [#3](https://github.com/YoungLionOrganization/Music-Player/issues/3) — [Architecture L326–L332](ARCHITECTURE.md#L326-L332)
   - [x] 5.2 Track actual shuffle playback history — [MP-15 evidence](#mp-15-shuffle-history) — [#4](https://github.com/YoungLionOrganization/Music-Player/issues/4) — [Architecture L334–L338](ARCHITECTURE.md#L334-L338)
   - [x] 5.3 Define stable queue-entry identity — [MP-16 evidence](#mp-16-queue-identity) — [Architecture L340–L342](ARCHITECTURE.md#L340-L342)
-  - [ ] 5.4 Qualify grouped queue operations — [Architecture L344–L346](ARCHITECTURE.md#L344-L346)
+  - [x] 5.4 Qualify grouped queue operations — [MP-17 evidence](#mp-17-grouped-queue-edits) — [Architecture L344–L346](ARCHITECTURE.md#L344-L346)
   - [ ] 5.5 Validate clear queue contract — [Architecture L348–L350](ARCHITECTURE.md#L348-L350)
   - [ ] 5.6 Qualify repeat, next, previous and seek — [Architecture L352–L354](ARCHITECTURE.md#L352-L354)
   - [ ] 5.7 Avoid large queue construction stalls — [Architecture L356–L358](ARCHITECTURE.md#L356-L358)
@@ -601,3 +601,15 @@ On Linux x64 with Qt 6.8.2 and FFmpeg 7.1.5, `ctest --test-dir build -R '^queue-
 In an isolated Linux D-Bus session, two copies of a three-second 440 Hz WAV advanced automatically from t1 to t2. Deck A produced PCM and position updates at generations 1 and 2 with no focus request. A paused MPRIS SetPosition for t1 at 2,400 ms left t2 at 92 ms. Previous and Next restored t2. Play advanced to 2,786 ms without a corrective seek. The PulseAudio null sink monitor measured RMS 1,433 over 1.5 seconds of signed 16-bit mono at 44.1 kHz.
 
 At [f64bd2f](https://github.com/YoungLionOrganization/Music-Player/commit/f64bd2f249574f5d4e8ae0703da15b9599372eae), `ctest --test-dir build -j1 --output-on-failure` passed 67/67 locally in 170.48 seconds. [All nine delivery jobs](https://github.com/YoungLionOrganization/Music-Player/actions/runs/53070079737) passed. The regression passed on Linux, Windows and macOS on x64 and arm64. Android CI built the app. Physical media controls and speaker output remain unverified.
+
+## MP-17 Grouped queue edits
+
+At 078c46e the [queue-groups regression](tests/player-queue.cpp) read an empty group key for row 0 during insertion. Removing the only remaining track after the active one left Next enabled. [831c0fe](https://github.com/YoungLionOrganization/Music-Player/commit/831c0fe188aeb9432638a483d92e075a42e4ff75) published [group boundaries](src/TrackListModel.h) with the rows and refreshed navigation after removal. The [shell-session test](tests/shell-session.cpp) then found that an open menu still targeted row 1 after an empty linked group gained a track ahead of it. [1ba7c83](https://github.com/YoungLionOrganization/Music-Player/commit/1ba7c832b343c2f73a45f6433da3ea0c1ed7de76) cleared the index and closed the menu. The bundled Next button disabled after tail removal.
+
+On Linux x64 with Qt 6.8.3 and no audio device, `ctest --test-dir build -R '^(queue-groups|shell-session)$' --repeat until-fail:3 --output-on-failure` passed all six executions. Two- and five-second mono 16 kHz WAVs exercised group and manual moves, invalid requests, removal, empty links and two subscriptions to one playlist. Only the remaining subscription grew. The paused selection and offset survived edits. Invalid operations emitted no queue changes.
+
+In a separate Qt 6.8.2 offscreen probe, the group dialog’s down arrow moved the playing group from first to second. Entry 2 moved from row 1 to 3 and stayed on generation 2. The queue view had disabled analysis. With a measurement consumer enabled, position advanced from 256 to 448 ms with decoded RMS 0.173. After Pause, Unlink and Remove on the other group, entry 2 remained paused at row 1. The saved playlist retained both tracks.
+
+An isolated Linux MPRIS session restored a manual track followed by a linked group containing the same three-second 440 Hz WAV. Deck A advanced automatically from t1 to t2 on generations 1 and 2 with no focus request. A stale seek for t1 left t2 at 92 ms. Paused Previous and Next returned to t2. Play advanced to 2,693 ms without a corrective seek. A 1.5-second PulseAudio null sink monitor sample measured RMS 1,433 in signed 16-bit mono at 44.1 kHz.
+
+At [1f0d497](https://github.com/YoungLionOrganization/Music-Player/commit/1f0d497ef8a6ff868d892f9d31c4eff6b3a4eeed), `ctest --test-dir build -j1 --output-on-failure` passed 68/68 locally in 178.80 seconds on Linux x64 with Qt 6.8.2 and FFmpeg 7.1.5. [All nine delivery jobs](https://github.com/YoungLionOrganization/Music-Player/actions/runs/53083072206) passed. Both regressions passed on Linux, Windows and macOS on x64 and arm64. Android CI built the app. Physical media controls and speaker output remain unverified.
