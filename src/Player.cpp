@@ -456,6 +456,9 @@ Player::Player(QObject *parent)
     m_transitionTimer.setInterval(10);
     connect(&m_transitionTimer,&QTimer::timeout,this,&Player::tickTransition);
     connectDeck(&m_deckA,&m_tapA);
+#ifndef Q_OS_ANDROID
+    ensureSecondaryDeck();
+#endif
     m_queueModel.setLabel([this](const QUrl &url) { return displayLabel(url); });
     connect(this, &Player::queueChanged, this, [this] {
         m_queueDirty = true;
@@ -640,6 +643,7 @@ Player::~Player()
         m_metadataProbe->disconnect(this);
         m_metadataProbe->stop();
         m_metadataProbe->setSource(QUrl());
+        m_metadataProbe.reset();
     }
     m_deckA.disconnect(this);
     m_tapA.disconnect(this);
@@ -649,8 +653,13 @@ Player::~Player()
         m_deckB->stop();
         m_deckB->setAudioOutput(nullptr);
         m_deckB->setAudioBufferOutput(nullptr);
+        m_deckB.reset();
     }
-    if (m_tapB) m_tapB->disconnect(this);
+    if (m_tapB) {
+        m_tapB->disconnect(this);
+        m_tapB.reset();
+    }
+    m_outputB.reset();
 }
 
 QStringList Player::outputNames() const
@@ -992,7 +1001,7 @@ static bool isTransitionEligibleUrl(const QUrl &url)
 void Player::ensureSecondaryDeck()
 {
     if (m_deckB) return;
-    m_outputB = std::make_unique<QAudioOutput>();
+    m_outputB = std::make_unique<QAudioOutput>(this);
     m_tapB = std::make_unique<QAudioBufferOutput>();
     m_deckB = std::make_unique<QMediaPlayer>();
 #ifndef Q_OS_ANDROID
