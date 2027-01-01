@@ -409,6 +409,7 @@ private:
     bool m_firstPcm = false, m_firstPosition = false;
     void connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap);
     void syncSystemAudioOutput();
+    void applyAudioOutput(bool pinnedDefault);
     void checkMp3Duration();
     bool unsafeMp3Seek() const;
     QFutureWatcher<qint64> *m_mp3Probe = nullptr;
@@ -451,6 +452,10 @@ private:
     QMediaDevices m_mediaDevices;
     QList<QAudioDevice> m_outputs;
     QByteArray m_outputId;
+#ifdef MUSICPLAYER_PULSE
+    std::unique_ptr<class PulseOutputWatch> m_outputWatch;
+    void watchOutput();
+#endif
     QAudioOutput m_outputA, m_outputB;
     QAudioBufferOutput m_tapA, m_tapB;
     QMediaPlayer m_deckA, m_deckB;

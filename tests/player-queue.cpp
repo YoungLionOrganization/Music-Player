@@ -1614,6 +1614,126 @@ static bool crashCheckpoint(const QTemporaryDir &data, const QStringList &args)
                  !player->playRequested() && !player->playing(), "Interrupted save lost committed state");
 }
 
+static bool outputRouting(const QString &root, const QString &phase)
+{
+    const auto tone = QUrl::fromLocalFile(QDir(root).filePath("route.wav"));
+    QCoreApplication::setApplicationName("Route-" + QFileInfo(root).fileName());
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, root);
+    Player player;
+    const auto outputs = player.findChildren<QAudioOutput *>(QString(), Qt::FindDirectChildrenOnly);
+    auto *devices = player.findChild<QMediaDevices *>();
+    if (!devices || outputs.size() != 2) return false;
+    const auto routed = [&](const QByteArray &id) {
+        return outputs[0]->device().id() == id && outputs[1]->device().id() == id;
+    };
+    const auto choice = [](const QByteArray &id) {
+        const auto list = QMediaDevices::audioOutputs();
+        for (int i = 0; i < list.size(); ++i)
+            if (list.at(i).id() == id) return i + 1;
+        return -1;
+    };
+    const auto step = [&](const char *command) {
+        qInfo() << command << player.index() << player.entryGeneration() << player.position();
+        std::puts(command);
+        std::fflush(stdout);
+        const auto ack = QDir(root).filePath("done");
+        return waitFor([&] { return QFile::exists(ack) && QFile::remove(ack); }, 8000);
+    };
+    int events = 0;
+    QObject observer;
+    QObject::connect(devices, &QMediaDevices::audioOutputsChanged, &observer, [&] { ++events; });
+    bool coherent = true;
+    QObject::connect(&player, &Player::outputsChanged, &observer, [&] {
+        const int index = player.outputIndex();
+        const auto expected = index ? QMediaDevices::audioOutputs().value(index - 1) :
+                                      QMediaDevices::defaultAudioOutput();
+        if (!routed(expected.id())) coherent = false;
+    });
+    qInfo() << phase << "initial" << player.outputIndex();
+    if (phase == "select") {
+        if (!writeWave(tone.toLocalFile(), 30) || !routed("Primary") || choice("Other") < 1) return false;
+        player.setVolume(0.375);
+        player.enqueueMany({tone, tone});
+        player.play();
+        if (!waitFor([&] { return player.position() > 100; })) return false;
+        const auto first = player.entryId();
+        const auto generation = player.entryGeneration();
+        const auto start = player.position();
+        if (!step("default Other") || !check(waitFor([&] { return routed("Other"); }),
+                                             "Active default change missed")) return false;
+        if (!step("measure Other") || player.entryId() != first || player.entryGeneration() != generation ||
+            player.outputIndex() != 0 || !events || player.volume() != 0.375 ||
+            player.position() <= start || outputs[0]->volume() != 0.375f || outputs[1]->volume() != 0.f)
+            return check(false, "Active route change lost progress or gain");
+        player.setTransitionMode(2);
+        player.setTransitionDuration(10000);
+        player.next();
+        if (!waitFor([&] { return player.index() == 1 && player.transitioning() && player.position() > 200; }))
+            return false;
+        const auto second = player.entryId();
+        const auto incoming = player.entryGeneration();
+        if (!step("default Primary") || !waitFor([&] { return routed("Primary"); }) ||
+            !step("measure Primary") || !player.transitioning() || player.entryId() != second ||
+            player.entryGeneration() != incoming || player.position() <= 200 || player.volume() != 0.375)
+            return check(false, "Default change disrupted overlap");
+        player.setOutputIndex(choice("Other"));
+        if (!routed("Other") || !step("measure Other") || player.entryId() != second ||
+            player.entryGeneration() != incoming || !player.transitioning() ||
+            outputs[0]->volume() <= 0 || outputs[1]->volume() <= 0 ||
+            std::abs(outputs[0]->volume() + outputs[1]->volume() - 0.375f) > 0.0001f)
+            return check(false, "Explicit route change disturbed overlap gains");
+        const int row = player.outputIndex();
+        if (!step("reorder Other") || !waitFor([&] {
+                return player.outputIndex() != row && player.outputIndex() == choice("Other");
+            }) || !routed("Other") || player.entryId() != second)
+            return check(false, "Output identity lost on reorder");
+        qInfo() << "Pinned row" << row << "->" << player.outputIndex();
+        player.pause();
+        qInfo() << "Output events" << events << "coherent" << coherent;
+        return check(coherent, "Observers saw an old route after selection changed");
+    }
+    if (phase == "restore") {
+        if (!check(player.outputIndex() == choice("Other") && routed("Other") && !player.playRequested(),
+                   "Explicit route not restored")) return false;
+        const auto before = player.position();
+        player.play();
+        if (!waitFor([&] { return player.position() > before + 100; })) return false;
+        const auto entry = player.entryId();
+        const auto generation = player.entryGeneration();
+        const auto changeDefault = [&](const char *command, const QByteArray &id) {
+            const int previous = events;
+            return step(command) && waitFor([&] {
+                return events > previous && QMediaDevices::defaultAudioOutput().id() == id;
+            });
+        };
+        if (!changeDefault("default Other", "Other") || !changeDefault("default Primary", "Primary") ||
+            !routed("Other") || player.outputIndex() != choice("Other") || !step("measure Other"))
+            return check(false, "Explicit choice did not survive default changes");
+        const auto position = player.position();
+        if (!step("remove Other") || !waitFor([&] { return routed("Primary") && !player.outputIndex(); }) ||
+            !step("measure Primary") || player.entryId() != entry || player.entryGeneration() != generation ||
+            player.position() <= position || player.volume() != 0.375 || player.outputNames().size() != 2)
+            return check(false, "Selected sink removal did not fall back");
+        player.pause();
+        const auto paused = player.position();
+        if (!step("attach Other") || !waitFor([&] { return player.outputNames().size() == 3; }) ||
+            !routed("Primary") || player.outputIndex() || !player.paused() || player.position() != paused)
+            return check(false, "Reconnect changed the paused session");
+        return coherent && events >= 3;
+    }
+    if (player.outputIndex() || !routed("Primary") || player.playRequested() ||
+        QSettings().contains("audio/linuxOutput")) return check(false, "Missing sink preference survived");
+    if (phase == "missing") return choice("Other") < 0;
+    if (phase != "fallback" || choice("Other") < 1) return false;
+    player.setOutputIndex(choice("Other"));
+    player.setOutputIndex(-1);
+    if (!routed("Other")) return false;
+    player.setOutputIndex(0);
+    if (!routed("Primary") || QSettings().contains("audio/linuxOutput")) return false;
+    player.setOutputIndex(choice("Other"));
+    return coherent && routed("Other") && QSettings().contains("audio/linuxOutput");
+}
+
 static bool queueRecovery(const QTemporaryDir &data)
 {
     const auto tone = QUrl::fromLocalFile(data.filePath("recovery.wav"));
@@ -2467,6 +2587,8 @@ int main(int argc, char **argv)
     QSettings::setDefaultFormat(QSettings::IniFormat);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, data.path());
 
+    if (app.arguments().value(1) == "--output-routing")
+        return outputRouting(app.arguments().value(2), app.arguments().value(3)) ? 0 : 1;
     if (app.arguments().value(1) == "--navigation") return navigation(data) ? 0 : 1;
     if (app.arguments().value(1) == "--slow-checkpoint") return slowCheckpoint(data) ? 0 : 1;
     if (app.arguments().value(1) == "--crash-checkpoint") return crashCheckpoint(data, app.arguments()) ? 0 : 1;

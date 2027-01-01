@@ -11,6 +11,10 @@
 #include <QAudioBuffer>
 #include <QAudioDevice>
 #include <QCoreApplication>
+#ifdef MUSICPLAYER_PULSE
+#include "PulseOutputWatch.h"
+#include <QCryptographicHash>
+#endif
 #include <QGuiApplication>
 #include <QDir>
 #include <QDirIterator>
@@ -366,10 +370,34 @@ Java_xyz_younglion_musicplayer_AudioDocuments_folderContentsChanged(JNIEnv *, jc
 }
 #endif
 
+#ifdef MUSICPLAYER_PULSE
+static constexpr auto linuxOutputKey = "audio/linuxOutput";
+
+static QByteArray outputFingerprint(const QByteArray &id)
+{
+    // Pulse sink names can contain a Bluetooth address. Store neither the
+    // raw identifier nor a potentially ambiguous display name.
+    return QCryptographicHash::hash(id, QCryptographicHash::Sha256);
+}
+#endif
+
 Player::Player(QObject *parent)
     : QObject(parent), m_mediaDevices(this), m_outputA(this), m_outputB(this)
 {
     m_traceClock.start();
+#ifdef MUSICPLAYER_PULSE
+    const auto savedOutput = m_settings.value(linuxOutputKey).toByteArray();
+    if (!savedOutput.isEmpty()) {
+        for (const auto &device : QMediaDevices::audioOutputs()) {
+            if (!device.id().isEmpty() && outputFingerprint(device.id()) == savedOutput) {
+                m_outputId = device.id();
+                break;
+            }
+        }
+        if (m_outputId.isEmpty()) m_settings.remove(linuxOutputKey);
+        else watchOutput();
+    }
+#endif
     // A default-constructed QAudioOutput resolves the current default device,
     // but does not bind its device property to later system default changes.
     connect(&m_mediaDevices, &QMediaDevices::audioOutputsChanged,
@@ -676,28 +704,71 @@ int Player::outputIndex() const
 void Player::setOutputIndex(int index)
 {
     if (index < 0 || index > m_outputs.size()) return;
-    m_outputId = index ? m_outputs[index - 1].id() : QByteArray();
-    syncSystemAudioOutput();
+    m_outputId = index ? m_outputs.at(index - 1).id() : QByteArray();
+#ifdef MUSICPLAYER_PULSE
+    if (m_outputId.isEmpty()) m_settings.remove(linuxOutputKey);
+    else m_settings.setValue(linuxOutputKey, outputFingerprint(m_outputId));
+    watchOutput();
+#endif
+    applyAudioOutput(false);
 }
+
+#ifdef MUSICPLAYER_PULSE
+void Player::watchOutput()
+{
+    m_outputWatch.reset();
+    if (m_outputId.isEmpty()) return;
+    m_outputWatch = std::make_unique<PulseOutputWatch>(m_outputId, [this] {
+        const auto removed = m_outputId;
+        m_outputs.removeIf([&](const QAudioDevice &device) { return device.id() == removed; });
+        setOutputIndex(0);
+    });
+}
+#endif
 
 void Player::syncSystemAudioOutput()
 {
     // A row number is valid only for the snapshot shown to the user. Track
     // the selected ID through reorderings and fall back on disconnection.
+    const int previous = outputIndex();
+    const bool pinnedDefault = previous && m_outputs.at(previous - 1).isDefault();
     m_outputs = QMediaDevices::audioOutputs();
+    applyAudioOutput(pinnedDefault);
+}
+
+void Player::applyAudioOutput(bool pinnedDefault)
+{
     const int selected = outputIndex();
-    if (!selected) m_outputId.clear();
+    if (!selected && !m_outputId.isEmpty()) {
+        m_outputId.clear();
+#ifdef MUSICPLAYER_PULSE
+        m_settings.remove(linuxOutputKey);
+        m_outputWatch.reset();
+#endif
+    }
     const auto device = selected ? m_outputs[selected - 1] : QMediaDevices::defaultAudioOutput();
-    emit outputsChanged();
-    if (device.isNull()) return;
 
     // Switch only the output route, never the media source, position, volume,
     // active deck or queue. Both decks must follow the same route
     // so an incoming crossfade cannot play through the previous device.
     for (auto *output : {&m_outputA, &m_outputB}) {
-        if (output->device().id() != device.id())
+        if (!device.isNull() && output->device().id() != device.id())
             output->setDevice(device);
     }
+#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+    // PulseAudio can move a stream away from the former default even
+    // when Qt still reports our pinned device. Rebind the sinks only.
+    if (pinnedDefault && selected && !device.isDefault()) {
+        for (auto *deck : {&m_deckA, &m_deckB}) {
+            auto *output = deck->audioOutput();
+            deck->setAudioOutput(nullptr);
+            deck->setAudioOutput(output);
+        }
+    }
+#else
+    Q_UNUSED(pinnedDefault)
+#endif
+    emit outputsChanged();
 }
 
 qint64 Player::duration() const

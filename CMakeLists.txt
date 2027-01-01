@@ -42,6 +42,17 @@ qt_add_plugin(DefaultAppearance STATIC CLASS_NAME DefaultAppearance plugins/Defa
 target_include_directories(DefaultAppearance PRIVATE sdk)
 target_link_libraries(DefaultAppearance PRIVATE Qt6::Core)
 add_subdirectory(src)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    find_path(PULSE_INCLUDE_DIR pulse/pulseaudio.h)
+    find_library(PULSE_LIBRARY pulse)
+    if(PULSE_INCLUDE_DIR AND PULSE_LIBRARY)
+        add_library(PulseRouting INTERFACE)
+        target_include_directories(PulseRouting INTERFACE ${PULSE_INCLUDE_DIR})
+        target_link_libraries(PulseRouting INTERFACE ${PULSE_LIBRARY})
+        target_compile_definitions(PulseRouting INTERFACE MUSICPLAYER_PULSE)
+        target_link_libraries(MusicPlayerApp PRIVATE PulseRouting)
+    endif()
+endif()
 
 if(NOT ANDROID AND NOT IOS)
     qt_add_plugin(SpectrumExample SHARED CLASS_NAME SpectrumExample plugins/spectrum/Spectrum.cpp)
@@ -204,6 +215,19 @@ if(BUILD_TESTING AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     find_program(FFMPEG_EXECUTABLE ffmpeg)
     find_program(BUSCTL_EXECUTABLE busctl)
     find_program(PYTHON3_EXECUTABLE python3)
+    find_program(PULSEAUDIO_EXECUTABLE pulseaudio)
+    find_program(PACTL_EXECUTABLE pactl)
+    find_program(PAREC_EXECUTABLE parec)
+    if(TARGET PulseRouting)
+        target_link_libraries(PlayerQueueTest PRIVATE PulseRouting)
+    endif()
+    if(TARGET PulseRouting AND PYTHON3_EXECUTABLE AND PULSEAUDIO_EXECUTABLE AND PACTL_EXECUTABLE AND PAREC_EXECUTABLE)
+        add_test(NAME output-routing COMMAND ${PYTHON3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/output-routing.py $<TARGET_FILE:PlayerQueueTest>
+            ${PULSEAUDIO_EXECUTABLE} ${PACTL_EXECUTABLE} ${PAREC_EXECUTABLE})
+        set_tests_properties(output-routing PROPERTIES TIMEOUT 75
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_MEDIA_BACKEND=ffmpeg")
+    endif()
     if(FFMPEG_EXECUTABLE AND PYTHON3_EXECUTABLE)
         add_test(NAME session-restore COMMAND ${PYTHON3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/session-restore.py
