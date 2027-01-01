@@ -367,7 +367,7 @@ Prepare large selections off the GUI thread with bounded work and cancellation. 
 
 #### 5.7.3 Bound large queue persistence
 
-Coalesce superseded writes and bound background work. Preserve the latest queue and selection on shutdown. Measure event delays and storage cost for at least 10,000 rows. Coordinate with 5.8 for recovery.
+Coalesce superseded writes and bound background work. Preserve the latest queue and selection on shutdown. Measure event delays and storage cost for at least 10,000 rows. Coordinate with 5.8 for recovery. At 256 tracks or groups, batch automatic checkpoints for 25 ms and serialize one shared snapshot at a time on a dedicated worker. Keep later edits in the player until the next write. Explicit save, clear, suspension and shutdown drain earlier work before committing the latest state.
 
 ### 5.8 Persist queue and recover interrupted writes
 
