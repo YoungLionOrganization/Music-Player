@@ -416,7 +416,7 @@ Player::Player(QObject *parent)
         cancelTransition();
         clearAnalysis();
         emit stateChanged();
-        save();
+        requestSave();
     });
     // Work around Qt 6.8.3 QTBUG-135307: MP3s with embedded attached_pic art
     // and positive encoder delay stall at BufferedMedia/position 0 with no PCM
@@ -481,9 +481,12 @@ Player::Player(QObject *parent)
             }
         });
     }
+    m_saveTimer.setSingleShot(true);
+    m_saveTimer.setInterval(25);
+    connect(&m_saveTimer, &QTimer::timeout, this, &Player::writeCheckpoint);
     auto *checkpoint = new QTimer(this);
     checkpoint->setInterval(10000);
-    connect(checkpoint, &QTimer::timeout, this, &Player::save);
+    connect(checkpoint, &QTimer::timeout, this, &Player::requestSave);
     checkpoint->start();
     m_importProgressTimer.setInterval(125);
     connect(&m_importProgressTimer, &QTimer::timeout, this, &Player::libraryImportProgressChanged);
@@ -616,6 +619,7 @@ Player::Player(QObject *parent)
 Player::~Player()
 {
     cancelQueueBuild();
+    if (m_queueWrite || m_savePending || largeQueue()) save();
     cancelStreamRetry();
 #ifdef Q_OS_ANDROID
     {
@@ -922,7 +926,7 @@ void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
         else {
             m_transport = PlaybackState::Ended;
             m_watchdog.stop();
-            save();
+            requestSave();
             emit stateChanged();
         }
     });
@@ -1076,7 +1080,7 @@ void Player::activateIncoming()
     clearAnalysis(); // Never merge raw PCM from two different sources.
     applyTransitionGains();
     emit positionChanged(); emit stateChanged(); emit transitionSettingsChanged();
-    save();
+    requestSave();
 }
 
 void Player::applyTransitionGains()
@@ -1186,7 +1190,7 @@ void Player::fallbackTransition()
         m_transitionGuard=false;
         select(index, m_pendingBackward);
         play();
-        save();
+        requestSave();
     } else {
         cancelTransition();
     }
@@ -1303,7 +1307,7 @@ void Player::stop()
     m_resume=-1;
     emit stateChanged();
     clearAnalysis();
-    save();
+    requestSave();
 }
 
 QString Player::title() const
@@ -1828,7 +1832,7 @@ void Player::rebuildQueueGroups(const QString &playlist, int removedGroup, Playl
         selectAfterRemoval(fallback);
     }
     emit queueChanged();
-    save();
+    requestSave();
 }
 
 void Player::removeQueueGroup(int group)
@@ -1872,7 +1876,7 @@ void Player::moveQueueGroup(int from, int to)
     m_autoAttempted = false;
     emit queueChanged();
     emit stateChanged();
-    save();
+    requestSave();
 }
 
 void Player::unlinkQueueGroup(int group)
@@ -1881,7 +1885,7 @@ void Player::unlinkQueueGroup(int group)
     if (m_queueGroups.at(group).count == 0) m_queueGroups.removeAt(group);
     else m_queueGroups[group].playlist.clear();
     emit queueChanged();
-    save();
+    requestSave();
 }
 
 void Player::enqueue(QUrl url)
@@ -2000,7 +2004,7 @@ void Player::finishAppend(int count)
     else
         emit stateChanged();
     emit queueChanged();
-    save();
+    requestSave();
 }
 
 void Player::enqueueStream(const QString &address)
@@ -2210,7 +2214,7 @@ void Player::replaceQueue(const QList<QUrl> &tracks, int index, bool startPlayin
     emit queueChanged();
     if (startPlaying)
         play();
-    save();
+    requestSave();
 }
 
 bool Player::playPlaylistAt(const QString &name, int index)
@@ -2273,7 +2277,7 @@ bool Player::appendPlaylist(const QString &name)
         select(0);
     emit queueChanged();
     emit stateChanged();
-    save();
+    requestSave();
     return true;
 }
 
@@ -2300,7 +2304,7 @@ bool Player::renamePlaylist(const QString &name, const QString &newName)
     for (auto &group : m_queueGroups) {
         if (group.playlist == name) { group.playlist = title; linked = true; }
     }
-    if (linked) { emit queueChanged(); save(); }
+    if (linked) { emit queueChanged(); requestSave(); }
     if (m_dirtyLinkedPlaylists.remove(name)) m_dirtyLinkedPlaylists.insert(title);
     rebuildPlaylistFolderWatchers();
     return playlistEdited(title);
@@ -3493,7 +3497,7 @@ void Player::playAt(int index)
         if (!m_retryRequired && m_media->mediaStatus() == QMediaPlayer::EndOfMedia) seek(0);
     }
     play();
-    save();
+    requestSave();
 }
 
 void Player::move(int from, int to)
@@ -3511,7 +3515,7 @@ void Player::move(int from, int to)
         ++m_index;
     emit queueChanged();
     emit stateChanged();
-    save();
+    requestSave();
 }
 
 void Player::selectAfterRemoval(int fallback)
@@ -3551,7 +3555,7 @@ void Player::remove(int index)
         emit stateChanged();
     }
     emit queueChanged();
-    save();
+    requestSave();
 }
 
 void Player::clearQueue()
@@ -3561,9 +3565,10 @@ void Player::clearQueue()
     // Restore may have filtered every saved row. Flush that empty snapshot
     // without publishing a second selection or queue change.
     if (m_queue.isEmpty() && m_queueGroups.isEmpty()) {
-        if (m_queueDirty) save();
+        if (m_queueDirty || m_savePending || m_queueWrite) save();
     } else {
         replaceQueue({}, -1, false);
+        if (m_savePending || m_queueWrite) save();
     }
     m_settings.sync();
 }
@@ -3747,7 +3752,7 @@ void Player::interruptAudioFocus(qint64 request)
     cancelTransition();
     m_autoAttempted = false;
     emit stateChanged();
-    save();
+    requestSave();
 }
 
 void Player::resolveAudioFocus(qint64 request, bool granted)
@@ -3776,7 +3781,7 @@ void Player::pause()
     cancelTransition();
     m_autoAttempted=false;
     emit stateChanged();
-    save();
+    requestSave();
 }
 
 void Player::navigate(int index, bool backward)
@@ -3792,7 +3797,7 @@ void Player::navigate(int index, bool backward)
     }
     select(index, backward);
     if (playRequested()) play();
-    save();
+    requestSave();
 }
 
 void Player::next()
@@ -3878,7 +3883,7 @@ void Player::setVolume(qreal volume)
     m_masterVolume=qBound(0.0,volume,1.0);
     applyTransitionGains();
     emit stateChanged();
-    save();
+    requestSave();
 }
 
 void Player::setShuffle(bool enabled)
@@ -3890,7 +3895,7 @@ void Player::setShuffle(bool enabled)
         else m_order.reset({}, 0);
     }
     emit stateChanged();
-    save();
+    requestSave();
 }
 
 void Player::setRepeat(int mode)
@@ -3898,29 +3903,96 @@ void Player::setRepeat(int mode)
     cancelTransition(); m_autoAttempted=false;
     m_repeat = qBound(0, mode, 2);
     emit stateChanged();
-    save();
+    requestSave();
+}
+
+bool Player::largeQueue() const
+{
+    // Include empty linked groups even if the track list is short.
+    return m_queue.size() >= 256 || m_queueGroups.size() >= 256;
+}
+
+void Player::requestSave()
+{
+    if (!largeQueue() && !m_queueWrite && !m_saveTimer.isActive()) {
+        save();
+        return;
+    }
+    // Do not restart the timer on every edit. While a write is active the
+    // player itself holds the latest state, without a backlog of snapshots.
+    m_savePending = true;
+    if (!m_queueWrite && !m_saveTimer.isActive()) m_saveTimer.start();
+}
+
+void Player::finishWrite()
+{
+    if (!m_queueWrite) return;
+    m_queueWrite->waitForFinished();
+    if (!m_queueWrite->result()) {
+        m_queueDirty = true;
+        qWarning("Could not save queue checkpoint");
+    }
+    m_queueWrite->deleteLater();
+    m_queueWrite = nullptr;
 }
 
 void Player::save()
 {
-    if (m_queueDirty) {
-        QStringList urls;
-        urls.reserve(m_queue.size());
-        for (const auto &url : m_queue)
-            urls.append(url.toString(QUrl::FullyEncoded));
-        m_settings.setValue("queue", urls);
-        QVariantList groups;
-        for (const auto &group : m_queueGroups)
-            groups.append(QVariantMap{{"playlist",group.playlist},{"count",group.count}});
-        m_settings.setValue("queueGroups", groups);
-        m_queueDirty = false;
-    }
-    m_settings.setValue("index", m_index);
+    // Explicit checkpoints, clear and lifecycle boundaries must not be
+    // overtaken by an earlier write, even when the event loop has stopped.
+    m_saveTimer.stop();
+    finishWrite();
+    writeCheckpoint();
+    finishWrite();
+}
+
+void Player::writeCheckpoint()
+{
+    m_savePending = false;
     const auto offset = m_resume < 0 ? position() : m_resume;
-    m_settings.setValue("position", unsafeMp3Seek() ? 0 : offset);
-    m_settings.setValue("volume", volume());
-    m_settings.setValue("shuffle", shuffle());
-    m_settings.setValue("repeat", repeat());
+    const auto store = [dirty = m_queueDirty, queue = m_queue, groups = m_queueGroups,
+                        index = m_index, resume = unsafeMp3Seek() ? 0 : offset,
+                        gain = volume(), shuffled = shuffle(), mode = repeat()](QSettings &settings) {
+        if (dirty) {
+            QStringList urls;
+            urls.reserve(queue.size());
+            for (const auto &url : queue)
+                urls.append(url.toString(QUrl::FullyEncoded));
+            QVariantList rows;
+            rows.reserve(groups.size());
+            for (const auto &group : groups)
+                rows.append(QVariantMap{{"playlist",group.playlist},{"count",group.count}});
+            settings.setValue("queue", urls);
+            settings.setValue("queueGroups", rows);
+        }
+        settings.setValue("index", index);
+        settings.setValue("position", resume);
+        settings.setValue("volume", gain);
+        settings.setValue("shuffle", shuffled);
+        settings.setValue("repeat", mode);
+    };
+    m_queueDirty = false;
+    if (!largeQueue()) {
+        store(m_settings);
+        return;
+    }
+
+    auto *watcher = m_queueWrite = new QFutureWatcher<bool>(this);
+    connect(watcher, &QFutureWatcher<bool>::finished, this, [this, watcher] {
+        if (m_queueWrite != watcher) return; // Already drained by save().
+        finishWrite();
+        if (m_savePending) requestSave();
+    });
+    auto promise = std::make_shared<QPromise<bool>>();
+    promise->start();
+    watcher->setFuture(promise->future());
+    QThreadPool::globalInstance()->start([store, promise] {
+        QSettings settings;
+        store(settings);
+        settings.sync();
+        promise->addResult(settings.status() == QSettings::NoError);
+        promise->finish();
+    });
 }
 
 void Player::setVisualizationActive(bool active)

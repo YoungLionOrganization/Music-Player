@@ -1499,6 +1499,80 @@ static bool queueClear(const QTemporaryDir &data)
     return ok;
 }
 
+static bool queuePersistence(const QTemporaryDir &data)
+{
+    constexpr int count = 12000;
+    const auto tone = QUrl::fromLocalFile(data.filePath("active.wav"));
+    if (!writeWave(tone.toLocalFile(), 15)) return false;
+    QSettings settings;
+    auto session = std::make_unique<Player>();
+    auto &player = *session;
+    player.setVisualizationActive(true);
+    player.enqueue(tone);
+    player.play();
+    if (!waitFor([&] { return player.position() > 100 && player.scopeRms() > 0; })) return false;
+    const auto entry = player.entryId();
+    const auto generation = player.entryGeneration();
+    const auto position = player.position();
+    player.save();
+    settings.sync();
+    const auto path = settings.fileName();
+    const auto before = QFileInfo(path).size();
+    QVariantList files;
+    for (int i = 0; i < count; ++i)
+        files.append(QUrl::fromLocalFile(data.filePath(QString("row-%1.wav").arg(i))));
+    QElapsedTimer clock;
+    clock.start();
+    player.enqueueMany(files);
+    for (int i = 0; i < 5; ++i) player.enqueue(tone);
+    const auto burst = clock.nsecsElapsed() / 1000;
+    const int staged = int(settings.value("queue").toStringList().size());
+    qInfo() << "Burst us" << burst << "staged rows" << staged << "live rows" << player.queueSize();
+    if (!check(staged == 1 && player.queueSize() == count + 6, "Large burst serialized inline")) return false;
+
+    qint64 last = 0, gap = 0;
+    QTimer heartbeat;
+    auto tick = [&] {
+        const auto now = clock.elapsed();
+        gap = qMax(gap, now - last);
+        last = now;
+    };
+    QObject::connect(&heartbeat, &QTimer::timeout, &heartbeat, tick);
+    heartbeat.start(5);
+    if (!waitFor([&] { return QFileInfo(path).size() > before + count * 10; }, 10000))
+        return check(false, "No automatic disk checkpoint");
+    tick();
+    heartbeat.stop();
+    qInfo() << "Disk ms" << last << "max event gap ms" << gap << "bytes" << before << QFileInfo(path).size();
+    if (!check(settings.value("queue").toStringList().size() == count + 6 &&
+               player.entryId() == entry && player.entryGeneration() == generation &&
+               waitFor([&] { return player.position() > position && player.scopeRms() > 0; }),
+               "Checkpoint lost edits or interrupted playback")) return false;
+    qInfo() << "Playback" << entry << generation << position << player.position() << player.scopeRms();
+    player.pause();
+    player.move(0, count);
+    player.save();
+    if (!check(settings.value("index").toInt() == count &&
+               settings.value("queue").toStringList().first() == files.first().toUrl().toString(QUrl::FullyEncoded),
+               "Explicit save did not flush the latest order")) return false;
+    player.enqueue(tone);
+    player.clearQueue();
+    if (!check(emptyCheckpoint(), "Clear did not supersede pending save")) return false;
+
+    if (!player.createPlaylist("Empty") || !player.appendPlaylist("Empty") ||
+        !player.createPlaylist("Live") || !player.addToPlaylist("Live", {tone, tone}) ||
+        !player.appendPlaylist("Live")) return false;
+    player.enqueueMany(files);
+    if (!waitFor([&] { return player.seekable(); })) return false;
+    player.next();
+    player.seek(750);
+    player.enqueue(tone);
+    session.reset();
+    return check(QProcess::execute(QCoreApplication::applicationFilePath(),
+                 {"--reopen-checkpoint", QCoreApplication::applicationName(), data.path()}) == 0,
+                 "Shutdown did not persist latest state");
+}
+
 static bool queueBuild(const QTemporaryDir &data)
 {
     const auto tone = QUrl::fromLocalFile(data.filePath("active.wav"));
@@ -2189,6 +2263,19 @@ int main(int argc, char **argv)
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, data.path());
 
     if (app.arguments().value(1) == "--navigation") return navigation(data) ? 0 : 1;
+    if (app.arguments().value(1) == "--queue-persistence") return queuePersistence(data) ? 0 : 1;
+    if (app.arguments().value(1) == "--reopen-checkpoint") {
+        app.setApplicationName(app.arguments().at(2));
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, app.arguments().at(3));
+        const auto player = std::make_unique<Player>();
+        return check(player->queueSize() == 12003 && player->index() == 1 &&
+                     player->queueGroupCount() == 3 && player->queueGroupAt(0).value("playlist") == "Empty" &&
+                     player->queueGroupAt(1).value("playlist") == "Live" &&
+                     player->queueGroupAt(2).value("count").toInt() == 12001 &&
+                     !player->playRequested() && !player->playing() &&
+                     waitFor([&] { return player->position() == 750; }) && !player->playing(),
+                     "Restored wrong selection, offset, groups or intent") ? 0 : 1;
+    }
     if (app.arguments().value(1) == "--queue-build") return queueBuild(data) ? 0 : 1;
     if (app.arguments().value(1) == "--queue-scale") return queueScale(data) ? 0 : 1;
     if (app.arguments().value(1) == "--queue-clear") return queueClear(data) ? 0 : 1;

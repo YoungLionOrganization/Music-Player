@@ -134,7 +134,7 @@ public:
                 group.playlist=name;
                 renamed=true;
             }
-            if (renamed) { emit queueChanged(); save(); }
+            if (renamed) { emit queueChanged(); requestSave(); }
         }
         refreshLibrary();
         syncQueuedPlaylist(name);
@@ -594,5 +594,12 @@ private:
     QHash<QString,QPair<qint64,qint64>> m_resonanceFingerprints;
     QString m_resonanceStatus;
     bool m_resonanceDirty = false;
+    bool largeQueue() const;
+    void requestSave();
+    void writeCheckpoint();
+    void finishWrite();
+    QTimer m_saveTimer;
+    QFutureWatcher<bool> *m_queueWrite = nullptr;
+    bool m_savePending = false;
     bool m_queueDirty = true;
 };
