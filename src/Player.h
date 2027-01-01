@@ -409,7 +409,9 @@ private:
     void applyTransitionGains();
     QMediaPlayer *otherMedia() { return m_media == &m_deckA ? &m_deckB : &m_deckA; }
     QAudioOutput *otherAudio() { return m_audio == &m_outputA ? &m_outputB : &m_outputA; }
+#ifndef Q_OS_ANDROID
     QMediaDevices m_mediaDevices;
+#endif
     QList<QAudioDevice> m_outputs;
     QByteArray m_outputId;
     QAudioOutput m_outputA, m_outputB;

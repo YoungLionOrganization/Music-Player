@@ -209,6 +209,9 @@ public final class PlaybackService extends Service {
                     | MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS);
             }
             session.setSessionActivity(openPlayer);
+            session.setPlaybackToLocal(new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build());
             session.setCallback(new MediaSession.Callback() {
                 @Override public void onPlay() { nativeCommand(PLAY, 0, 0); }
                 @Override public void onPause() { nativeCommand(PAUSE, 0, 0); }
@@ -324,6 +327,28 @@ public final class PlaybackService extends Service {
             }
         }
 
+        private void ensureNormalMediaRouting() {
+            if (audioManager == null)
+                return;
+            try {
+                if (AudioRouting.shouldResetToNormalMode(audioManager.getMode()))
+                    audioManager.setMode(AudioRouting.preferredMediaMode());
+                if (Build.VERSION.SDK_INT < 31) {
+                    if (audioManager.isBluetoothScoOn() && !AudioRouting.shouldEnableBluetoothSco()) {
+                        audioManager.stopBluetoothSco();
+                        audioManager.setBluetoothScoOn(false);
+                    }
+                    if (audioManager.isSpeakerphoneOn() && !AudioRouting.shouldEnableSpeakerphone()) {
+                        audioManager.setSpeakerphoneOn(false);
+                    }
+                } else {
+                    audioManager.clearCommunicationDevice();
+                }
+            } catch (RuntimeException error) {
+                Log.w("YoungLion", "Could not reset audio routing to normal media mode", error);
+            }
+        }
+
         void updateAudioFocus() {
             if (request == 0) {
                 abandonAudioFocus();
@@ -334,6 +359,7 @@ public final class PlaybackService extends Service {
                 nativeCommand(FOCUS_DENIED, request, 0);
                 return;
             }
+            ensureNormalMediaRouting();
             final long token = request;
             focusListener = change -> {
                 if (token == request) onAudioFocusChanged(change);

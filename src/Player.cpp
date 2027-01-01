@@ -367,14 +367,20 @@ Java_xyz_younglion_musicplayer_AudioDocuments_folderContentsChanged(JNIEnv *, jc
 #endif
 
 Player::Player(QObject *parent)
-    : QObject(parent), m_mediaDevices(this), m_outputA(this), m_outputB(this)
+    : QObject(parent)
+#ifndef Q_OS_ANDROID
+    , m_mediaDevices(this)
+#endif
+    , m_outputA(this), m_outputB(this)
 {
     m_traceClock.start();
+#ifndef Q_OS_ANDROID
     // A default-constructed QAudioOutput resolves the current default device,
     // but does not bind its device property to later system default changes.
     connect(&m_mediaDevices, &QMediaDevices::audioOutputsChanged,
             this, &Player::syncSystemAudioOutput);
     syncSystemAudioOutput();
+#endif
     m_deckA.setAudioOutput(&m_outputA);
     m_deckB.setAudioOutput(&m_outputB);
     m_deckA.setAudioBufferOutput(&m_tapA);
@@ -664,6 +670,12 @@ void Player::setOutputIndex(int index)
 
 void Player::syncSystemAudioOutput()
 {
+#ifdef Q_OS_ANDROID
+    // Android routes USAGE_MEDIA / STREAM_MUSIC automatically across speaker,
+    // wired headsets and Bluetooth A2DP; calling setDevice() here adds Binder
+    // IPC and tears down active audio sinks during hot-plug transitions.
+    return;
+#endif
     // A row number is valid only for the snapshot shown to the user. Track
     // the selected ID through reorderings and fall back on disconnection.
     m_outputs = QMediaDevices::audioOutputs();

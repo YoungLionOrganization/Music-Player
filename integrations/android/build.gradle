@@ -17,8 +17,28 @@ repositories {
 
 apply plugin: qtGradlePluginType
 
+def qtMultimediaJar = file('libs/Qt6AndroidMultimedia.jar')
+def filteredQtMultimediaJar = file("$buildDir/generated/filtered-libs/Qt6AndroidMultimedia-filtered.jar")
+
+tasks.register('prepareFilteredQtMultimediaJar', org.gradle.api.tasks.bundling.Jar) {
+    onlyIf { qtMultimediaJar.exists() }
+    from(zipTree(qtMultimediaJar)) {
+        exclude 'org/qtproject/qt/android/multimedia/QtAudioDeviceManager.class'
+        exclude 'org/qtproject/qt/android/multimedia/QtAudioDeviceManager$*.class'
+    }
+    destinationDirectory = filteredQtMultimediaJar.parentFile
+    archiveFileName = filteredQtMultimediaJar.name
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+}
+
 dependencies {
-    implementation fileTree(dir: 'libs', include: ['*.jar', '*.aar'])
+    implementation fileTree(dir: 'libs', include: ['*.jar', '*.aar'], exclude: ['Qt6AndroidMultimedia.jar'])
+    if (qtMultimediaJar.exists()) {
+        implementation files(filteredQtMultimediaJar) {
+            builtBy 'prepareFilteredQtMultimediaJar'
+        }
+    }
     //noinspection GradleDependency
     implementation 'androidx.core:core:1.13.1'
 }
