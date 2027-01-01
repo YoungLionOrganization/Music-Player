@@ -351,7 +351,7 @@ The C++ session gives each occurrence a monotonic ID. ShuffleOrder previews with
 
 ### 5.6 Qualify repeat, next, previous and seek
 
-**Contract / acceptance:** One owner for automatic end and user navigation; repeat off/all/one, empty/single/duplicate queue and unseekable stream.
+**Contract / acceptance:** One owner for automatic end and user navigation; repeat off/all/one, empty/single/duplicate queue and unseekable stream. Player retires an automatic wrap when a new occurrence joins the current cycle. Explicit skips retain their destination. Previous waits for a pending return to row zero or a shuffle history visit to commit. Next can reverse that return. Verify Android media controls separately under 3.7.
 
 ### 5.7 Avoid large queue construction stalls
 

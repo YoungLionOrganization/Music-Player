@@ -38,7 +38,7 @@ In `player.queueModel`, `trackData.playbackFailed` marks a local file or content
 
 ### Shuffle controls
 
-Bind Previous and Next to `player.canGoPrevious` and `player.canGoNext`. Call `player.previous()` and `player.next()` so the host applies the restart threshold and history cursor. While Previous prepares a transition, Next can cancel it even at the end of a shuffle cycle. The last visible row may still have a next turn. Duplicate URLs have separate turns, and removing the active row can change the selection without changing its URL. Use `entryGeneration` to guard decoder callbacks. The host tracks [shuffle order](playlists.md#shuffle-and-navigation) separately.
+Bind Previous and Next to `player.canGoPrevious` and `player.canGoNext`. Call `player.previous()` and `player.next()` so the host applies the restart threshold and history cursor. While Previous prepares a return to the first row or a shuffle history visit, the host sets `canGoPrevious` to false and ignores further Previous commands. Next can cancel that return even at the end of a shuffle cycle. The last visible row may still have a next turn. Duplicate URLs have separate turns, and removing the active row can change the selection without changing its URL. Use `entryGeneration` to guard decoder callbacks. The host tracks [shuffle order](playlists.md#shuffle-and-navigation) separately.
 
 ### Playback speed
 

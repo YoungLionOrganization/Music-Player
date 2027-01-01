@@ -82,14 +82,14 @@ unnecessary playlist/queue refreshes.
 
 ## Shuffle and navigation
 
-Shuffle gives each queue occurrence one turn per cycle, including repeated files. Repeat off stops at exhaustion. Repeat all starts a new cycle with a different item when possible. Repeat one affects automatic completion. Turning shuffle off and back on, replacing the queue or restoring a session starts a fresh cycle from the selected entry.
+Shuffle gives each queue occurrence one turn per cycle, including repeated files. Repeat off stops at exhaustion. Repeat all starts a new cycle with a different item when possible. Repeat one replays the current track when it ends. You can still use Next to select a following track. With only one track, Next is available only in Repeat all and restarts that track. Turning shuffle off and back on, replacing the queue or restoring a session starts a fresh cycle from the selected entry.
 
-On a seekable track, Previous restarts the track after more than three seconds of playback. Press it again near the start to go back. On a live stream without seeking or after the queue ends, Previous goes straight to the preceding selection when one exists. Going back from the end leaves playback stopped.
+On a seekable track, Previous restarts the track if the position is past 3,000 ms. Press it again near the start to go back. At exactly 3,000 ms it still selects the preceding track if available. On a live stream without seeking or after the queue ends, Previous goes straight to the preceding selection when one exists. Going back from the end leaves playback stopped.
 
 Shuffle remembers up to 1,024 recent selections. Next retraces your steps before choosing another unplayed track. Moving a track or group preserves its history. If you visit A, B, A and then remove B, the two visits to A become one stop. Separate queue copies of the same file still count as distinct tracks.
 
-A preload consumes no turn until handoff. If you press Previous and then Next before the switch, the current track keeps playing at its existing position.
+While the player prepares a return to the first row or a previous shuffle selection, Previous is temporarily disabled. A preload consumes no turn until handoff. If you press Previous and then Next before the switch, the current track keeps playing at its existing position.
 
 If you remove the current track or its linked group, playback follows the same order as Next. A paused player stays paused. With Repeat off and no turns left, playback stops. You can press Play to hear the last surviving selection again.
 
-A track added while the player is preparing to repeat the queue gets a turn before the next cycle starts.
+A track added while the player is preparing to repeat the queue gets a turn before the next cycle starts. If you already pressed Next to wrap to the start, adding a track leaves that choice in place.
