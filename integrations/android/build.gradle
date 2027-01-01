@@ -65,6 +65,26 @@ android {
 
     // Extract native libraries from the APK
     packagingOptions.jniLibs.useLegacyPackaging true
+    // Keep Material and its Basic fallback style (imported by Material/qmldir);
+    // strip unused styles, debuggers, legacy media backend, and unused image codecs.
+    packagingOptions.jniLibs.excludes += [
+        '**/libqml_QtQuick_Controls_FluentWinUI3_*.so',
+        '**/libQt6QuickControls2FluentWinUI3*.so',
+        '**/libqml_QtQuick_Controls_Imagine_*.so',
+        '**/libQt6QuickControls2Imagine*.so',
+        '**/libqml_QtQuick_Controls_Fusion_*.so',
+        '**/libQt6QuickControls2Fusion*.so',
+        '**/libqml_QtQuick_Controls_Universal_*.so',
+        '**/libQt6QuickControls2Universal*.so',
+        '**/libQt6QuickShapes_*.so',
+        '**/libqml_QtQuick_Shapes_*.so',
+        '**/libQt6QuickEffects_*.so',
+        '**/libqml_QtQuick_Effects_*.so',
+        '**/libplugins_multimedia_androidmediaplugin_*.so',
+        '**/libplugins_qmltooling_qmldbg_*.so',
+        '**/libplugins_imageformats_qgif_*.so',
+        '**/libplugins_imageformats_qico_*.so',
+    ]
 
     sourceSets {
         main {
