@@ -85,7 +85,7 @@ Dependencies: 1/5 before 4 and platform transport; 6/7 before 8/9; 10 before 11;
 
 - [ ] 4.0 Audio routing, transitions and signal integrity — [Architecture L276–L280](ARCHITECTURE.md#L276-L280)
   - [ ] 4.1 Verify output-device switching and hot plug — [#5](https://github.com/YoungLionOrganization/Music-Player/issues/5) — [Architecture L282–L286](ARCHITECTURE.md#L282-L286)
-    - [ ] 4.1.1 Verify Linux PulseAudio routing — [Architecture L288–L290](ARCHITECTURE.md#L288-L290)
+    - [x] 4.1.1 Verify Linux PulseAudio routing — [MP-24 evidence](#mp-24-linux-output-routing) — [Architecture L288–L290](ARCHITECTURE.md#L288-L290)
     - [ ] 4.1.2 Qualify physical and native routing — [Architecture L292–L294](ARCHITECTURE.md#L292-L294)
   - [ ] 4.2 Diagnose audible transition artifacts — [Architecture L296–L298](ARCHITECTURE.md#L296-L298)
   - [ ] 4.3 Validate gain and headroom envelope — [Architecture L300–L302](ARCHITECTURE.md#L300-L302)
@@ -727,3 +727,17 @@ In a private Linux D-Bus session, 12,000 one-track groups shared a six-second 44
 In a temporary offscreen [shell-session](tests/shell-session.cpp) probe, the bundled picker appended 12,000 duplicates while t12 played a 20-second WAV on deck B. The queue reached 12,001 rows at 53 ms and the settings file grew at 146 ms. Position advanced from 512 to 640 ms. MPRIS Next selected t8916 with shuffle on. Pause then Previous returned to paused t12. Generations 13 and 14 produced PCM and all three captures measured RMS 1,499.87. Neither probe issued a corrective seek. Physical audio and Android lifecycle tests remain open.
 
 [All nine delivery jobs](https://github.com/YoungLionOrganization/Music-Player/actions/runs/53167731012) passed. The job logs confirm crash-checkpoint, queue-recovery and queue-persistence on Linux, macOS and Windows for x64 and ARM64. Android CI verified the ARM64 build.
+
+## MP-24 Linux output routing
+
+[Delivery 06aebf8](https://github.com/YoungLionOrganization/Music-Player/commit/06aebf848a15d764ddcd36bbe06d76b655ea4481) covers 4.1.1. On 1a93519 the first regression probe saw the old deck route inside `outputsChanged` on Qt 6.8.2 and 6.8.3. Restart returned to row zero despite an available explicit selection. During diagnosis a change away from a pinned default left Qt reporting the selected sink while its monitor measured zero. Qt 6.8 also omitted the event for removal of a non-default sink.
+
+In 0c8a021 [Player](src/Player.cpp) updates both outputs before notifying observers and rebinds the audio sinks when PulseAudio moves a pinned stream. [PulseOutputWatch](src/PulseOutputWatch.h) observes removal while an output is selected. Linux builds with libpulse store a fingerprint of the selected device ID. The [private PulseAudio fixture](tests/output-routing.py) runs [four player processes](tests/player-queue.cpp) with temporary settings. Reproduce with `ctest --test-dir build -R '^output-routing$' -V --repeat until-fail:3` and the [software prerequisites](MANUAL_TESTS.md#additional-hardware-checks--pending).
+
+On Linux x64 with PulseAudio 17, Qt 6.8.2 and FFmpeg 7.1.5, all three runs passed. In the first run, the 16 kHz mono WAV progressed on entry index 0, generation 1 after switching to 48 kHz (S16 monitor RMS 1125.32). Manual Next to the duplicate started a ten-second crossfade at index 1, generation 2. Switching the default to 44.1 kHz and selecting 48 kHz explicitly gave RMS 1076.22 and 1077.81 with both gains positive and their sum 0.375. The pinned row moved from 3 to 2. Restart restored the same sink. Changing the default away from it gave RMS 1124.61 on the pinned monitor. Removing it gave RMS 1095.77 on the default monitor with the same entry and generation. Reconnecting preserved pause and position. Returning to system routing and startup without the chosen sink cleared the preference.
+
+The [bundled selector test](tests/shell-session.cpp) in 8cab044 used Down and Up during playback. On Qt 6.8.3 Release, `ctest --test-dir build -R '^(shell-session|output-routing)$' -V --repeat until-fail:3` passed all repetitions with FFmpeg 7.1. The selector kept entry 2 and gain 0.375 while decoded samples and position advanced. Full Qt 6.8.2 desktop CTest passed 77/77 in 241.11 seconds with `ctest --test-dir build -j1 --output-on-failure`.
+
+In a private Linux D-Bus session, 12,000 one-track groups shared a six-second 440 Hz WAV. MPRIS Play started t11999. Switching the default to Other gave 743–2879 ms and RMS 1433.45. Automatic advance to t12000 and switching back to Primary gave 557–2786 ms and RMS 1432.77. Paused Previous and Next preserved pause. Play progressed from 185 to 2321 ms with RMS 1432.77. Deck A reported first PCM and position for generations 1, 2 and 4 with focus request 0. Restart reopened t12000 stopped at 2414 ms. Play reached 4550 ms without a corrective seek.
+
+[All nine delivery jobs](https://github.com/YoungLionOrganization/Music-Player/actions/runs/53182374933) passed. Linux x64 and ARM64 each passed 77/77 including output-routing. All six desktop jobs passed shell-session. Android built for ARM64. These monitor readings establish software output only. PipeWire, acoustic continuity, physical disconnects and native routing remain open under 4.1.2 and [#5](https://github.com/YoungLionOrganization/Music-Player/issues/5).
