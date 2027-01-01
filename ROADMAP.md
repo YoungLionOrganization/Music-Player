@@ -102,10 +102,10 @@ Dependencies: 1/5 before 4 and platform transport; 6/7 before 8/9; 10 before 11;
   - [x] 5.4 Qualify grouped queue operations — [MP-17 evidence](#mp-17-grouped-queue-edits) — [Architecture L344–L346](ARCHITECTURE.md#L344-L346)
   - [x] 5.5 Validate clear queue contract — [MP-18 evidence](#mp-18-clear-queue) — [Architecture L348–L350](ARCHITECTURE.md#L348-L350)
   - [x] 5.6 Qualify repeat, next, previous and seek — [MP-19 evidence](#mp-19-playback-navigation) — [Architecture L352–L354](ARCHITECTURE.md#L352-L354)
-  - [ ] 5.7 Avoid large queue construction stalls — [Architecture L356–L358](ARCHITECTURE.md#L356-L358)
+  - [x] 5.7 Avoid large queue construction stalls — [MP-22 evidence](#mp-22-queue-persistence) — [Architecture L356–L358](ARCHITECTURE.md#L356-L358)
     - [x] 5.7.1 Index queue groups and load visible labels on demand — [MP-20 evidence](#mp-20-queue-group-access) — [Architecture L360–L362](ARCHITECTURE.md#L360-L362)
     - [x] 5.7.2 Bound large queue construction — [MP-21 evidence](#mp-21-queue-construction) — [Architecture L364–L366](ARCHITECTURE.md#L364-L366)
-    - [ ] 5.7.3 Bound large queue persistence — [Architecture L368–L370](ARCHITECTURE.md#L368-L370)
+    - [x] 5.7.3 Bound large queue persistence — [MP-22 evidence](#mp-22-queue-persistence) — [Architecture L368–L370](ARCHITECTURE.md#L368-L370)
   - [ ] 5.8 Persist queue and recover interrupted writes — [Architecture L372–L374](ARCHITECTURE.md#L372-L374)
 
 ### 6. Library import, provenance and reconciliation (P0)
@@ -685,3 +685,27 @@ With Qt 6.8.2 and FFmpeg 7.1.5, a temporary offscreen shell-session probe sent M
 Separately, restoring 12,000 one-track groups with a six-second WAV and sending MPRIS Play on t11999 advanced automatically to t12000. Paused Previous and Next retained pause. Play resumed t12000. Deck A produced PCM on generations 1, 2 and 4. All three captures measured RMS 1,432.77. Neither probe issued a corrective seek. Physical output and Android provider workloads remain unverified.
 
 Linux x64 Qt 6.8.2 passed 72/72 in 240.10 seconds with `ctest --test-dir build -j1 --output-on-failure`. Qt 6.8.3 Release passed three runs each of queue-build, queue-failures, queue-groups, queue-identity and shell-session. [All nine delivery jobs](https://github.com/YoungLionOrganization/Music-Player/actions/runs/53133423709) passed. The logs confirm queue-build and shell-session on Linux, Windows and macOS for both x64 and ARM64. Android CI verified the ARM64 build.
+
+## MP-22 Queue persistence
+
+[Delivery 9a91859](https://github.com/YoungLionOrganization/Music-Player/commit/9a91859ad07f2e413f3432e37055aa42298060dd) completes 5.7.3. Together with [group access](#mp-20-queue-group-access) and [queue construction](#mp-21-queue-construction), it covers 5.7. The [player](src/Player.cpp) coalesces automatic checkpoints at 256 tracks or groups (52afb9a). One dedicated worker serializes a shared snapshot. Further edits stay in the player until the next write. Explicit saves, suspension, clear and shutdown can wait for storage. The settings format is unchanged. Interrupted writes and recovery remain open under 5.8.
+
+In [slow-checkpoint](tests/player-queue.cpp) the test backend holds the first 12,000-row write during eight appends. The two writes ran off the application thread and the second recorded 12,008 rows. Clear left an empty checkpoint (e29308e). Saturating the shared pool with a simulated scan prevented the first write from starting within four seconds. After 3fa6517 the same test passed with the pool occupied.
+
+On Linux x64 with Qt 6.8.3 Release and FFmpeg 7.1 without an output device, queue-persistence starts a 15-second WAV, appends 12,000 distinct local paths and adds five copies of the WAV. At 255aaa4 the six calls took 63,063 µs in one run and settings already held all 12,006 rows on return. At delivery, `ctest --test-dir build -R '^queue-persistence$' -V --repeat until-fail:5` showed one previously saved row on return and the full queue at the automatic checkpoint.
+
+| Five runs | Median | Range |
+| --- | ---: | ---: |
+| Synchronous edits including model updates | 35,408 µs | 18,983–44,526 µs |
+| Start of edits to observed file growth | 153 ms | 87–366 ms |
+| Longest event gap including edits, 5 ms timer | 43 ms | 24–50 ms |
+
+The INI file grew from 324 to 493,409 bytes each time. These are file sizes, not physical device write counts. Entry 1 stayed on generation 1 and advanced from 128 ms to 192–512 ms with decoded RMS above 0.129. After an explicit save and clear, a new queue was closed with a pending append. A fresh process restored 12,003 rows, an empty link, a linked duplicate pair, a manual group and index 1 at 750 ms without autoplay.
+
+Linux x64 Qt 6.8.2 with FFmpeg 7.1.5 passed 74/74 in 253.74 seconds with `ctest --test-dir build -j1 --output-on-failure`. Qt 6.8.3 Release passed three runs each of slow-checkpoint, queue-persistence, queue-clear, queue-build, queue-scale, queue-groups and shell-session.
+
+In a temporary offscreen [shell-session](tests/shell-session.cpp) probe with a private D-Bus session, MPRIS Play started stopped t12 on deck B. The picker appended 12,000 copies of its 20-second 440 Hz WAV with shuffle on. Position advanced from 512 ms at dispatch to 576 ms at publication (120 ms) and 704 ms when the 445,083-byte file appeared (217 ms). Next selected t8833. Pause then Previous returned to paused t12. Generations 13 and 14 produced PCM. Three 600 ms PulseAudio null sink captures measured RMS 1,499.88 (mono signed 16-bit, 44.1 kHz).
+
+Separately, restoring 12,000 one-track groups sharing a six-second WAV and sending MPRIS Play on t11999 advanced automatically to t12000. The settings file held index 11999. Paused Previous and Next retained pause. Play resumed t12000. Deck A produced PCM on generations 1, 2 and 4 with RMS 1,432.77 in each capture. Neither probe issued a corrective seek. Physical output and Android lifecycle behavior remain unverified.
+
+[Delivery CI](https://github.com/YoungLionOrganization/Music-Player/actions/runs/53146558379) passed across all nine jobs, including the Android ARM64 build. Both checkpoint tests passed on x64 and ARM64 Linux, macOS and Windows. [Linux x64 initially missed a late append blend](https://github.com/YoungLionOrganization/Music-Player/actions/runs/53146558379/job/164575994197) in the existing two-row player-transport test. Five local Qt 6.8.3 Release repetitions with PulseAudio and the [unchanged Linux x64 rerun](https://github.com/YoungLionOrganization/Music-Player/actions/runs/53146558379/job/164595706293) passed. The cause of the first miss remains unconfirmed.
