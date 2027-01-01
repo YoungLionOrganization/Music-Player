@@ -363,7 +363,7 @@ Use indexed membership for track actions. The bundled queue and group manager mu
 
 #### 5.7.2 Bound large queue construction
 
-Prepare large selections off the GUI thread with bounded work and cancellation. Index occurrence and URL lookups. Measure responsiveness, memory and playback while building and applying 10,000 or more rows.
+Prepare large selections off the GUI thread with bounded work and cancellation. Index occurrence and URL lookups. Measure responsiveness, memory and playback while building and applying 10,000 or more rows. The host accepts one multi-file picker job at a time. A worker prepares URLs, occurrence IDs and first-match indexes. The GUI thread discards cancelled work, retries against changed rows or publishes once using the current transport and shuffle state. Clearing or replacing the queue cancels the pending selection.
 
 #### 5.7.3 Bound large queue persistence
 

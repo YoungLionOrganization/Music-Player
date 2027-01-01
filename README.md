@@ -392,7 +392,7 @@ OBS, AUR, AppImage, public Flathub and the mobile/desktop app stores are not cur
 
 ## Play music and try extensions
 
-- Open **Add music** to select files, scan a folder, or enter a stream URL. Select an item in the queue to play it.
+- Open **Add music** to select files, scan a folder, or enter a stream URL. Select an item in the queue to play it. When you select several files, you can keep listening or choose **Cancel** while the player prepares the queue. The supported files appear together in selection order, including duplicates.
 - In **Settings → Playback → Playback speed**, choose 0.5× to 2× in steps of 0.25×. The player remembers the setting. Choose 1× for normal playback. Changing speed can also change pitch. HTTP(S) streams play at 1× and the next supported recording restores your preference.
 - If an HTTP(S) stream drops, the player keeps your place in the queue. It can retry twice, after one second and then two seconds. The player shows the attempt number. Seekable recordings resume near the last position. Live streams reconnect at the current broadcast. **Pause**, **Stop** or selecting another track cancels the wait. If the stream stays unavailable, check access and press **Play** to try again.
 - If a local file is missing, unreadable or corrupt, playback stops at that queue entry, even with Repeat enabled. Restore the file or its access, then select the **Retry** row or press **Play**. To skip it, select another track. Each copy in the queue has its own status. The player keeps the queue and saved playlists intact.
