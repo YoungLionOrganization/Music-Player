@@ -1335,6 +1335,49 @@ static bool navigation(const QTemporaryDir &data)
         ok &= check(player.entryId() == second && player.paused(), "Paused Next lost the return visit");
     }
     player.stop();
+    player.clearQueue();
+    player.setShuffle(false);
+    player.setTransitionMode(0);
+    const auto longer = QUrl::fromLocalFile(data.filePath("boundary.wav"));
+    if (!writeWave(longer.toLocalFile(), 4)) return false;
+    for (int repeat : {0, 1, 2}) {
+        player.setRepeat(repeat);
+        player.next();
+        player.previous();
+        player.seek(100);
+        ok &= check(!player.canGoNext() && !player.canGoPrevious() && player.index() == -1 &&
+                    !player.playRequested(), "Empty queue accepted navigation");
+        player.enqueue(longer);
+        if (!waitFor([&] { return player.seekable(); })) return false;
+        player.seek(500);
+        const int before = player.entryGeneration();
+        ok &= check(player.canGoNext() == (repeat == 1), "Unexpected single-item Next capability");
+        player.next();
+        ok &= check(player.position() == (repeat == 1 ? 0 : 500) &&
+                    player.entryGeneration() == before + (repeat == 1) && !player.playRequested(),
+                    "Single-item Next disagreed with its capability");
+        player.clearQueue();
+    }
+
+    player.enqueueMany({longer, longer});
+    player.playAt(1);
+    if (!waitFor(progressing)) return false;
+    player.pause();
+    for (int ms : {2999, 3000, 3001}) {
+        if (!player.index()) player.next();
+        player.seek(ms);
+        if (!check(player.position() == ms, "Boundary seek missed requested position")) return false;
+        player.previous();
+        ok &= check(player.index() == (ms > 3000 ? 1 : 0) && player.position() == 0 &&
+                    player.paused() && !player.playing(), "Previous broke the three-second boundary");
+    }
+    player.setRepeat(0);
+    player.play();
+    if (!check(waitFor([&] { return player.playbackState() == Player::PlaybackState::Ended; }, 7000),
+               "Long duplicate did not reach natural end")) return false;
+    player.previous();
+    ok &= check(player.index() == 0 && !player.playRequested() && !player.playing(),
+                "Previous restarted a long terminal track");
     return ok;
 }
 
