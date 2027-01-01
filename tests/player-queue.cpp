@@ -1614,6 +1614,75 @@ static bool crashCheckpoint(const QTemporaryDir &data, const QStringList &args)
                  !player->playRequested() && !player->playing(), "Interrupted save lost committed state");
 }
 
+static bool transitionRecovery(const QTemporaryDir &data)
+{
+    const auto tone = QUrl::fromLocalFile(data.filePath("interrupt.wav"));
+    if (!writeWave(tone.toLocalFile(), 8)) return false;
+    Player player;
+    player.requireAudioFocus();
+    player.setAutoTransitions(false);
+    player.setTransitionDuration(1000);
+    const auto outputs = player.findChildren<QAudioOutput *>(QString(), Qt::FindDirectChildrenOnly);
+    if (outputs.size() != 2) return false;
+    auto *a = outputs.at(0);
+    auto *b = outputs.at(1);
+    bool safe = true;
+    QObject observer;
+    for (auto *output : outputs) {
+        QObject::connect(output, &QAudioOutput::volumeChanged, &observer, [&] {
+            if (a->volume() + b->volume() > 1.00001f) safe = false;
+        });
+    }
+    const auto overlap = [&](int mode) {
+        player.stop();
+        player.clearQueue();
+        player.setVolume(0.7);
+        player.setTransitionMode(mode);
+        player.enqueueMany({tone, tone, tone});
+        player.play();
+        player.resolveAudioFocus(player.focusRequest(), true);
+        if (!waitFor([&] { return player.seekable() && player.position() > 0; })) return false;
+        if (b->volume() > a->volume()) std::swap(a, b);
+        player.next();
+        return waitFor([&] {
+            return player.index() == 1 && player.transitioning() && player.seekable() &&
+                   b->volume() > 0.01f && b->volume() < 0.25f;
+        });
+    };
+
+    for (int mode : {2, 3, 1}) {
+        if (!check(overlap(mode), "No incoming audio to interrupt")) return false;
+        const auto entry = player.entryId();
+        const auto generation = player.entryGeneration();
+        const float before = b->volume();
+        if (mode == 2) player.seek(1000);
+        else player.setTransitionMode(0);
+        if (!check(!player.transitioning() && a->volume() == 0 && b->volume() == before,
+                   "Cancellation boosted the surviving deck")) return false;
+
+        float last = before, largest = 0;
+        QObject recovery;
+        QObject::connect(b, &QAudioOutput::volumeChanged, &recovery, [&](float gain) {
+            largest = qMax(largest, gain - last);
+            last = gain;
+        });
+        player.setVolume(player.volume());
+        qInfo() << "Mode" << mode << "before and after master replay" << before << b->volume();
+        if (!check(b->volume() == before, "Master replay bypassed the recovery ramp")) return false;
+        player.setVolume(0.9);
+        if (!check(b->volume() == before, "Master increase skipped recovery")) return false;
+        player.setVolume(0.45);
+        if (!check(b->volume() <= before * 0.5f + 0.00001f, "Master reduction was delayed")) return false;
+        const auto position = player.position();
+        if (!check(waitFor([&] { return b->volume() == 0.45f && player.position() > position; }) &&
+                   a->volume() == 0 && largest <= 0.04501f && player.volume() == 0.45 &&
+                   player.entryId() == entry && player.entryGeneration() == generation,
+                   "Recovery step, endpoint or identity mismatch")) return false;
+        qInfo() << "Largest increase" << largest << "final" << b->volume() << player.position();
+    }
+    return check(safe, "Intermediate volume writes exceeded headroom");
+}
+
 static bool outputRouting(const QString &root, const QString &phase)
 {
     const auto tone = QUrl::fromLocalFile(QDir(root).filePath("route.wav"));
@@ -2587,6 +2656,7 @@ int main(int argc, char **argv)
     QSettings::setDefaultFormat(QSettings::IniFormat);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, data.path());
 
+    if (app.arguments().value(1) == "--transition-recovery") return transitionRecovery(data) ? 0 : 1;
     if (app.arguments().value(1) == "--output-routing")
         return outputRouting(app.arguments().value(2), app.arguments().value(3)) ? 0 : 1;
     if (app.arguments().value(1) == "--navigation") return navigation(data) ? 0 : 1;

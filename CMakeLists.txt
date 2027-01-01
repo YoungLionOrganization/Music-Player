@@ -158,6 +158,7 @@ if(BUILD_TESTING AND NOT ANDROID AND NOT IOS)
     set_tests_properties(queue-failures PROPERTIES TIMEOUT 35
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_FORCE_STDERR_LOGGING=1;QT_MEDIA_BACKEND=ffmpeg")
     add_test(NAME player-transport COMMAND PlayerQueueTest --transport)
+    add_test(NAME transition-recovery COMMAND PlayerQueueTest --transition-recovery)
     foreach(case IN ITEMS previous stop next filtered invalid-index past-end)
         add_test(NAME restore-${case} COMMAND PlayerQueueTest --restore-case ${case})
         set_tests_properties(restore-${case} PROPERTIES TIMEOUT 15
@@ -177,7 +178,7 @@ if(BUILD_TESTING AND NOT ANDROID AND NOT IOS)
     add_test(NAME queue-groups COMMAND PlayerQueueTest --queue-groups)
     add_test(NAME queue-identity COMMAND PlayerQueueTest --queue-identity)
     add_test(NAME shuffle-history COMMAND PlayerQueueTest --shuffle-history)
-    set_tests_properties(player-deadline stream-recovery playback-speed player-navigation queue-clear slow-checkpoint crash-checkpoint queue-recovery queue-persistence queue-build queue-scale queue-groups queue-identity shuffle-history PROPERTIES TIMEOUT 40
+    set_tests_properties(transition-recovery player-deadline stream-recovery playback-speed player-navigation queue-clear slow-checkpoint crash-checkpoint queue-recovery queue-persistence queue-build queue-scale queue-groups queue-identity shuffle-history PROPERTIES TIMEOUT 40
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_FORCE_STDERR_LOGGING=1;QT_MEDIA_BACKEND=ffmpeg;no_proxy=127.0.0.1")
     add_test(NAME player-shuffle COMMAND PlayerQueueTest --shuffle)
     add_test(NAME player-locked COMMAND PlayerQueueTest --locked)

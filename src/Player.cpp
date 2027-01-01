@@ -3962,8 +3962,16 @@ void Player::setVolume(qreal volume)
 {
     if (!std::isfinite(volume))
         return;
-    m_masterVolume=qBound(0.0,volume,1.0);
-    applyTransitionGains();
+    const auto previous = m_masterVolume;
+    m_masterVolume = qBound(0.0, volume, 1.0);
+    if (m_recovering) {
+        // A controller may echo the master setting during cancellation.
+        // Only the recovery timer may raise the surviving deck's gain.
+        if (m_masterVolume < previous)
+            m_audio->setVolume(m_audio->volume() * (m_masterVolume / previous));
+    } else {
+        applyTransitionGains();
+    }
     emit stateChanged();
     requestSave();
 }
