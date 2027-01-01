@@ -7,7 +7,7 @@ The application preserves existing plugin-facing queue/library snapshots on expl
 - `library.sqlite` keeps a unique URL and display title per track, with an index for title ordering and WAL journal mode. Folder enumeration and database insertion/counting run on a worker-owned connection.
 - `playlists.sqlite` keeps playlist identity, ordered track URLs/titles, and cached track counts. Transactional one-time migration imports the old QSettings playlists (including empty lists and duplicates). Original QSettings data remains a backup; new edits are stored only in SQLite. Downgrading to a pre-migration build does not expose new edits.
 - Selected playlist and library models present the logical row count while requesting 128-row pages, with a 16-page LRU cache for each model (2,048 rows per cache). The library uses sorted SQL LIMIT/OFFSET pages; deep offsets and broad search counts can still cost time. Normal library browsing does not keep a complete snapshot. Legacy snapshot requests and playback queue construction still materialize their requested data.
-- The queue model uses shared URL storage and constructs display rows lazily. A structural edit may still copy the URL array, and persistence remains proportional to queue length.
+- The queue model shares URL storage and builds titles and section keys on demand. Track actions use binary search on cumulative group ends in the published model. Empty links retain their place in the numbering. The bundled group dialog requests individual groups only while open. A structural edit may still copy the URL array, and persistence remains proportional to queue length.
 - Debounced search uses an optional SQLite FTS5 trigram index for literal queries of at least three Unicode code points. The index is maintained by insert/update/delete triggers; if unsupported, search uses SQL substring matching (SQLite lower-case comparison is ASCII-only in the fallback). Initial index construction can incur one-time startup work. No SQL or FTS user syntax is accepted.
 - Imports report discovered/processed counts and permit cancellation before transaction commit. A blocked Android document provider may delay cancellation until its query returns. Cancellation does not commit partial rows.
 
@@ -25,6 +25,8 @@ Only an explicit details request reads a matching UTF-8 `.lrc` beside a local au
 ## Validation
 
 The player-queue CTest covers 5,000-file directory scans, repeat-scan deduplication, a cancelled import, 10,000+ queue/playlist entries, legacy migration, reopened playlist storage, lazy queue labels, filtered paged models, and random access to a synthetic 100,000-row lazy model. Theme UI tests verify that low-power mode unloads/restores visualizers. Synthetic files are empty placeholders, not playback benchmarks.
+
+Run `ctest --test-dir build -R '^queue-scale$' -V` to measure restore, group membership, individual reads, explicit group snapshots and a move during playback. The synthetic fixture repeats one six-second WAV in 12,000 independent groups. Compare the same build type and backend. The lookup timings exclude the structural edit and its save. See [roadmap 5.7](../ROADMAP.md#5-queue-identity-shuffle-and-transport-p0) for remaining work.
 
 Run device checks on low-end and recent Android hardware using real audio:
 - 400, 5,000 and 10,000 tracks; local storage, SD card, nested SAF trees and MediaStore.
