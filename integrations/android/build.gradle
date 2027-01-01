@@ -32,6 +32,41 @@ tasks.register('prepareFilteredQtMultimediaJar', org.gradle.api.tasks.bundling.J
     reproducibleFileOrder = true
 }
 
+tasks.register('pruneExcludedQtLibsXml') {
+    def libsXml = file('res/values/libs.xml')
+    onlyIf { libsXml.exists() }
+    doLast {
+        def excludedQtPrefixes = [
+            'Qt6QuickControls2Fusion',
+            'Qt6QuickControls2Imagine',
+            'Qt6QuickControls2Universal',
+            'Qt6QuickControls2FluentWinUI3',
+            'Qt6QuickEffects',
+            'Qt6QuickShapes',
+        ]
+        def lines = libsXml.readLines('UTF-8')
+        def out = new ArrayList<String>(lines.size())
+        for (String line : lines) {
+            if (excludedQtPrefixes.any { prefix -> line.contains(";${prefix}") }) {
+                continue
+            }
+            if (line.contains('libplugins_multimedia_androidmediaplugin_')) {
+                line = line.replaceAll(/:?libplugins_multimedia_androidmediaplugin_[^:<"]+\.so/, '')
+                line = line.replace(';:', ';')
+            }
+            out.add(line)
+        }
+        def updated = out.join('\n') + '\n'
+        if (updated != libsXml.getText('UTF-8')) {
+            libsXml.write(updated, 'UTF-8')
+        }
+    }
+}
+
+tasks.named('preBuild') {
+    dependsOn 'pruneExcludedQtLibsXml'
+}
+
 dependencies {
     implementation fileTree(dir: 'libs', include: ['*.jar', '*.aar'], exclude: ['Qt6AndroidMultimedia.jar'])
     if (qtMultimediaJar.exists()) {
