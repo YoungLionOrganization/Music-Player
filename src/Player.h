@@ -374,7 +374,11 @@ private:
     bool storeLibraryTracks(const QList<QUrl> &tracks);
     bool playlistError(const QString &message);
     // A committed row edit identifies duplicates that a URL snapshot cannot.
-    struct PlaylistEdit { int from; int to; }; // Negative destination removes the row.
+    struct PlaylistEdit {
+        int from;
+        int to; // Negative destination removes the row.
+        bool matches(QList<QUrl> previous, const QList<QUrl> &tracks) const;
+    };
     bool playlistEdited(const QString &name, PlaylistEdit edit = {-1, -1});
     void appendQueueGroup(const QString &playlist, int count);
     int queueGroupIndex(int row) const;

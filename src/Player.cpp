@@ -1732,6 +1732,14 @@ void Player::restoreQueueGroups(int storedCount)
     appendQueueGroup({}, int(m_queue.size()));
 }
 
+bool Player::PlaylistEdit::matches(QList<QUrl> previous, const QList<QUrl> &tracks) const
+{
+    if (from < 0 || from >= previous.size() || to >= previous.size()) return false;
+    if (to < 0) previous.removeAt(from);
+    else previous.move(from, to);
+    return previous == tracks;
+}
+
 void Player::syncQueuedPlaylist(const QString &name, PlaylistEdit edit)
 {
     if (name.isEmpty()) return;
@@ -1764,14 +1772,13 @@ void Player::rebuildQueueGroups(const QString &playlist, int removedGroup, Playl
         if (!drop) groups.append(QueueGroup{group.playlist,int(tracks.size())});
         if (!target) {
             ids.append(m_ids.mid(oldStart, group.count));
-        } else if (!drop && edit.from >= 0 && edit.from < group.count && edit.to < group.count &&
-                   tracks.size() == group.count - (edit.to < 0 ? 1 : 0)) {
+        } else if (!drop && edit.matches(previous, tracks)) {
             auto groupIds = m_ids.mid(oldStart, group.count);
             if (edit.to < 0) groupIds.removeAt(edit.from);
             else groupIds.move(edit.from, edit.to);
             ids.append(groupIds);
         } else if (!drop) {
-            // Whole snapshots have no row edit. Match occurrences within this group.
+            // Whole snapshots and stale edits require matching by URL within this group.
             QHash<QUrl, QList<quint64>> occurrences;
             for (int j = 0; j < group.count; ++j)
                 occurrences[previous[j]].append(m_ids[oldStart + j]);

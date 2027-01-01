@@ -1319,7 +1319,46 @@ static bool queueIdentity(const QTemporaryDir &data)
                !ids.contains(player.entryId()) && player.entryGeneration() != generation,
                "Removal kept a deleted occurrence alive")) return false;
     player.seekEntry(generation, 2500);
-    return check(player.position() < 100, "A stale seek reached a replacement duplicate");
+    if (!check(player.position() < 100, "A stale seek reached a replacement duplicate")) return false;
+
+    // Unlink one copy, move it across the other and edit it independently.
+    const auto copy = player.entryId();
+    player.unlinkQueueGroup(1);
+    player.moveQueueGroup(1, 0);
+    if (!check(player.entryId() == copy && player.index() == 0 && player.paused(),
+               "Group move lost the unlinked copy")) return false;
+    player.moveQueueGroup(0, 1);
+    player.enqueue(tone);
+    player.move(1, 2);
+    if (!check(player.index() == 2 && player.entryId() == copy && player.paused(),
+               "Manual duplicate move lost identity")) return false;
+    player.setShuffle(true);
+    player.removeQueueGroup(0);
+    if (!check(player.index() == 1 && player.entryId() == copy && player.canGoNext(),
+               "Removing another group lost a shuffle turn")) return false;
+    player.next();
+    const auto added = player.entryId();
+    if (!check(added && added != copy && !ids.contains(added) && !player.canGoNext(),
+               "Manual append reused a retired identity")) return false;
+    player.previous();
+    if (!check(player.entryId() == copy && player.paused(), "Shuffle forgot the surviving copy")) return false;
+
+    if (!player.addToPlaylist(name, {tone}) || !player.loadPlaylist(name, false)) return false;
+    const auto fresh = player.entryId();
+    if (!check(fresh && fresh != copy && fresh != added && !ids.contains(fresh),
+               "Queue replacement reused a previous ID")) return false;
+
+    // A separate writer can replace a playlist without changing its length.
+    const auto other = QUrl::fromLocalFile(data.filePath("other.wav"));
+    if (!writeWave(other.toLocalFile(), 2)) return false;
+    PlaylistStore writer;
+    const QDir dir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation));
+    const auto label = [](const QUrl &url) { return url.fileName(); };
+    if (!writer.open(dir.filePath("playlists.sqlite"), {}, label, &QUrl::isValid) ||
+        !writer.store(name, {other, tone}, true, label)) return false;
+    if (!player.movePlaylistTrack(name, 0, 1)) return false;
+    return check(player.entryId() == fresh && player.index() == 0 && player.source() == tone,
+                 "Stale edit reassigned the active identity to another URL");
 }
 
 static bool shuffleHistory(const QTemporaryDir &data)
