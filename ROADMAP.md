@@ -103,7 +103,7 @@ Dependencies: 1/5 before 4 and platform transport; 6/7 before 8/9; 10 before 11;
   - [x] 5.5 Validate clear queue contract — [MP-18 evidence](#mp-18-clear-queue) — [Architecture L348–L350](ARCHITECTURE.md#L348-L350)
   - [x] 5.6 Qualify repeat, next, previous and seek — [MP-19 evidence](#mp-19-playback-navigation) — [Architecture L352–L354](ARCHITECTURE.md#L352-L354)
   - [ ] 5.7 Avoid large queue construction stalls — [Architecture L356–L358](ARCHITECTURE.md#L356-L358)
-    - [ ] 5.7.1 Index queue groups and load visible labels on demand — [Architecture L360–L362](ARCHITECTURE.md#L360-L362)
+    - [x] 5.7.1 Index queue groups and load visible labels on demand — [MP-20 evidence](#mp-20-queue-group-access) — [Architecture L360–L362](ARCHITECTURE.md#L360-L362)
     - [ ] 5.7.2 Bound large queue construction — [Architecture L364–L366](ARCHITECTURE.md#L364-L366)
     - [ ] 5.7.3 Bound large queue persistence — [Architecture L368–L370](ARCHITECTURE.md#L368-L370)
   - [ ] 5.8 Persist queue and recover interrupted writes — [Architecture L372–L374](ARCHITECTURE.md#L372-L374)
@@ -640,3 +640,23 @@ On Linux x64 in a private D-Bus session, restore three copies of a six-second 44
 Using the [non-seekable HTTP fixture](tests/live-previous.py), Previous was unavailable on the first stream at 3,186 ms. From the second stream at 261 ms it returned to the first. The automated case returned to a local MP3 after 3,100 ms of live playback. This covers host behavior for #82, #84, #86 and #88. [Physical Android controls](MANUAL_TESTS.md#5-manual-controls-and-natural-end) remain open under 3.7. Android CI verifies the build only.
 
 At [fa8cc9f](https://github.com/YoungLionOrganization/Music-Player/commit/fa8cc9f8d7613bc191dfac60e94ca6f6e87bd0f9), Linux x64 with Qt 6.8.2 and FFmpeg 7.1.5 passed 70/70 in 235.58 seconds with `ctest --test-dir build -j1 --output-on-failure`. Qt 6.8.3 without an audio server passed all six executions of `ctest --test-dir build -R '^(player-navigation|shell-session)$' --repeat until-fail:3 --output-on-failure`. [Delivery CI](https://github.com/YoungLionOrganization/Music-Player/actions/runs/53107935671) passed all nine jobs. Player-navigation, player-transport and shell-session passed on Linux, Windows and macOS on x64 and ARM64.
+
+## MP-20 Queue group access
+
+On 29ac43d the [queue-scale fixture](tests/player-queue.cpp) required a complete snapshot to count groups. The bundled dialog also bound its model to that snapshot. [836335d](https://github.com/YoungLionOrganization/Music-Player/commit/836335dd676d364ebafff71467eb0d74cbc96f1c) uses binary search on published group ends, including repeated ends for empty links. [89e94f1](https://github.com/YoungLionOrganization/Music-Player/commit/89e94f11f227e6984bc599dadb8ad1d25ebb994c) reads each visible group individually. [Shell-session](tests/shell-session.cpp) opened the dialog, clicked the down arrow, switched to German and checked the section key and group name. Adding and removing a linked copy refreshed the count without changing the number of groups. Both explicit plugin snapshots remain available.
+
+On Linux x64 with Qt 6.8.3 Release and no audio server, restore 12,000 one-track groups referencing one six-second 16 kHz mono WAV. The baseline took 77,048 µs to check removal permission once per row and 11,697 µs to build the group snapshot. After indexing, `ctest --test-dir build -R '^queue-scale$' -V --repeat until-fail:3` gave these results in three separate processes.
+
+| Operation | Run 1 | Run 2 | Run 3 |
+| --- | ---: | ---: | ---: |
+| Check 12,000 permissions (µs) | 2,641 | 867 | 754 |
+| Read and compare 1,000 individual groups from the end (µs) | 1,252 | 867 | 1,146 |
+| Explicit full group snapshot (µs) | 78,500 | 27,375 | 16,616 |
+| Restore Player (ms) | 289 | 335 | 213 |
+| Move the last group to the front, including save (ms) | 91 | 412 | 45 |
+
+The lookup timings exclude edits and persistence. Full snapshots still allocate every row. Entry 12,000 stayed on generation 1 during each move and advanced from 128 ms to 448, 640 and 256 ms respectively with decoded RMS above 0.129. The slow move and restore costs remain relevant to 5.7.2 and 5.7.3.
+
+In a private Linux D-Bus session, 12,000 one-track groups shared a six-second 440 Hz WAV. MPRIS Play started t11999 from Stopped. Automatic advance selected t12000. Paused Previous and Next preserved pause. Play resumed t12000. Deck A produced PCM on generations 1, 2 and 4 with no focus request or corrective seek. Position advanced from 278 ms to 2,321, 2,321 and 2,136 ms respectively. Each 600 ms PulseAudio null sink capture measured RMS 1,432.77 (mono signed 16-bit at 44.1 kHz). Physical audio and real Android library performance remain unverified.
+
+At [00543c6](https://github.com/YoungLionOrganization/Music-Player/commit/00543c6ccf9ff067a97ae8b2347b896c0db01bc1), Linux x64 with Qt 6.8.2 and FFmpeg 7.1.5 passed 71/71 in 224.35 seconds with `ctest --test-dir build -j1 --output-on-failure`. Qt 6.8.3 passed three runs each of queue-scale, queue-groups, queue-identity and shell-session. [All nine delivery jobs](https://github.com/YoungLionOrganization/Music-Player/actions/runs/53120589494) passed, including queue-scale, queue-groups and shell-session on Linux, macOS and Windows on x64 and ARM64. Android CI verified the build.
