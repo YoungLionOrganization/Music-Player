@@ -1326,6 +1326,58 @@ static bool queueClear(const QTemporaryDir &data)
     player.enqueue(tone);
     ok &= check(player.playbackState() == Player::PlaybackState::Stopped,
                 "Late Pause leaked into a fresh queue");
+
+    player.setVisualizationActive(true);
+    player.setVolume(0.375);
+    player.setShuffle(true);
+    player.setRepeat(1);
+    player.setTransitionDuration(800);
+    const auto idle = [&] {
+        return !player.playRequested() && !player.focusRequest() && !player.playing() &&
+               !player.transitioning() && player.playbackState() == Player::PlaybackState::Stopped &&
+               player.queueSize() == 0 && player.queueGroups().isEmpty() && player.index() == -1 &&
+               !player.entryId() && player.source().isEmpty() && player.effectiveSource().isEmpty() &&
+               !player.canGoNext() && !player.canGoPrevious() && !player.position() && !player.duration() &&
+               player.scopeRms() == 0;
+    };
+    for (bool automatic : {false, true}) {
+        if (automatic) player.enqueue(tone);
+        player.enqueue(tone);
+        player.setTransitionMode(automatic ? 2 : 1);
+        player.play();
+        const auto focus = player.focusRequest();
+        player.resolveAudioFocus(focus, true);
+        if (!check(waitFor([&] { return player.position() > 100 && player.scopeRms() > 0; }),
+                   "Playback after clear did not advance")) return false;
+        if (automatic) {
+            if (!check(waitFor([&] { return player.transitioning() && player.index() == 1; }),
+                       "No automatic overlap to clear")) return false;
+        } else {
+            player.next();
+            if (!check(player.transitioning() && player.index() == 0, "No manual fade to clear")) return false;
+        }
+        const int generation = player.entryGeneration();
+        qInfo() << "Clearing transition, automatic" << automatic << "entry" << player.entryId()
+                << "generation" << generation << "position" << player.position();
+        player.clearQueue();
+        player.resolveAudioFocus(focus, true);
+        player.seekEntry(generation, 1000);
+        player.next();
+        player.play();
+        if (!check(emptyCheckpoint() && !waitFor([&] { return !idle(); }, 1000),
+                   "Cleared transition retained or revived playback")) return false;
+    }
+    player.enqueue(tone);
+    player.play();
+    player.resolveAudioFocus(player.focusRequest(), true);
+    if (!check(waitFor([&] { return player.position() > 100 && player.scopeRms() > 0; }),
+               "Playback did not recover after clearing the overlap")) return false;
+    player.pause();
+    player.clearQueue();
+    ok &= check(idle() && emptyCheckpoint() && player.shuffle() && player.repeat() == 1 &&
+                player.volume() == 0.375 && player.transitionMode() == 2 &&
+                player.playlistTracks("Saved").size() == 2 && player.libraryCount() == 1,
+                "Paused clear changed settings or collection");
     return ok;
 }
 
