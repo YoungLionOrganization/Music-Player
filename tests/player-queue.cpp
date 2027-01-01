@@ -1272,6 +1272,63 @@ static bool lockedTransport(const QUrl &later)
     return ok;
 }
 
+static bool emptyCheckpoint()
+{
+    QSettings settings;
+    return settings.value("queue").toStringList().isEmpty() &&
+           settings.value("queueGroups").toList().isEmpty() &&
+           settings.value("index", 0).toInt() == -1 &&
+           settings.value("position", -1).toLongLong() == 0;
+}
+
+static bool queueClear(const QTemporaryDir &data)
+{
+    // A filtered restore can leave a saved queue behind an empty view.
+    QSettings settings;
+    settings.setValue("queue", QStringList{"https://"});
+    settings.setValue("queueGroups", QVariantList{QVariantMap{{"count", 1}, {"playlist", "Old"}}});
+    settings.setValue("index", 0);
+    settings.setValue("position", 850);
+    settings.sync();
+    Player player;
+    if (!check(player.queueSize() == 0, "Unsupported entry unexpectedly restored")) return false;
+    int changes = 0;
+    QObject observer;
+    QObject::connect(&player, &Player::queueChanged, &observer, [&] { ++changes; });
+    player.clearQueue();
+    bool ok = check(emptyCheckpoint() && !changes, "Filtered queue survived an explicit clear");
+
+    const auto tone = QUrl::fromLocalFile(data.filePath("clear.wav"));
+    if (!writeWave(tone.toLocalFile(), 2) || !player.addLibraryTracks({tone}) ||
+        !player.createPlaylist("Saved") || !player.addToPlaylist("Saved", {tone, tone}) ||
+        !player.appendPlaylist("Saved") || !player.createPlaylist("Empty") ||
+        !player.appendPlaylist("Empty")) return false;
+    player.requireAudioFocus();
+    player.play();
+    const auto request = player.focusRequest();
+    if (!check(request && !player.playing(), "Expected a pending focus request")) return false;
+    changes = 0;
+    player.clearQueue();
+    player.clearQueue();
+    player.resolveAudioFocus(request, true);
+    if (!check(changes == 1 && emptyCheckpoint() && player.queueGroups().isEmpty() &&
+               player.queueModel()->rowCount() == 0 && !player.focusRequest() &&
+               !player.playing() && !player.playRequested(), "Clear retained pending playback")) return false;
+    if (!player.addToPlaylist("Empty", {tone}) || player.queueSize()) return false;
+    if (!check(player.libraryCount() == 1 && player.playlistTracks("Saved").size() == 2 &&
+               QFileInfo::exists(tone.toLocalFile()), "Clear modified the collection")) return false;
+    if (QProcess::execute(QCoreApplication::applicationFilePath(),
+                          {"--reopen-cleared", QCoreApplication::applicationName(), data.path()}) != 0)
+        return false;
+
+    // An old media control may arrive after the last queue notification.
+    player.pause();
+    player.enqueue(tone);
+    ok &= check(player.playbackState() == Player::PlaybackState::Stopped,
+                "Late Pause leaked into a fresh queue");
+    return ok;
+}
+
 static bool queueGroups(const QTemporaryDir &data)
 {
     const auto a = QUrl::fromLocalFile(data.filePath("a.wav"));
@@ -1772,6 +1829,17 @@ int main(int argc, char **argv)
     QSettings::setDefaultFormat(QSettings::IniFormat);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, data.path());
 
+    if (app.arguments().value(1) == "--queue-clear") return queueClear(data) ? 0 : 1;
+    if (app.arguments().value(1) == "--reopen-cleared") {
+        app.setApplicationName(app.arguments().at(2));
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, app.arguments().at(3));
+        if (!check(emptyCheckpoint(), "Clear was not flushed to disk")) return 1;
+        Player player;
+        return check(player.index() == -1 && player.queueSize() == 0 && player.queueGroups().isEmpty() &&
+                     player.libraryCount() == 1 && player.playlistTracks("Saved").size() == 2 &&
+                     player.playlistTracks("Empty").size() == 1 && !player.playRequested(),
+                     "Restart resurrected the queue or lost saved tracks") ? 0 : 1;
+    }
     if (app.arguments().value(1) == "--restore-case")
         return restoreCase(data, app.arguments().value(2)) ? 0 : 1;
     if (app.arguments().value(1) == "--cold-restart") {

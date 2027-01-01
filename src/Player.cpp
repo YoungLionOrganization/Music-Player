@@ -3447,8 +3447,13 @@ void Player::remove(int index)
 void Player::clearQueue()
 {
     closeTrackDetails();
-    if (m_queue.isEmpty() && m_queueGroups.isEmpty()) return;
-    replaceQueue({}, -1, false);
+    // Restore may have filtered every saved row. Flush that empty snapshot
+    // without publishing a second selection or queue change.
+    if (m_queue.isEmpty() && m_queueGroups.isEmpty()) {
+        if (m_queueDirty) save();
+    } else {
+        replaceQueue({}, -1, false);
+    }
     m_settings.sync();
 }
 
@@ -3650,6 +3655,7 @@ void Player::resolveAudioFocus(qint64 request, bool granted)
 
 void Player::pause()
 {
+    if (m_index < 0) return;
     cancelStreamRetry();
     m_watchdog.stop();
     m_zeroStartTimer.stop();
