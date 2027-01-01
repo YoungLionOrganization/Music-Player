@@ -357,6 +357,18 @@ The C++ session gives each occurrence a monotonic ID. ShuffleOrder previews with
 
 **Contract / acceptance:** Lazy labels, indexed lookup and bounded background construction/persistence; measure 10k+ rows; preserve plugin snapshots on explicit request.
 
+#### 5.7.1 Index queue groups and load visible labels on demand
+
+Use indexed membership for track actions. The bundled queue and group manager must read individual groups without building complete snapshots. Preserve empty links, duplicate occurrences and explicit plugin snapshots. Measure at least 10,000 grouped rows.
+
+#### 5.7.2 Bound large queue construction
+
+Prepare large selections off the GUI thread with bounded work and cancellation. Index occurrence and URL lookups. Measure responsiveness, memory and playback while building and applying 10,000 or more rows.
+
+#### 5.7.3 Bound large queue persistence
+
+Coalesce superseded writes and bound background work. Preserve the latest queue and selection on shutdown. Measure event delays and storage cost for at least 10,000 rows. Coordinate with 5.8 for recovery.
+
 ### 5.8 Persist queue and recover interrupted writes
 
 **Contract / acceptance:** Versioned durable state and migration, safe empty/corrupt restore, no credential persistence; no unexpected autoplay.
