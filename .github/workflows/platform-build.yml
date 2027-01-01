@@ -50,7 +50,7 @@ jobs:
             sudo rm -rf /var/lib/apt/lists/partial/*
             sleep "$((attempt * 15))"
           done
-          sudo apt-get -o Acquire::Retries=3 install -y libarchive-dev libssl-dev libgl-dev libxkbcommon-dev libxcb-cursor0 ffmpeg pulseaudio
+          sudo apt-get -o Acquire::Retries=3 install -y libarchive-dev libssl-dev libgl-dev libxkbcommon-dev libxcb-cursor0 ffmpeg pulseaudio libpulse-dev
           pulseaudio --start --exit-idle-time=-1
           pactl load-module module-null-sink sink_name=younglion_ci
           pactl set-default-sink younglion_ci
