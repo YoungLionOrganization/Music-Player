@@ -8,6 +8,8 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QQuickItem>
+#include <QQmlContext>
+#include <QQmlEngine>
 #include <QKeyEvent>
 #include <QTemporaryDir>
 #include <QThread>
@@ -191,5 +193,30 @@ int verifyShellSession(Player &player, Plugins &plugins, QObject *window,
         return 9;
     }
     player.stop();
+
+    // A live group can grow ahead of the row while its actions are open.
+    player.clearQueue();
+    player.setRepeat(0);
+    if (!player.createPlaylist("Live") || !player.appendPlaylist("Live")) return 13;
+    player.enqueueMany({tone, missing});
+    tracks->setProperty("currentIndex", 1);
+    auto *menu = qmlContext(tracks)->objectForName("queueTrackMenu");
+    auto *next = qmlContext(tracks)->objectForName("nextTrack");
+    if (!menu || !next || !waitFor([&] { return currentRow() && currentRow()->isVisible(); }) ||
+        !QMetaObject::invokeMethod(menu, "openFor", Q_ARG(QVariant, QVariant::fromValue(currentRow())),
+                                   Q_ARG(QVariant, QVariant(1)), Q_ARG(QVariant, player.queue().at(1))) ||
+        !waitFor([&] { return menu->property("visible").toBool(); })) {
+        qCritical() << "Cannot open queue actions" << menu << next;
+        return 14;
+    }
+    if (!player.addToPlaylist("Live", {tone}) || player.index() != 1 ||
+        menu->property("trackIndex").toInt() != -1 ||
+        !waitFor([&] { return !menu->property("visible").toBool(); })) {
+        qCritical() << "Stale queue action after group growth" << menu->property("trackIndex");
+        return 15;
+    }
+    if (!next->property("enabled").toBool()) return 16;
+    player.remove(2);
+    if (next->property("enabled").toBool() || player.queueSize() != 2) return 17;
     return 0;
 }

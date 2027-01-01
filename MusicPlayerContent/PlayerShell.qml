@@ -161,6 +161,13 @@ Item {
     }
     Connections {
         target: shell.player
+        function onQueueChanged() {
+            // A linked group can shift rows while the user is choosing an action.
+            if (queueTrackMenu.trackIndex >= 0) {
+                queueTrackMenu.trackIndex = -1
+                queueTrackMenu.close()
+            }
+        }
         function onPlaylistsChanged() {
             if (shell.selectedPlaylist.length && !shell.player.playlists.includes(shell.selectedPlaylist))
                 shell.selectedPlaylist = ""
