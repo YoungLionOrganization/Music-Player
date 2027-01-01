@@ -950,8 +950,8 @@ void Player::appendIds()
 {
     // A new turn belongs to this cycle. Retire only a speculative automatic
     // wrap, leaving manual requests and in-cycle handoffs intact.
-    if (m_ids.size() < m_queue.size() && m_shuffle && m_automatic &&
-        m_pendingIndex >= 0 && !m_order.next()) {
+    if (m_ids.size() < m_queue.size() && m_automatic &&
+        m_pendingIndex >= 0 && (m_shuffle ? !m_order.next() : m_pendingIndex == 0)) {
         cancelTransition();
         m_autoAttempted = false;
     }

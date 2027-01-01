@@ -1272,6 +1272,40 @@ static bool lockedTransport(const QUrl &later)
     return ok;
 }
 
+static bool navigation(const QTemporaryDir &data)
+{
+    const auto tone = QUrl::fromLocalFile(data.filePath("navigation.wav"));
+    if (!writeWave(tone.toLocalFile(), 2)) return false;
+    const auto session = std::make_unique<Player>();
+    auto &player = *session;
+    player.setVisualizationActive(true);
+    const auto progressing = [&] {
+        return player.playing() && player.position() > 100 && player.scopeRms() > 0;
+    };
+    player.setTransitionMode(1);
+    player.setTransitionDuration(1000);
+    player.setRepeat(1);
+    player.enqueueMany({tone, tone});
+    player.playAt(1);
+    const auto last = player.entryId();
+    const int generation = player.entryGeneration();
+    if (!check(waitFor([&] { return player.transitioning() && progressing(); }),
+               "Repeat All did not prepare a wrap")) return false;
+    player.enqueue(tone);
+    if (!check(waitFor([&] { return player.entryId() != last && progressing(); }) &&
+               player.index() == 2 && player.entryGeneration() == generation + 1,
+               "Sequential repeat skipped the newly appended occurrence")) return false;
+
+    // An explicit wrap remains the user's choice even when a new row arrives.
+    player.next();
+    if (!check(player.transitioning(), "No pending manual wrap")) return false;
+    player.enqueue(tone);
+    if (!check(waitFor([&] { return player.index() == 0 && progressing(); }),
+               "Append redirected an explicit Next")) return false;
+    player.stop();
+    return true;
+}
+
 static bool emptyCheckpoint()
 {
     QSettings settings;
@@ -1883,6 +1917,7 @@ int main(int argc, char **argv)
     QSettings::setDefaultFormat(QSettings::IniFormat);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, data.path());
 
+    if (app.arguments().value(1) == "--navigation") return navigation(data) ? 0 : 1;
     if (app.arguments().value(1) == "--queue-clear") return queueClear(data) ? 0 : 1;
     if (app.arguments().value(1) == "--reopen-cleared") {
         app.setApplicationName(app.arguments().at(2));
