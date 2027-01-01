@@ -136,6 +136,18 @@ int verifyShellSession(Player &player, Plugins &plugins, QObject *window,
     QKeyEvent normal(QEvent::KeyPress, Qt::Key_Left, Qt::NoModifier);
     QCoreApplication::sendEvent(speed, &normal);
     if (player.property("playbackRate").toDouble() != 1.) return 12;
+    if (player.outputNames().size() > 1) {
+        auto *output = qmlContext(speed)->objectForName("outputChoice");
+        if (!output || !output->property("visible").toBool()) return 13;
+        const auto before = player.position();
+        const auto select = [&](Qt::Key key, int index) {
+            QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier);
+            QCoreApplication::sendEvent(output, &press);
+            return player.outputIndex() == index && output->property("currentIndex").toInt() == index;
+        };
+        if (!select(Qt::Key_Down, 1) || !select(Qt::Key_Up, 0) ||
+            !verify("output selector", bundled, before)) return 14;
+    }
     shell->setProperty("settingsOpen", false);
     auto change = [&](const char *step, const QUrl &selection, const QUrl &expected) {
         const auto before = player.position();
