@@ -219,6 +219,41 @@ int verifyShellSession(Player &player, Plugins &plugins, QObject *window,
     player.remove(2);
     if (next->property("enabled").toBool() || player.queueSize() != 2) return 17;
 
+    // The group manager must not request a full snapshot on every queue edit.
+    auto *dialog = qmlContext(tracks)->objectForName("queueGroupsDialog");
+    if (!dialog || !QMetaObject::invokeMethod(dialog, "open")) return 24;
+    auto *list = dialog->property("contentItem").value<QQuickItem *>();
+    if (!list || list->property("model").toInt() != 2) {
+        qCritical() << "Group manager did not use the group count";
+        return 25;
+    }
+    list->setProperty("currentIndex", 0);
+    const auto firstGroup = [&] {
+        auto *item = list->property("currentItem").value<QQuickItem *>();
+        return item ? item->property("groupData").toMap() : QVariantMap();
+    };
+    if (!waitFor([&] { return firstGroup().value("playlist") == "Live" &&
+                               firstGroup().value("count").toInt() == 1; })) return 26;
+    auto *row = list->property("currentItem").value<QQuickItem *>();
+    auto *down = qmlContext(row)->objectForName("moveGroupDown");
+    if (!down || !QMetaObject::invokeMethod(down, "click") ||
+        !waitFor([&] { return firstGroup().value("linked") == false; })) return 27;
+    const auto language = player.language();
+    player.setLanguage("de");
+    if (!waitFor([&] {
+            auto *model = player.queueModel();
+            return firstGroup().value("name") == "Einzelne Titel" &&
+                   model->data(model->index(0, 0), QueueTrackModel::GroupRole) == "0|Einzelne Titel";
+        })) return 31;
+    player.setLanguage(language);
+    player.moveQueueGroup(1, 0);
+    if (!player.addToPlaylist("Live", {tone}) ||
+        !waitFor([&] { return firstGroup().value("count").toInt() == 2; })) return 28;
+    if (!player.removePlaylistTrack("Live", 1) ||
+        !waitFor([&] { return firstGroup().value("count").toInt() == 1; })) return 29;
+    if (!QMetaObject::invokeMethod(dialog, "close") ||
+        !waitFor([&] { return !dialog->property("visible").toBool(); })) return 30;
+
     auto *clear = qmlContext(tracks)->objectForName("clearQueueButton");
     player.play();
     if (!clear || !clear->property("visible").toBool() || !clear->property("enabled").toBool() ||

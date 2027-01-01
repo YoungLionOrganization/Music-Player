@@ -218,6 +218,11 @@ Item {
         onTriggered: shell.feedback = ""
     }
 
+    function queueGroupAt(index) {
+        // queueGroupCount notifies on every queue edit, including same-size moves.
+        return index >= 0 && index < player.queueGroupCount ? player.queueGroupAt(index) : null
+    }
+
     function enqueueFromLibrary(url) {
         player.enqueue(url)
         feedback = qsTr("Added to the queue")
@@ -716,11 +721,11 @@ Item {
         contentItem: ListView {
             implicitHeight: Math.min(360, Math.max(60, contentHeight))
             clip: true
-            model: shell.player.queueGroups
+            model: queueGroupsDialog.visible ? shell.player.queueGroupCount : 0
             ScrollBar.vertical: ScrollBar {}
             delegate: ItemDelegate {
                 id: queueGroupItem
-                required property var modelData
+                readonly property var groupData: shell.queueGroupAt(index)
                 required property int index
                 width: Math.max(0, ListView.view.width - 12)
                 implicitHeight: 100
@@ -735,7 +740,7 @@ Item {
                     spacing: 3
                     Label {
                         Layout.fillWidth: true
-                        text: queueGroupItem.modelData.name
+                        text: queueGroupItem.groupData ? queueGroupItem.groupData.name : ""
                         font.weight: Font.DemiBold
                         elide: Text.ElideRight
                     }
@@ -743,7 +748,9 @@ Item {
                         Layout.fillWidth: true
                         color: Constants.textSecondary
                         elide: Text.ElideRight
-                        text: queueGroupItem.modelData.linked ? qsTr("Live · %1 tracks").arg(queueGroupItem.modelData.count) : qsTr("%1 tracks").arg(queueGroupItem.modelData.count)
+                        text: !queueGroupItem.groupData ? ""
+                            : queueGroupItem.groupData.linked ? qsTr("Live · %1 tracks").arg(queueGroupItem.groupData.count)
+                            : qsTr("%1 tracks").arg(queueGroupItem.groupData.count)
                     }
                     RowLayout {
                         Layout.fillWidth: true
@@ -759,16 +766,17 @@ Item {
                             onClicked: shell.player.moveQueueGroup(queueGroupItem.index, queueGroupItem.index - 1)
                         }
                         ToolButton {
+                            id: moveGroupDown
                             Layout.preferredWidth: 32
                             Layout.preferredHeight: 32
                             padding: 0
                             text: "↓"
-                            enabled: queueGroupItem.index + 1 < shell.player.queueGroups.length
+                            enabled: queueGroupItem.index + 1 < shell.player.queueGroupCount
                             Accessible.name: qsTr("Move queue group down")
                             onClicked: shell.player.moveQueueGroup(queueGroupItem.index, queueGroupItem.index + 1)
                         }
                         ToolButton {
-                            visible: queueGroupItem.modelData.linked
+                            visible: !!queueGroupItem.groupData && queueGroupItem.groupData.linked
                             Layout.preferredHeight: 32
                             text: qsTr("Unlink")
                             onClicked: shell.player.unlinkQueueGroup(queueGroupItem.index)
@@ -1556,7 +1564,7 @@ Item {
                         }
                         ArtworkButton {
                             visible: shell.showingQueue
-                            enabled: shell.player.queueGroups.length > 0
+                            enabled: shell.player.queueGroupCount > 0
                             icon.source: shell.artwork("playlist")
                             Accessible.name: qsTr("Manage queue groups")
                             onClicked: queueGroupsDialog.open()
@@ -1564,7 +1572,7 @@ Item {
                         Button {
                             id: clearQueueButton
                             visible: shell.showingQueue
-                            enabled: shell.player.queueGroups.length > 0
+                            enabled: shell.player.queueGroupCount > 0
                             text: qsTr("Clear queue")
                             Accessible.name: text
                             onClicked: shell.player.clearQueue()
@@ -1770,7 +1778,7 @@ Item {
                                 id: queueSection
                                 required property string section
                                 readonly property int groupIndex: Number(section.substring(0,section.indexOf("|")))
-                                readonly property var groupData: shell.player.queueGroups[groupIndex]
+                                readonly property var groupData: shell.queueGroupAt(groupIndex)
                                 width: Math.max(0, tracks.width - 12)
                                 height: 44
                                 radius: 8
@@ -1888,7 +1896,7 @@ Item {
                             Label {
                                 Layout.fillWidth: true
                                 horizontalAlignment: Text.AlignHCenter
-                                text: shell.browserSection === 1 ? (shell.player.queueGroups.length ? qsTr("Waiting for tracks in linked playlists") : qsTr("Your queue is empty"))
+                                text: shell.browserSection === 1 ? (shell.player.queueGroupCount ? qsTr("Waiting for tracks in linked playlists") : qsTr("Your queue is empty"))
                                     : shell.player.libraryBusy ? qsTr("Scanning music library…")
                                     : search.text.trim() ? qsTr("No matching tracks")
                                     : shell.player.libraryField ? qsTr("No cached tags yet. Play a track or index local metadata.")
