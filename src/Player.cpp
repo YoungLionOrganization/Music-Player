@@ -487,6 +487,11 @@ Player::Player(QObject *parent)
     connect(this, &Player::queueChanged, this, [this] {
         m_queueDirty = true;
         refreshQueueModel();
+        // Check the edited queue immediately. Waiting for the next position
+        // update can leave less than the minimum time for a handoff.
+        if (m_blockedSuccessor && m_ids.value(nextIndex()) != m_blockedSuccessor)
+            m_blockedSuccessor = 0;
+        maybeTransition();
     });
     connect(this, &Player::playlistsChanged, this, [this] {
         selectPlaylistModel(m_selectedPlaylist);
@@ -1041,7 +1046,7 @@ void Player::cancelAutomaticWrap()
     if (m_automatic &&
         m_pendingIndex >= 0 && (m_shuffle ? !m_order.next() : m_pendingIndex == 0)) {
         cancelTransition();
-        m_autoAttempted = false;
+        m_blockedSuccessor = 0;
     }
 }
 
@@ -1088,7 +1093,9 @@ bool Player::beginTransition(int index,bool automatic,bool backward)
         || index==m_index || !isTransitionEligibleUrl(source()) || !isTransitionEligibleUrl(m_queue.at(index))
         || !seekable() || duration()<=0) return false;
     cancelTransition();
-    m_autoAttempted=true;
+    // Pending work already excludes another transition. A queue edit can
+    // cancel preparation without making this occurrence a failed preload.
+    m_blockedSuccessor = automatic ? 0 : m_ids.at(index);
     m_automatic = automatic;
     m_pendingBackward = backward;
     m_pendingIndex=index;
@@ -1159,7 +1166,7 @@ void Player::activateIncoming()
     m_fading=true;
     m_progress=m_fadeOut ? 0.5 : 0;
     m_transitionClock.restart();
-    m_autoAttempted=false;
+    m_blockedSuccessor=0;
     clearAnalysis(); // Never merge raw PCM from two different sources.
     applyTransitionGains();
     emit positionChanged(); emit stateChanged(); emit transitionSettingsChanged();
@@ -1262,6 +1269,8 @@ void Player::fallbackTransition()
     const int index=m_pendingIndex;
     // A speculative load never authorizes ending the current entry early.
     if (m_automatic && m_media->mediaStatus() != QMediaPlayer::EndOfMedia) {
+        // Do not retry this occurrence on every tick or unrelated edit.
+        m_blockedSuccessor = m_ids.value(index);
         cancelTransition();
         return;
     }
@@ -1282,11 +1291,12 @@ void Player::fallbackTransition()
 
 void Player::maybeTransition()
 {
-    if (!playRequested() || !m_transitionMode || !m_autoTransitions || transitioning() || m_autoAttempted || !playing()
+    if (!playRequested() || !m_transitionMode || !m_autoTransitions || transitioning() || m_blockedSuccessor || !playing()
         || m_repeat==2 || !seekable() || duration()<1000 || !isTransitionEligibleUrl(source())) return;
     // Short tracks get a shorter transition instead of losing the feature.
     const qint64 window=qMin(qint64(m_transitionDuration),wallMilliseconds(duration()/2, playbackRate()));
-    if (wallMilliseconds(duration()-position(), playbackRate())>window) return;
+    const qint64 remaining = wallMilliseconds(duration() - position(), playbackRate());
+    if (remaining > window || remaining < 250) return;
     const int index=nextIndex();
     if (index>=0) beginTransition(index,true);
 }
@@ -1295,7 +1305,7 @@ void Player::setTransitionMode(int mode)
 {
     mode=qBound(0,mode,3);
     if (mode==m_transitionMode) return;
-    cancelTransition(); m_transitionMode=mode; m_autoAttempted=false;
+    cancelTransition(); m_transitionMode=mode; m_blockedSuccessor=0;
     m_settings.setValue("transition/mode",mode); emit transitionSettingsChanged();
 }
 
@@ -1303,14 +1313,14 @@ void Player::setTransitionDuration(int milliseconds)
 {
     milliseconds=qBound(500,milliseconds,12000);
     if (milliseconds==m_transitionDuration) return;
-    cancelTransition(); m_transitionDuration=milliseconds; m_autoAttempted=false;
+    cancelTransition(); m_transitionDuration=milliseconds; m_blockedSuccessor=0;
     m_settings.setValue("transition/duration",milliseconds); emit transitionSettingsChanged();
 }
 
 void Player::setAutoTransitions(bool enabled)
 {
     if (enabled==m_autoTransitions) return;
-    cancelTransition(); m_autoAttempted=false; m_autoTransitions=enabled;
+    cancelTransition(); m_blockedSuccessor=0; m_autoTransitions=enabled;
     m_settings.setValue("transition/automatic",enabled); emit transitionSettingsChanged();
 }
 
@@ -1387,7 +1397,7 @@ void Player::stop()
     m_transport = PlaybackState::Stopped;
     m_media->stop();
     cancelTransition();
-    m_autoAttempted=false;
+    m_blockedSuccessor=0;
     m_resume=-1;
     emit stateChanged();
     clearAnalysis();
@@ -1909,7 +1919,6 @@ void Player::rebuildQueueGroups(const QString &playlist, int removedGroup, Playl
     const int newIndex = m_queueIndex.byId.value(active, -1);
     if (newIndex >= 0) {
         m_index = newIndex;
-        m_autoAttempted = false;
         emit stateChanged();
     } else {
         selectAfterRemoval(fallback);
@@ -1956,7 +1965,6 @@ void Player::moveQueueGroup(int from, int to)
     }
     m_queue = std::move(next);
     m_queueIndex.rebuild(m_ids, m_queue);
-    m_autoAttempted = false;
     emit queueChanged();
     emit stateChanged();
     requestSave();
@@ -3551,7 +3559,7 @@ void Player::select(int index, bool backward)
     m_transitionGuard = true;
     m_media->stop();
     m_transitionGuard = false;
-    m_autoAttempted=false;
+    m_blockedSuccessor=0;
     ++m_entryGeneration;
     m_firstPcm = m_firstPosition = false;
     if (index < 0 || (!playRequested() && !paused())) m_transport = PlaybackState::Stopped;
@@ -3833,7 +3841,7 @@ void Player::interruptAudioFocus(qint64 request)
     // Retain the existing request and user intent until gain or explicit pause.
     suspendPlayback();
     cancelTransition();
-    m_autoAttempted = false;
+    m_blockedSuccessor = 0;
     emit stateChanged();
     requestSave();
 }
@@ -3862,7 +3870,7 @@ void Player::pause()
     tracePlayback("pause");
     suspendPlayback();
     cancelTransition();
-    m_autoAttempted=false;
+    m_blockedSuccessor=0;
     emit stateChanged();
     requestSave();
 }
@@ -3923,7 +3931,7 @@ void Player::seek(qint64 position)
         m_zeroStartTimer.stop();
         m_zeroStartRecovered = true;
         cancelTransition();
-        m_autoAttempted=false;
+        m_blockedSuccessor=0;
         clearAnalysis();
         const auto target = qBound(qint64(0), position, duration());
         if (isStream(source())) m_streamPosition = target;
@@ -3979,7 +3987,7 @@ void Player::setVolume(qreal volume)
 
 void Player::setShuffle(bool enabled)
 {
-    cancelTransition(); m_autoAttempted=false;
+    cancelTransition(); m_blockedSuccessor=0;
     if (enabled != m_shuffle) {
         m_shuffle = enabled;
         if (enabled) m_order.reset(m_ids, entryId());
@@ -3991,7 +3999,7 @@ void Player::setShuffle(bool enabled)
 
 void Player::setRepeat(int mode)
 {
-    cancelTransition(); m_autoAttempted=false;
+    cancelTransition(); m_blockedSuccessor=0;
     m_repeat = qBound(0, mode, 2);
     emit stateChanged();
     requestSave();

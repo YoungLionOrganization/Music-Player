@@ -159,6 +159,11 @@ if(BUILD_TESTING AND NOT ANDROID AND NOT IOS)
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_FORCE_STDERR_LOGGING=1;QT_MEDIA_BACKEND=ffmpeg")
     add_test(NAME player-transport COMMAND PlayerQueueTest --transport)
     add_test(NAME transition-recovery COMMAND PlayerQueueTest --transition-recovery)
+    foreach(mode IN ITEMS 1 2 3)
+        add_test(NAME transition-edits-${mode} COMMAND PlayerQueueTest --transition-edits ${mode})
+        set_tests_properties(transition-edits-${mode} PROPERTIES TIMEOUT 40
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_FORCE_STDERR_LOGGING=1;QT_MEDIA_BACKEND=ffmpeg")
+    endforeach()
     foreach(case IN ITEMS previous stop next filtered invalid-index past-end)
         add_test(NAME restore-${case} COMMAND PlayerQueueTest --restore-case ${case})
         set_tests_properties(restore-${case} PROPERTIES TIMEOUT 15

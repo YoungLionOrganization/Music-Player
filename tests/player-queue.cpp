@@ -1614,6 +1614,66 @@ static bool crashCheckpoint(const QTemporaryDir &data, const QStringList &args)
                  !player->playRequested() && !player->playing(), "Interrupted save lost committed state");
 }
 
+static bool transitionEdits(const QTemporaryDir &data, int mode)
+{
+    const auto first = QUrl::fromLocalFile(data.filePath("outgoing.wav"));
+    const auto next = QUrl::fromLocalFile(data.filePath("replacement.wav"));
+    const auto missing = QUrl::fromLocalFile(data.filePath("missing.wav"));
+    if (!writeWave(first.toLocalFile(), 2) || !writeWave(next.toLocalFile(), 5)) return false;
+    Player player;
+    player.setTransitionMode(mode);
+    player.setTransitionDuration(1000);
+    player.setManualTransitions(false);
+    player.setVolume(0.375);
+    enum Edit { Append, Move, Remove, Early, Late };
+    for (const auto edit : {Append, Move, Remove, Early, Late}) {
+        player.stop();
+        player.clearQueue();
+        player.enqueue(first);
+        const auto id = player.entryId();
+        const int generation = player.entryGeneration();
+        int attempts = 0;
+        QObject observer;
+        QObject::connect(&player, &Player::transitionSettingsChanged, &observer, [&] {
+            if (player.entryId() == id && player.transitioning()) ++attempts;
+        });
+        const bool replace = edit == Move || edit == Remove;
+        if (replace) player.enqueueMany({missing, next});
+        player.play();
+        if (replace) {
+            if (!check(waitFor([&] {
+                    return attempts && !player.transitioning() && player.position() >= 1250;
+                }) && attempts == 1 && player.error().isEmpty(), "Failed preload retried or stopped playback"))
+                return false;
+        } else {
+            const int when = edit == Early ? 100 : edit == Late ? 1780 : 1100;
+            if (!waitFor([&] { return player.position() >= when; })) return false;
+        }
+        const auto before = player.position();
+        if (edit == Move) player.move(2, 1);
+        else if (edit == Remove) player.remove(1);
+        else if (edit == Early) {
+            player.enqueueMany({missing, next, first});
+            player.move(2, 1);
+            player.remove(2);
+        } else player.enqueue(next);
+        if (!check(player.entryId() == id && player.entryGeneration() == generation &&
+                   player.position() >= before && player.playing() && player.volume() == 0.375,
+                   "Queue edit restarted the active entry")) return false;
+        const bool advanced = waitFor([&] {
+            return player.entryId() != id && player.position() > 100 && player.playing();
+        });
+        qInfo() << "mode" << mode << "edit" << int(edit) << "at" << before << "attempts" << attempts
+                << "row" << player.index() << "generation" << generation << player.entryGeneration();
+        if (!check(advanced && player.index() == 1 && player.source() == next &&
+                   player.entryGeneration() == generation + 1 && player.error().isEmpty(),
+                   "Queue edit did not advance once to the replacement")) return false;
+        if (!check(attempts == (replace ? 2 : edit == Late ? 0 : 1),
+                   "Wrong number of automatic preparations after edit")) return false;
+    }
+    return true;
+}
+
 static bool transitionRecovery(const QTemporaryDir &data)
 {
     const auto tone = QUrl::fromLocalFile(data.filePath("interrupt.wav"));
@@ -2713,6 +2773,8 @@ int main(int argc, char **argv)
     QSettings::setDefaultFormat(QSettings::IniFormat);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, data.path());
 
+    if (app.arguments().value(1) == "--transition-edits")
+        return transitionEdits(data, app.arguments().value(2).toInt()) ? 0 : 1;
     if (app.arguments().value(1) == "--transition-recovery") return transitionRecovery(data) ? 0 : 1;
     if (app.arguments().value(1) == "--output-routing")
         return outputRouting(app.arguments().value(2), app.arguments().value(3)) ? 0 : 1;

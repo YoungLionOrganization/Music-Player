@@ -506,7 +506,8 @@ private:
     int m_transitionMode = 0, m_transitionDuration = 5000;
     int m_pendingIndex = -1, m_fadeLength = 0;
     bool m_fading = false, m_incomingStarted = false, m_transitionGuard = false;
-    bool m_fadeOut = false, m_autoAttempted = false;
+    bool m_fadeOut = false;
+    quint64 m_blockedSuccessor = 0;
     bool m_autoTransitions = true, m_manualTransitions = true;
     quint64 m_transitionSerial = 0;
     QSettings m_settings;
