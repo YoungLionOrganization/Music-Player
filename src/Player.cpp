@@ -651,14 +651,16 @@ Player::~Player()
     if (m_deckB) {
         m_deckB->disconnect(this);
         m_deckB->stop();
-        m_deckB->setAudioOutput(nullptr);
-        m_deckB->setAudioBufferOutput(nullptr);
-        m_deckB.reset();
     }
     if (m_tapB) {
         m_tapB->disconnect(this);
+        // Destroy the buffer output while m_deckB is still alive: Qt 6.8.3's
+        // ~QAudioBufferOutput dereferences its associated QMediaPlayer pointer.
         m_tapB.reset();
     }
+    m_media = &m_deckA;
+    m_audio = &m_outputA;
+    m_deckB.reset();
     m_outputB.reset();
 }
 
