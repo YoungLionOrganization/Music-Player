@@ -104,7 +104,7 @@ Dependencies: 1/5 before 4 and platform transport; 6/7 before 8/9; 10 before 11;
   - [x] 5.6 Qualify repeat, next, previous and seek — [MP-19 evidence](#mp-19-playback-navigation) — [Architecture L352–L354](ARCHITECTURE.md#L352-L354)
   - [ ] 5.7 Avoid large queue construction stalls — [Architecture L356–L358](ARCHITECTURE.md#L356-L358)
     - [x] 5.7.1 Index queue groups and load visible labels on demand — [MP-20 evidence](#mp-20-queue-group-access) — [Architecture L360–L362](ARCHITECTURE.md#L360-L362)
-    - [ ] 5.7.2 Bound large queue construction — [Architecture L364–L366](ARCHITECTURE.md#L364-L366)
+    - [x] 5.7.2 Bound large queue construction — [MP-21 evidence](#mp-21-queue-construction) — [Architecture L364–L366](ARCHITECTURE.md#L364-L366)
     - [ ] 5.7.3 Bound large queue persistence — [Architecture L368–L370](ARCHITECTURE.md#L368-L370)
   - [ ] 5.8 Persist queue and recover interrupted writes — [Architecture L372–L374](ARCHITECTURE.md#L372-L374)
 
@@ -660,3 +660,28 @@ The lookup timings exclude edits and persistence. Full snapshots still allocate 
 In a private Linux D-Bus session, 12,000 one-track groups shared a six-second 440 Hz WAV. MPRIS Play started t11999 from Stopped. Automatic advance selected t12000. Paused Previous and Next preserved pause. Play resumed t12000. Deck A produced PCM on generations 1, 2 and 4 with no focus request or corrective seek. Position advanced from 278 ms to 2,321, 2,321 and 2,136 ms respectively. Each 600 ms PulseAudio null sink capture measured RMS 1,432.77 (mono signed 16-bit at 44.1 kHz). Physical audio and real Android library performance remain unverified.
 
 At [00543c6](https://github.com/YoungLionOrganization/Music-Player/commit/00543c6ccf9ff067a97ae8b2347b896c0db01bc1), Linux x64 with Qt 6.8.2 and FFmpeg 7.1.5 passed 71/71 in 224.35 seconds with `ctest --test-dir build -j1 --output-on-failure`. Qt 6.8.3 passed three runs each of queue-scale, queue-groups, queue-identity and shell-session. [All nine delivery jobs](https://github.com/YoungLionOrganization/Music-Player/actions/runs/53120589494) passed, including queue-scale, queue-groups and shell-session on Linux, macOS and Windows on x64 and ARM64. Android CI verified the build.
+
+## MP-21 Queue construction
+
+[Delivery 7eb6a08](https://github.com/YoungLionOrganization/Music-Player/commit/7eb6a0852c1fa2b6ba6357417b59732aad885429) covers 5.7.2. [Player](src/Player.cpp) prepares a single cancellable selection and indexes occurrence IDs and first URLs (67b4ba3). [The bundled picker](MusicPlayerContent/PlayerShell.qml) exposes cancellation (5c2c4b0). [The queue model](src/TrackListModel.h) notifies the known repaired row (7eb6a08). The [player tests](tests/player-queue.cpp) check ordered duplicates, invalid input, concurrent edits, shuffle, linked groups, replacement, cancellation, clear, shutdown and repair. [Shell-session](tests/shell-session.cpp) covers picker acceptance and cancellation while paused.
+
+On Linux x64 with Qt 6.8.3 Release, FFmpeg 7.1 and no output device, the original picker path on 579712f took 6,263 µs including conversion to the synchronous list. It published 12,003 rows before returning. The fixture plays one 12-second mono WAV at 16 kHz, then adds 12,000 distinct local paths and two copies of the WAV, skipping one invalid URL. The paths simulate selection size without decoding 12,000 files.
+
+Ten runs of `ctest --test-dir build -R '^queue-build$' -V` (three then seven with `--repeat until-fail`) returned with one original row and published exactly once. Entry 1 stayed on generation 1 and advanced from 128 ms to 192–448 ms with decoded RMS above 0.129.
+
+| Measurement | Median | Range |
+| --- | ---: | ---: |
+| Typed C++ dispatch | 70 µs | 47–8,882 µs |
+| Time to queueChanged | 18 ms | 10–307 ms |
+| Time to idle including settings work | 33 ms | 25–342 ms |
+| Longest event gap with a 5 ms timer | 13.5 ms | 10–47 ms |
+| RSS increase at idle | 2,724 KiB | 2,700–2,728 KiB |
+| Pause during a second selection | 52.5 µs | 30–576 µs |
+
+These timings include scheduling variation. RSS samples exclude peak allocation. Shuffle updates and settings work still run on the GUI thread. Persistence remains open under 5.7.3.
+
+With Qt 6.8.2 and FFmpeg 7.1.5, a temporary offscreen shell-session probe sent MPRIS Play on stopped t12 and accepted 12,000 copies of its 20-second 440 Hz WAV with shuffle on. The picker handler returned in 1,945 µs. After 115 ms the queue held 12,001 rows, still on t12, advancing from 512 to 576 ms. Next reached t844. Pause then Previous returned to paused t12. Deck B emitted PCM on generations 13 and 14. Three 600 ms PulseAudio null sink captures around the append and after Next measured RMS 1,499.87–1,499.89 (mono signed 16-bit, 44.1 kHz).
+
+Separately, restoring 12,000 one-track groups with a six-second WAV and sending MPRIS Play on t11999 advanced automatically to t12000. Paused Previous and Next retained pause. Play resumed t12000. Deck A produced PCM on generations 1, 2 and 4. All three captures measured RMS 1,432.77. Neither probe issued a corrective seek. Physical output and Android provider workloads remain unverified.
+
+Linux x64 Qt 6.8.2 passed 72/72 in 240.10 seconds with `ctest --test-dir build -j1 --output-on-failure`. Qt 6.8.3 Release passed three runs each of queue-build, queue-failures, queue-groups, queue-identity and shell-session. [All nine delivery jobs](https://github.com/YoungLionOrganization/Music-Player/actions/runs/53133423709) passed. The logs confirm queue-build and shell-session on Linux, Windows and macOS for both x64 and ARM64. Android CI verified the ARM64 build.
