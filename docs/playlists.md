@@ -48,8 +48,13 @@ Play or append a playlist to link it to a distinct queue group. The flat
 playback queue remains compatible with existing transport and plugin APIs.
 Every successful playlist edit updates only linked groups of that playlist;
 Studio imports use the same mechanism. The active occurrence and decoder
-position are preserved when that occurrence survives an edit. Empty linked
-playlists remain subscribed until their group is removed or the queue cleared.
+position are preserved when that occurrence survives an edit. If a song
+appears twice, moving the second copy in the saved playlist moves that copy
+in every linked group. Removing the first copy keeps the second playing
+from its current position. Unlink a group to edit its copy independently.
+
+Empty linked playlists remain subscribed until their group is removed or
+the queue cleared.
 Group links are persisted alongside the queue. Legacy flat snapshots become
 individual tracks. Rename preserves links; deleting a playlist removes its
 linked groups, not its source audio. The queue group manager can remove a

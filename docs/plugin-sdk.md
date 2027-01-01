@@ -28,6 +28,8 @@ Use `playRequested` for user intent, which survives transient focus loss. The ex
 
 For local MP3 files, duration can be zero while the host checks the selected track. A positive duration can coexist with `seekable` set to false. If an unindexed variable-rate track disagrees with the decoder by more than 150 ms, the host reports the counted length and supports sequential playback. Disable the seek control and allow pause and resume. The host skips saved offsets and automatic transitions for these tracks.
 
+Queue rows are positions. The host assigns each copy of a URL its own session ID, including copies in separate [linked groups](playlists.md). A move can change `player.index` while `entryGeneration` stays the same. Read the current row again after a queue change. Loading a replacement queue or restoring the session assigns fresh IDs. For a full playlist refresh without a matching row edit, the host pairs equal URLs in occurrence order within each group.
+
 In `player.queueModel`, `trackData.playbackFailed` marks a local file or content entry after an active decoder error and any provider fallback. The marker follows that occurrence through queue edits. It clears on decoded audio or playback progress, removal or session replacement. Offer `player.playAt(index)` for an explicit retry. Repeat modes stop on the failed entry. Network recovery is separate.
 
 ### Shuffle controls

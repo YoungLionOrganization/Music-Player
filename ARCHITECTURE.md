@@ -329,7 +329,7 @@ Queue is a mutable playback snapshot independent of library and saved playlist. 
 
 **Issue:** [#3](https://github.com/YoungLionOrganization/Music-Player/issues/3) — Shuffle playback: play each eligible queue entry once per cycle. Reproduce on current source before implementing; the original audit may be stale.
 
-The C++ session gives each occurrence a monotonic ID. ShuffleOrder previews without consuming speculative loads. The committed selection updates a randomized bag and a 1,024-entry history cursor. Linked group changes match URL occurrences within each group. When the active ID disappears, Player selects from surviving forward history and then the remaining bag. Repeat all wraps relative to the last surviving selection. Appending a turn before an automatic wrap cancels that preload. Controls use the same capability queries. See [queue semantics](docs/playlists.md).
+The C++ session gives each occurrence a monotonic ID. ShuffleOrder previews without consuming speculative loads. The committed selection updates a randomized bag and a 1,024-entry history cursor. Linked group changes follow the identity rules in 5.3. When the active ID disappears, Player selects from surviving forward history and then the remaining bag. Repeat all wraps relative to the last surviving selection. Appending a turn before an automatic wrap cancels that preload. Controls use the same capability queries. See [queue semantics](docs/playlists.md).
 
 ### 5.2 Track actual shuffle playback history
 
@@ -339,7 +339,7 @@ The C++ session gives each occurrence a monotonic ID. ShuffleOrder previews with
 
 ### 5.3 Define stable queue-entry identity
 
-**Contract / acceptance:** Unique ID per occurrence, survive move, duplicate URI and group operations; do not confuse row index with identity.
+**Contract / acceptance:** Unique ID per occurrence, survive move, duplicate URI and group operations; do not confuse row index with identity. Player assigns a fresh session ID to each queue occurrence. After a committed playlist move or removal, it applies the same edit to each linked group’s IDs if the edited URLs match the saved list. Full snapshots and mismatches use per-group URL occurrence order. The active ID determines the new row.
 
 ### 5.4 Qualify grouped queue operations
 
