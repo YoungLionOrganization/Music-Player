@@ -1727,6 +1727,16 @@ static bool transitionRecovery(const QTemporaryDir &data)
     player.setVolume(0.000008);
     if (!check(waitFor([&] { return b->volume() == 0.000008f; }, 1000) && a->volume() == 0,
                "Recovery stopped short of a quiet master setting")) return false;
+
+    // A controller can also request a value whose tenth rounds to zero.
+    player.setManualTransitions(true);
+    if (!overlap(2)) return false;
+    player.setTransitionMode(0);
+    player.setVolume(0);
+    const float smallest = std::numeric_limits<float>::denorm_min();
+    player.setVolume(smallest);
+    if (!check(waitFor([&] { return b->volume() == smallest; }, 1000),
+               "Unrepresentable gain step left recovery running")) return false;
     return check(safe, "Intermediate volume writes exceeded headroom");
 }
 

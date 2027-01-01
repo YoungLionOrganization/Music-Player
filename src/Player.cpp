@@ -1190,7 +1190,9 @@ void Player::tickTransition()
     if (m_recovering) {
         // Bound the gain step even after a delayed timer tick.
         const float target = float(m_masterVolume);
-        const float gain = qMin(target, m_audio->volume() + 0.1f * target);
+        // A subnormal master can round its own step to zero.
+        const float step = 0.1f * target;
+        const float gain = step > 0 ? qMin(target, m_audio->volume() + step) : target;
         m_audio->setVolume(gain);
         if (gain == target) {
             m_recovering = false;
