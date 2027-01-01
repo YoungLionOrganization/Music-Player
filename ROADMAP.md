@@ -95,7 +95,7 @@ Dependencies: 1/5 before 4 and platform transport; 6/7 before 8/9; 10 before 11;
 
 ### 5. Queue identity, shuffle and transport (P0)
 
-- [ ] 5.0 Queue identity, shuffle and transport — [Architecture L320–L324](ARCHITECTURE.md#L320-L324)
+- [x] 5.0 Queue identity, shuffle and transport — [MP-23 evidence](#mp-23-queue-checkpoint-recovery) — [Architecture L320–L324](ARCHITECTURE.md#L320-L324)
   - [x] 5.1 Use a stable shuffle bag — [MP-14 evidence](#mp-14-shuffle-cycles) — [#3](https://github.com/YoungLionOrganization/Music-Player/issues/3) — [Architecture L326–L332](ARCHITECTURE.md#L326-L332)
   - [x] 5.2 Track actual shuffle playback history — [MP-15 evidence](#mp-15-shuffle-history) — [#4](https://github.com/YoungLionOrganization/Music-Player/issues/4) — [Architecture L334–L338](ARCHITECTURE.md#L334-L338)
   - [x] 5.3 Define stable queue-entry identity — [MP-16 evidence](#mp-16-queue-identity) — [Architecture L340–L342](ARCHITECTURE.md#L340-L342)
@@ -106,7 +106,7 @@ Dependencies: 1/5 before 4 and platform transport; 6/7 before 8/9; 10 before 11;
     - [x] 5.7.1 Index queue groups and load visible labels on demand — [MP-20 evidence](#mp-20-queue-group-access) — [Architecture L360–L362](ARCHITECTURE.md#L360-L362)
     - [x] 5.7.2 Bound large queue construction — [MP-21 evidence](#mp-21-queue-construction) — [Architecture L364–L366](ARCHITECTURE.md#L364-L366)
     - [x] 5.7.3 Bound large queue persistence — [MP-22 evidence](#mp-22-queue-persistence) — [Architecture L368–L370](ARCHITECTURE.md#L368-L370)
-  - [ ] 5.8 Persist queue and recover interrupted writes — [Architecture L372–L374](ARCHITECTURE.md#L372-L374)
+  - [x] 5.8 Persist queue and recover interrupted writes — [MP-23 evidence](#mp-23-queue-checkpoint-recovery) — [Architecture L372–L374](ARCHITECTURE.md#L372-L374)
 
 ### 6. Library import, provenance and reconciliation (P0)
 
@@ -709,3 +709,19 @@ In a temporary offscreen [shell-session](tests/shell-session.cpp) probe with a p
 Separately, restoring 12,000 one-track groups sharing a six-second WAV and sending MPRIS Play on t11999 advanced automatically to t12000. The settings file held index 11999. Paused Previous and Next retained pause. Play resumed t12000. Deck A produced PCM on generations 1, 2 and 4 with RMS 1,432.77 in each capture. Neither probe issued a corrective seek. Physical output and Android lifecycle behavior remain unverified.
 
 [Delivery CI](https://github.com/YoungLionOrganization/Music-Player/actions/runs/53146558379) passed across all nine jobs, including the Android ARM64 build. Both checkpoint tests passed on x64 and ARM64 Linux, macOS and Windows. [Linux x64 initially missed a late append blend](https://github.com/YoungLionOrganization/Music-Player/actions/runs/53146558379/job/164575994197) in the existing two-row player-transport test. Five local Qt 6.8.3 Release repetitions with PulseAudio and the [unchanged Linux x64 rerun](https://github.com/YoungLionOrganization/Music-Player/actions/runs/53146558379/job/164595706293) passed. The cause of the first miss remains unconfirmed.
+
+## MP-23 Queue checkpoint recovery
+
+[Delivery fb1f681](https://github.com/YoungLionOrganization/Music-Player/commit/fb1f681ff6d8ce69b1efda3eb27043ee71c72ff0) covers 5.8. The 5.0 parent combines this result with the MP-14 through MP-22 evidence linked under 5.1–5.7. [Player](src/Player.cpp) and [QueueCheckpoint](src/QueueCheckpoint.h) migrate legacy settings and commit a single versioned value (58e673c, 4f375b8). Older readers receive filtered mirrors. The stored selection uses the surviving occurrence order. If the selected URL is omitted, its offset is discarded.
+
+In [queue-recovery](tests/player-queue.cpp) on cefd0f6, six legacy rows including synthetic user information, a query and a fragment restored at index 2. At delivery the same settings retained three rows, including a plain HTTPS stream, with the second local copy at index 1 and 850 ms. The fixture checks both synchronous and worker saves, stale mirrors, omitted selection, corrupt rows, empty and unsupported checkpoints and unrelated preferences. Private URLs remain usable in the live queue. This policy covers queue storage. Secrets in arbitrary paths, saved playlists, history, exports and logs still need the separate 18.1 review.
+
+The crash-checkpoint test uses three processes and a custom QSettings file backend. One saves two copies of a WAV. The next exits with code 23 during a partial write while clearing. The third restores the second occurrence at 1,200 ms without autoplay. Atomic file replacement already passed on the baseline. The versioned value now also prevents mixing the selection from one save with rows from another. File backend tests do not qualify a power loss, a native registry failure or Android process death.
+
+Linux x64 with Qt 6.8.2 and FFmpeg 7.1.5 passed 76/76 in 227.99 seconds with `ctest --test-dir build -j1 --output-on-failure`. Qt 6.8.3 Release with system FFmpeg passed three runs each of queue-clear, slow-checkpoint, crash-checkpoint, queue-recovery, queue-persistence, queue-scale, queue-groups, shell-session and session-restore. WAV, FLAC, MP3 and M4A each resumed from 2,500 ms on Play. The 12,006-row INI fixture occupied 1,022,862 bytes with compact UTF-8 rows versus 2,276,018 in the initial versioned implementation and 493,409 before versioning. Compatibility fields account for extra storage. End-to-end checkpoint times were 194, 105 and 101 ms with maximum event gaps of 30, 30 and 16 ms.
+
+In a private Linux D-Bus session, 12,000 one-track groups shared a six-second 440 Hz WAV. MPRIS Play started t11999 and advanced automatically to t12000. Paused Previous and Next retained pause. After resuming, pausing and allowing the save to finish, the probe killed the process at 2,229 ms. A new process opened t12000 stopped at 2,229 ms. Play advanced to 3,436 ms. Deck A emitted PCM on generations 1, 2 and 4 before restart and generation 1 afterwards. All four 600 ms PulseAudio null sink captures measured RMS 1,432.77 (mono signed 16-bit, 44.1 kHz).
+
+In a temporary offscreen [shell-session](tests/shell-session.cpp) probe, the bundled picker appended 12,000 duplicates while t12 played a 20-second WAV on deck B. The queue reached 12,001 rows at 53 ms and the settings file grew at 146 ms. Position advanced from 512 to 640 ms. MPRIS Next selected t8916 with shuffle on. Pause then Previous returned to paused t12. Generations 13 and 14 produced PCM and all three captures measured RMS 1,499.87. Neither probe issued a corrective seek. Physical audio and Android lifecycle tests remain open.
+
+[All nine delivery jobs](https://github.com/YoungLionOrganization/Music-Player/actions/runs/53167731012) passed. The job logs confirm crash-checkpoint, queue-recovery and queue-persistence on Linux, macOS and Windows for x64 and ARM64. Android CI verified the ARM64 build.
