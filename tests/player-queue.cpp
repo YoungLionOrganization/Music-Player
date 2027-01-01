@@ -879,9 +879,16 @@ bool queueFailures(const QTemporaryDir &data, const QUrl &tone)
     ok &= check(player.entryId() == failedId && marked(0) && !marked(1),
                 "Moving identical URLs detached the failure from its occurrence");
     if (!QFile::copy(tone.toLocalFile(), missing.toLocalFile())) return false;
+    bool notified = false;
+    QObject observer;
+    QObject::connect(model, &QAbstractItemModel::dataChanged, &observer,
+                     [&](const QModelIndex &start, const QModelIndex &end, const QList<int> &roles) {
+        if (start.row() == 0 && end.row() == 0 && roles.contains(TrackListModel::TrackDataRole)
+            && !marked(0)) notified = true;
+    });
     player.playAt(0);
     ok &= check(waitFor([&] { return player.position() > 0; }) && player.error().isEmpty() &&
-                !marked(0) && player.entryId() == failedId && player.queueSize() == 3,
+                notified && !marked(0) && player.entryId() == failedId && player.queueSize() == 3,
                 "Repaired occurrence did not recover in place");
     player.stop();
     player.playAt(2);

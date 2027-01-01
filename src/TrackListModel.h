@@ -94,12 +94,13 @@ public:
     }
     void setLabel(Label source) { label = std::move(source); }
     void refreshLabels() { if (rowCount() > 0) emit dataChanged(index(0,0), index(rowCount()-1,0), {TrackListModel::TitleRole, TrackListModel::TrackDataRole, Qt::DisplayRole}); }
-    void setFailed(quint64 id, bool value) {
+    void setFailed(int row, quint64 id, bool value) {
         if (!id || failed.contains(id) == value) return;
         if (value) failed.insert(id);
         else failed.remove(id);
-        const int row = int(ids.indexOf(id));
-        if (row >= 0) emit dataChanged(index(row,0), index(row,0), {TrackListModel::TrackDataRole});
+        // A pending model update will publish the marker with the new row.
+        if (ids.value(row) == id)
+            emit dataChanged(index(row,0), index(row,0), {TrackListModel::TrackDataRole});
     }
     void setUrls(const QList<QUrl> &next, const QList<quint64> &nextIds = {},
                  const QStringList &names = {}, const QList<int> &ends = {}) {

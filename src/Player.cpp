@@ -797,7 +797,7 @@ void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
         if (!m_firstPosition && position() > 0 && playing()) {
             m_firstPosition = true;
             m_zeroStartTimer.stop();
-            if (playRequested()) m_queueModel.setFailed(entryId(), false);
+            if (playRequested()) m_queueModel.setFailed(m_index, entryId(), false);
             tracePlayback("first-position");
             emit stateChanged();
         }
@@ -878,7 +878,7 @@ void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
         // Only an explicit command may retry or move past it, even under repeat.
         m_error = isStream(source()) ? tr("Stream unavailable. Press Play to retry.") : error;
         if (source().isLocalFile() || source().scheme() == "content")
-            m_queueModel.setFailed(entryId(), true);
+            m_queueModel.setFailed(m_index, entryId(), true);
         clearAnalysis();
         emit stateChanged();
     });
@@ -939,7 +939,7 @@ void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
             if (buffer.isValid() && m_watchdog.isActive()) m_watchdog.start();
             if (!m_firstPcm && buffer.isValid()) {
                 m_firstPcm = true;
-                if (playRequested()) m_queueModel.setFailed(entryId(), false);
+                if (playRequested()) m_queueModel.setFailed(m_index, entryId(), false);
                 tracePlayback("first-pcm", &buffer);
             }
             analyze(buffer);
