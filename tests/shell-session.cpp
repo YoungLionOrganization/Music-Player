@@ -329,5 +329,45 @@ int verifyShellSession(Player &player, Plugins &plugins, QObject *window,
             return gain() == float(player.volume()) && player.position() > start;
         }) || player.entryId() != second || !player.playing()) return 35;
     qInfo() << "Volume key after cancellation" << startGain << gain() << start << player.position();
+
+    auto *options = qmlContext(tracks)->objectForName("playbackOptions");
+    auto *popup = qmlContext(tracks)->objectForName("playbackMenu");
+    auto *mute = qobject_cast<QQuickItem *>(qmlContext(tracks)->objectForName("muteAction"));
+    auto *activeShell = qmlContext(tracks)->objectForName("shell");
+    if (!options || !popup || !mute || !activeShell) {
+        qCritical() << "Playback menu mute action missing";
+        return 36;
+    }
+    activeShell->setProperty("section", 0);
+    player.pause();
+    const auto held = player.position();
+    const auto level = player.volume();
+    for (const int width : {1024, 360}) {
+        player.setLanguage(width == 1024 ? "en" : "tr");
+        window->setProperty("width", width);
+        if (!waitFor([&] { return activeShell->property("compact").toBool() == (width < 820)
+                                   && options->property("visible").toBool(); })) return 37;
+        for (bool muting : {true, false}) {
+            if (!click(options) || !waitFor([&] {
+                    return popup->property("opened").toBool() && mute->isVisible();
+                })) return 38;
+            const auto label = mute->property("text").toString();
+            const QString expected = width == 1024 ? (muting ? "Mute" : "Unmute")
+                                                   : (muting ? "Sesi kapat" : "Sesi aç");
+            if (label != expected || mute->height() < 44) return 39;
+            if (width == 1024) {
+                mute->forceActiveFocus();
+                for (auto type : {QEvent::KeyPress, QEvent::KeyRelease}) {
+                    QKeyEvent key(type, Qt::Key_Space, Qt::NoModifier);
+                    QCoreApplication::sendEvent(mute, &key);
+                }
+            } else if (!click(mute)) return 40;
+            if (!waitFor([&] { return !popup->property("visible").toBool(); }) ||
+                mute->property("text").toString() == label || player.volume() != (muting ? 0 : level) ||
+                !player.paused() || player.entryId() != second || player.position() != held) return 41;
+            qInfo() << "Playback menu" << width << label << player.volume();
+        }
+    }
+    player.setLanguage(language);
     return 0;
 }

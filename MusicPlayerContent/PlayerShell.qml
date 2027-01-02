@@ -3649,6 +3649,12 @@ Item {
                                         onTriggered: shell.player.repeat = (shell.player.repeat + 1) % 3
                                     }
                                     ThemeMenuItem {
+                                        id: muteAction
+                                        text: shell.player.volume > 0 ? qsTr("Mute") : qsTr("Unmute")
+                                        icon.source: shell.artwork("volume")
+                                        onTriggered: shell.player.toggleMute()
+                                    }
+                                    ThemeMenuItem {
                                         visible: shell.compact
                                         height: visible ? implicitHeight : 0
                                         text: qsTr("Volume…")
