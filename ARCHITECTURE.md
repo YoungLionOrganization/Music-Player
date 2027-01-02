@@ -373,6 +373,14 @@ The player accepts file and content schemes for transition preparation. On physi
 
 **Contract / acceptance:** Master gain applies to both decks, mute/volume persist, route loss yields safe paused/recovered state; user-selected output and system-follow behavior documented.
 
+#### 4.7.1 Persist mute and restore master volume
+
+Keep one master level in Player. Zero silences both decks during automatic and manual transitions without interrupting transport. Repeated zeros from media controls or the shell preserve the last positive level across route changes and queue checkpoints. Restore a muted session without autoplay. Verify that Unmute restores the saved level in compact and wide layouts, with 0.7 as the fallback for missing or invalid values.
+
+#### 4.7.2 Verify volume recovery on physical devices
+
+On the native routes in 4.1.2, test selected and system outputs during route loss, suspension and recovery. Record both decks, output signal, Android audio focus and playback state. Verify that recovery respects mute and pause and that explicit unmute restores the selected level.
+
 ### 4.8 Establish audio quality regression
 
 **Contract / acceptance:** Use deterministic PCM fixtures and physical/listening tests for clicks, clipping, underruns, latency and channel integrity; no hidden DSP, volume normalization or resampling claims.
