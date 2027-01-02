@@ -326,6 +326,7 @@ public:
     int outputIndex() const;
     void setOutputIndex(int index);
     void setVolume(qreal volume);
+    Q_INVOKABLE void toggleMute();
     void setShuffle(bool enabled);
     void setRepeat(int mode);
     void save();
@@ -503,6 +504,7 @@ private:
     bool m_variableRate = true;
     void applyPlaybackRate();
     qreal m_masterVolume = 0.7;
+    qreal m_unmutedVolume = 0.7;
     qreal m_progress = 0;
     qreal m_outgoingGain = 1;
     bool m_recovering = false;

@@ -1916,6 +1916,72 @@ static bool preloadFailure(const QTemporaryDir &data, const QString &ffmpeg, int
     return true;
 }
 
+static bool masterMute(const QTemporaryDir &data)
+{
+    const auto reopen = [&](int count, double expected) {
+        QSettings().sync();
+        return QProcess::execute(QCoreApplication::applicationFilePath(),
+            {"--reopen-muted", QCoreApplication::applicationName(), data.path(),
+             QString::number(count), QString::number(expected)}) == 0;
+    };
+    // Older sessions stored only the effective master. Ignore unusable restore levels.
+    QSettings settings;
+    settings.setValue("volume", 0);
+    if (!check(reopen(0, 0.7), "Legacy muted session did not use the default")) return false;
+    settings.setValue("volume", 0);
+    settings.setValue("playback/unmutedVolume", 2);
+    if (!check(reopen(0, 0.7), "Invalid unmute level was accepted")) return false;
+
+    const auto tone = QUrl::fromLocalFile(data.filePath("mute.wav"));
+    if (!writeWave(tone.toLocalFile(), 3)) return false;
+    const auto session = std::make_unique<Player>();
+    auto &player = *session;
+    const auto outputs = player.findChildren<QAudioOutput *>();
+    if (outputs.size() != 2) return false;
+    const auto toggle = [&] { return QMetaObject::invokeMethod(&player, "toggleMute"); };
+    const auto silent = [&] { return !outputs[0]->volume() && !outputs[1]->volume(); };
+    for (bool automatic : {false, true}) {
+        player.clearQueue();
+        player.setTransitionMode(automatic ? 3 : 2);
+        player.setTransitionDuration(1200);
+        player.setAutoTransitions(automatic);
+        player.setVolume(0.375);
+        player.enqueueMany({tone, tone});
+        player.play();
+        if (!waitFor([&] { return player.position() > 100; })) return false;
+        const auto generation = player.entryGeneration();
+        if (!automatic) player.next();
+        if (!check(waitFor([&] {
+                return player.index() == 1 && player.transitioning() &&
+                       outputs[0]->volume() > 0 && outputs[1]->volume() > 0;
+            }), "No audible overlap before mute")) return false;
+        const auto entry = player.entryId();
+        const auto start = player.position();
+        if (!check(toggle() && !player.volume() && silent(), "Mute did not silence both decks")) return false;
+        player.setVolume(0);
+        if (!check(waitFor([&] { return !player.transitioning() || !silent(); }) &&
+                   silent() && player.playing() && player.position() > start &&
+                   player.entryId() == entry && player.entryGeneration() == generation + 1,
+                   "Muted handoff lost progress or raised a deck")) return false;
+        qInfo() << "Muted overlap" << automatic << entry << start << player.position();
+        if (!check(toggle() && player.volume() == 0.375 &&
+                   outputs[0]->volume() + outputs[1]->volume() == 0.375f,
+                   "Unmute lost the master setting")) return false;
+    }
+    player.pause();
+    for (int count : {2, 300}) {
+        if (count > 2) player.enqueueMany(QVariantList(count - 2, tone));
+        player.setVolume(0);
+        const double level = count == 2 ? 0.25 : 0.625;
+        player.setVolume(level);
+        player.setVolume(0);
+        player.setVolume(0);
+        player.save();
+        if (!check(reopen(count, level), "Muted restart failed")) return false;
+    }
+    return true;
+}
+
 static bool transitionPreferences(const QTemporaryDir &data)
 {
     const auto first = QUrl::fromLocalFile(data.filePath("first.wav"));
@@ -3205,6 +3271,20 @@ int main(int argc, char **argv)
     if (app.arguments().value(1) == "--handoff-commands") return handoffCommands(data) ? 0 : 1;
     if (app.arguments().value(1) == "--preload-failure")
         return preloadFailure(data, app.arguments().at(2), app.arguments().at(3).toInt()) ? 0 : 1;
+    if (app.arguments().value(1) == "--master-mute") return masterMute(data) ? 0 : 1;
+    if (app.arguments().value(1) == "--reopen-muted") {
+        app.setApplicationName(app.arguments().at(2));
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, app.arguments().at(3));
+        const int count = app.arguments().at(4).toInt();
+        const auto player = std::make_unique<Player>();
+        const auto outputs = player->findChildren<QAudioOutput *>();
+        if (player->queueSize() != count || player->volume() != 0 || outputs.size() != 2 ||
+            outputs[0]->volume() || outputs[1]->volume() || player->playRequested()) return 1;
+        if (!QMetaObject::invokeMethod(player.get(), "toggleMute")) return 1;
+        qInfo() << "Reopened muted" << count << "restored" << player->volume();
+        return !player->playing() && !player->playRequested() &&
+               player->volume() == app.arguments().at(5).toDouble() ? 0 : 1;
+    }
     if (app.arguments().value(1) == "--reopen-transitions") {
         app.setApplicationName(app.arguments().at(2));
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, app.arguments().at(3));

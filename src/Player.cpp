@@ -410,6 +410,9 @@ Player::Player(QObject *parent)
     setPreferredPlaybackRate(m_settings.value("playback/rate", 1.).toDouble());
     const double storedVolume=m_settings.value("volume",0.7).toDouble();
     m_masterVolume=std::isfinite(storedVolume) ? qBound(0.0,storedVolume,1.0) : 0.7;
+    const double unmuted = m_settings.value("playback/unmutedVolume").toDouble();
+    if (m_masterVolume > 0) m_unmutedVolume = m_masterVolume;
+    else if (unmuted > 0 && unmuted <= 1) m_unmutedVolume = unmuted;
     m_outputA.setVolume(m_masterVolume);
     m_outputB.setVolume(0);
     m_shuffle = m_settings.value("shuffle",false).toBool();
@@ -4024,12 +4027,18 @@ void Player::applyPlaybackRate()
     }
 }
 
+void Player::toggleMute()
+{
+    setVolume(m_masterVolume > 0 ? 0 : m_unmutedVolume);
+}
+
 void Player::setVolume(qreal volume)
 {
     if (!std::isfinite(volume))
         return;
     const auto previous = m_masterVolume;
     m_masterVolume = qBound(0.0, volume, 1.0);
+    if (m_masterVolume > 0) m_unmutedVolume = m_masterVolume;
     if (m_recovering) {
         // A controller may echo the master setting during cancellation.
         // Only the recovery timer may raise the surviving deck's gain.
@@ -4108,9 +4117,11 @@ void Player::writeCheckpoint()
     const auto offset = m_resume < 0 ? position() : m_resume;
     const auto store = [dirty = m_queueDirty, queue = m_queue, groups = m_queueGroups,
                         omitted = m_queueIndex.omitted, index = m_index, resume = unsafeMp3Seek() ? 0 : offset,
-                        gain = volume(), shuffled = shuffle(), mode = repeat()](QSettings &settings) {
+                        gain = volume(), unmuted = m_unmutedVolume,
+                        shuffled = shuffle(), mode = repeat()](QSettings &settings) {
         younglion::checkpoint::write(settings, queue, groups, omitted, dirty, index, resume);
         settings.setValue("volume", gain);
+        settings.setValue("playback/unmutedVolume", unmuted);
         settings.setValue("shuffle", shuffled);
         settings.setValue("repeat", mode);
     };
