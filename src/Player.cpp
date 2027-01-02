@@ -1329,8 +1329,8 @@ void Player::fallbackTransition()
     const bool speculative = m_automatic && m_media->mediaStatus() != QMediaPlayer::EndOfMedia;
 
     // Retire the failed preparation while the outgoing entry is still intact.
-    // A controller can issue a new command synchronously from either notification.
-    cancelTransition();
+    // Reselecting the outgoing occurrence changes only the command serial.
+    if (!cancelTransition()) return;
     if (speculative || !target || generation != m_entryGeneration || transitioning() ||
         !playRequested() || interrupted() || m_attemptedSuccessor != target) return;
 

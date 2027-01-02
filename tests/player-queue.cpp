@@ -1780,23 +1780,25 @@ static bool handoffCommands(const QTemporaryDir &data)
     auto &player = *session;
     player.setTransitionDuration(800);
     player.setAutoTransitions(false);
-    enum Command { Pause, Stop, Select, Clear, Seek };
+    enum Command { Pause, Stop, Select, Clear, Seek, ReselectNext, ReselectDirect };
     bool ok = true;
     for (int mode : {1, 2, 3}) {
         player.setTransitionMode(mode);
-        for (auto command : {Pause, Stop, Select, Clear, Seek}) {
+        for (auto command : {Pause, Stop, Select, Clear, Seek, ReselectNext, ReselectDirect}) {
             player.clearQueue();
-            player.enqueueMany({first, missing, last});
+            if (command == ReselectDirect) player.enqueueMany({first, last, missing});
+            else player.enqueueMany({first, missing, last});
             player.play();
             if (!waitFor([&] { return player.seekable() && player.position() > 100; })) return false;
             const auto id = player.entryId();
             const auto generation = player.entryGeneration();
+            qint64 reselectedAt = -1;
             bool pending = false, issued = false, restarted = false;
             QObject observer;
             // A controller consumes the transition notification synchronously,
             // while the decoder's deferred error handler is still on the stack.
-            const auto signal = command == Stop || command == Clear ? &Player::stateChanged
-                                                                   : &Player::transitionSettingsChanged;
+            const auto signal = command == Stop || command == Clear || command == ReselectDirect
+                ? &Player::stateChanged : &Player::transitionSettingsChanged;
             QObject::connect(&player, signal, &observer, [&] {
                 if (issued) return;
                 if (player.transitioning()) pending = true;
@@ -1808,14 +1810,22 @@ static bool handoffCommands(const QTemporaryDir &data)
                     case Select: player.playAt(2); break;
                     case Clear: player.clearQueue(); break;
                     case Seek: player.seekEntry(generation, 1500); break;
+                    case ReselectNext:
+                    case ReselectDirect:
+                        reselectedAt = player.position();
+                        qInfo() << "Reselect" << id << "at" << reselectedAt;
+                        player.playAt(player.index());
+                        break;
                     }
                 }
             });
             QObject::connect(&player, &Player::stateChanged, &observer, [&] {
-                if (issued && command != Select && command != Seek && (player.playRequested() || player.playing()))
+                if (issued && (command == Pause || command == Stop || command == Clear) &&
+                    (player.playRequested() || player.playing()))
                     restarted = true;
             });
-            player.next();
+            if (command == ReselectDirect) player.playAt(2);
+            else player.next();
             if (!check(waitFor([&] { return issued; }), "Missing deferred handoff failure")) return false;
             if (command == Select) {
                 ok &= check(waitFor([&] {
@@ -1823,6 +1833,12 @@ static bool handoffCommands(const QTemporaryDir &data)
                 }) && player.playing() && player.source() == last && player.index() == 2 &&
                        player.entryGeneration() == generation + 1 && player.error().isEmpty(),
                        "Deferred failure replaced the newer selection");
+            } else if (command == ReselectNext || command == ReselectDirect) {
+                ok &= check(waitFor([&] {
+                    return player.entryId() != id || player.position() > reselectedAt + 300;
+                }) && player.entryId() == id && player.entryGeneration() == generation &&
+                       player.playRequested() && player.playing() && !player.transitioning() &&
+                       player.error().isEmpty(), "Deferred failure replaced the reselected occurrence");
             } else if (command == Seek) {
                 ok &= check(waitFor([&] { return player.position() > 1600; }) && player.playing() &&
                            player.entryId() == id && player.entryGeneration() == generation &&
