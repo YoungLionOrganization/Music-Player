@@ -1630,6 +1630,66 @@ static bool crashCheckpoint(const QTemporaryDir &data, const QStringList &args)
                  !player->playRequested() && !player->playing(), "Interrupted save lost committed state");
 }
 
+static bool overlapEnd(const QTemporaryDir &data, int mode)
+{
+    const auto longTrack = QUrl::fromLocalFile(data.filePath("long.wav"));
+    const auto shortTrack = QUrl::fromLocalFile(data.filePath("short.wav"));
+    if (!writeWave(longTrack.toLocalFile(), 6) || !writeWave(shortTrack.toLocalFile(), 1.6)) return false;
+    const auto session = std::make_unique<Player>();
+    auto &player = *session;
+    player.setTransitionDuration(3600);
+    player.setAutoTransitions(false);
+    enum Command { Natural, Next, Select, Pause };
+    bool ok = true;
+    player.setTransitionMode(mode);
+    for (auto command : {Natural, Next, Select, Pause}) {
+        player.clearQueue();
+        player.setPreferredPlaybackRate(0.5);
+        player.enqueueMany({longTrack, shortTrack, longTrack, longTrack});
+        player.play();
+        if (!waitFor([&] { return player.seekable() && player.position() > 100; })) return false;
+        const auto generation = player.entryGeneration();
+        const auto first = player.entryId();
+        player.next();
+        if (!check(waitFor([&] { return player.index() == 1 && player.transitioning(); }),
+                   "Missing overlap with short track")) return false;
+        const auto incoming = player.entryId();
+        bool retired = false;
+        quint64 chosen = 0;
+        QObject observer;
+        QObject::connect(&player, &Player::transitionSettingsChanged, &observer, [&] {
+            if (retired || player.transitioning()) return;
+            retired = true;
+            qInfo() << "retired" << mode << int(command) << player.index() << player.position()
+                    << player.duration() << player.playing();
+            ok &= check(player.entryId() == incoming && player.entryGeneration() == generation + 1 &&
+                        !player.playing() && player.position() == player.duration(), "Expected early natural end");
+            if (command == Next) player.next();
+            if (command == Select) player.playAt(0);
+            if (command == Pause) player.pause();
+            chosen = player.entryId();
+        });
+        // Speed up the short track so its natural end retires the transition.
+        player.setPreferredPlaybackRate(2);
+        if (!check(waitFor([&] { return retired; }), "Overlap never retired")) return false;
+        if (command == Pause) {
+            ok &= check(!waitFor([&] { return player.playRequested() || player.playing(); }, 300)
+                        && player.paused() && player.entryId() == incoming &&
+                        player.entryGeneration() == generation + 1, "End ignored Pause");
+        } else {
+            ok &= check(waitFor([&] { return player.playing() && player.position() > 100; }) &&
+                        player.index() == (command == Select ? 0 : 2) &&
+                        player.entryGeneration() == generation + 2 && !player.transitioning() &&
+                        (command == Natural || player.entryId() == chosen) &&
+                        (command == Select ? player.entryId() == first : player.entryId() != first),
+                        "End overrode navigation or advanced twice");
+        }
+        qInfo() << "result" << player.index() << chosen << player.entryId() << generation
+                << player.entryGeneration() << player.position() << player.playbackState();
+    }
+    return ok;
+}
+
 static bool handoffCommands(const QTemporaryDir &data)
 {
     const auto first = QUrl::fromLocalFile(data.filePath("first.wav"));
@@ -3070,6 +3130,8 @@ int main(int argc, char **argv)
     QSettings::setDefaultFormat(QSettings::IniFormat);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, data.path());
 
+    if (app.arguments().value(1) == "--overlap-end")
+        return overlapEnd(data, app.arguments().value(2).toInt()) ? 0 : 1;
     if (app.arguments().value(1) == "--handoff-commands") return handoffCommands(data) ? 0 : 1;
     if (app.arguments().value(1) == "--preload-failure")
         return preloadFailure(data, app.arguments().at(2), app.arguments().at(3).toInt()) ? 0 : 1;
