@@ -329,6 +329,14 @@ For [#87](https://github.com/YoungLionOrganization/Music-Player/issues/87), comp
 
 Exercise slow loads, late start and end signals and delayed decoder errors across seek, manual navigation, route changes and deck reuse. Check deck identity and generation before handling deferred work. Verify no stale output, repeated preparation or double advance. Qualify Android provider delays and physical output separately.
 
+##### 4.5.2.1 Honor transport commands during deferred handoff failure
+
+A failed preparation can notify controllers before direct fallback. Keep the outgoing selection intact while retiring the failed deck. If a controller pauses, stops, clears the queue, seeks or selects a different entry during notification, the old failure must not restart playback or replace that decision. Resolve any surviving destination by occurrence ID. Verify the selected entry, generation, position and playback intent in Fade, Crossfade and Mix.
+
+##### 4.5.2.2 Qualify delayed starts, ends and route changes
+
+Exercise delayed starts, natural end, decoder errors and route changes while reusing a deck. Include slow provider loads and physical Android checks. Verify that retired callbacks cannot take over playback or cause a second advance.
+
 ### 4.6 Qualify automatic/manual transition settings
 
 **Contract / acceptance:** Persist duration/mode/auto/manual separately, handle short tracks and streams, stop inactive deck, no silent change to musical output.

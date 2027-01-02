@@ -75,6 +75,11 @@ can take you to that entry immediately. After fixing the file, choose
 **Retry**. To move past it, choose **Next** and then **Play**. Embedded
 cover art does not prevent an audio track from playing.
 
+If you pause, stop, seek, clear the queue or select another track just
+as a skip fails, the player keeps your latest choice. For example, if you
+pause while the current track is still selected, pressing Play resumes
+that track.
+
 An empty linked group receives tracks when you add them to the saved
 playlist. Unlinking an empty group removes it from the queue. If you linked
 the same playlist twice, the other group still receives updates.
