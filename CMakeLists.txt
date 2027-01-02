@@ -244,6 +244,8 @@ if(BUILD_TESTING AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
         add_test(NAME stereo-output COMMAND ${PYTHON3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/output-routing.py $<TARGET_FILE:PlayerQueueTest>
             ${PULSEAUDIO_EXECUTABLE} ${PACTL_EXECUTABLE} ${PAREC_EXECUTABLE} --stereo)
+        # Keep other CTest jobs off the runner during fixed wall-clock PCM captures.
+        set_tests_properties(stereo-output PROPERTIES RUN_SERIAL TRUE)
         set_tests_properties(output-routing stereo-output PROPERTIES TIMEOUT 75
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_MEDIA_BACKEND=ffmpeg")
     endif()
