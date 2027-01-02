@@ -1330,14 +1330,17 @@ void Player::setTransitionDuration(int milliseconds)
 void Player::setAutoTransitions(bool enabled)
 {
     if (enabled==m_autoTransitions) return;
-    cancelTransition(); m_attemptedSuccessor = 0; m_autoTransitions=enabled;
+    if (transitioning() && m_automatic) cancelTransition();
+    if (!transitioning()) m_attemptedSuccessor = 0;
+    m_autoTransitions = enabled;
     m_settings.setValue("transition/automatic",enabled); emit transitionSettingsChanged();
 }
 
 void Player::setManualTransitions(bool enabled)
 {
     if (enabled==m_manualTransitions) return;
-    cancelTransition(); m_manualTransitions=enabled;
+    if (transitioning() && !m_automatic) cancelTransition();
+    m_manualTransitions = enabled;
     m_settings.setValue("transition/manual",enabled); emit transitionSettingsChanged();
 }
 

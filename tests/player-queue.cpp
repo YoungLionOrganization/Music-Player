@@ -1614,6 +1614,63 @@ static bool crashCheckpoint(const QTemporaryDir &data, const QStringList &args)
                  !player->playRequested() && !player->playing(), "Interrupted save lost committed state");
 }
 
+static bool transitionPreferences(const QTemporaryDir &data)
+{
+    const auto first = QUrl::fromLocalFile(data.filePath("first.wav"));
+    const auto second = QUrl::fromLocalFile(data.filePath("second.wav"));
+    if (!writeWave(first.toLocalFile(), 2) || !writeWave(second.toLocalFile(), 5)) return false;
+    Player player;
+    player.setVolume(0.375);
+    player.setTransitionDuration(1000);
+    const auto outputs = player.findChildren<QAudioOutput *>();
+    if (outputs.size() != 2) return false;
+    for (bool automatic : {false, true}) {
+        for (int mode : {1, 2, 3}) {
+            player.clearQueue();
+            player.setTransitionMode(mode);
+            player.setAutoTransitions(automatic);
+            player.setManualTransitions(!automatic);
+            if (mode == 1) {
+                QSettings().sync();
+                if (QProcess::execute(QCoreApplication::applicationFilePath(),
+                        {"--reopen-transitions", QCoreApplication::applicationName(), data.path(),
+                         QString::number(automatic)}) != 0) return false;
+            }
+            player.enqueueMany({first, second});
+            const auto generation = player.entryGeneration();
+            player.play();
+            if (!waitFor([&] { return player.seekable() && player.position() > 100; })) return false;
+            auto *outgoing = outputs[0]->volume() > 0 ? outputs[0] : outputs[1];
+            auto *incoming = outgoing == outputs[0] ? outputs[1] : outputs[0];
+            if (!automatic) player.next();
+            // Observe Fade during preparation and both overlapping modes after the deck swap.
+            if (!check(waitFor([&] {
+                    return player.transitioning() && player.index() == (mode == 1 ? 0 : 1);
+                }), "Expected a transition before changing preferences")) return false;
+            const auto entry = player.entryId();
+            const auto position = player.position();
+            const float a = outputs[0]->volume(), b = outputs[1]->volume();
+            for (bool enabled : {true, false}) {
+                if (automatic) player.setManualTransitions(enabled);
+                else player.setAutoTransitions(enabled);
+                if (!check(player.transitioning() && player.entryId() == entry && player.position() >= position &&
+                           outputs[0]->volume() == a && outputs[1]->volume() == b &&
+                           player.autoTransitions() == (automatic || enabled) &&
+                           player.manualTransitions() == (!automatic || enabled),
+                           "Changing the other switch interrupted playback")) return false;
+            }
+            if (!check(waitFor([&] {
+                    return !player.transitioning() && player.source() == second && player.position() > 100;
+                }) && player.playing() && player.entryGeneration() == generation + 1 &&
+                       outgoing->volume() == 0 && incoming->volume() == 0.375f,
+                       "Handoff lost the successor or left the outgoing deck audible")) return false;
+            qInfo() << "Automatic" << automatic << "mode" << mode << "entry" << entry << "at" << position
+                    << "finished on" << player.entryId() << "at" << player.position();
+        }
+    }
+    return true;
+}
+
 static bool transitionEdits(const QTemporaryDir &data, int mode)
 {
     const auto first = QUrl::fromLocalFile(data.filePath("outgoing.wav"));
@@ -2793,6 +2850,17 @@ int main(int argc, char **argv)
     QSettings::setDefaultFormat(QSettings::IniFormat);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, data.path());
 
+    if (app.arguments().value(1) == "--reopen-transitions") {
+        app.setApplicationName(app.arguments().at(2));
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, app.arguments().at(3));
+        const bool automatic = app.arguments().at(4).toInt();
+        Player player;
+        return check(player.transitionMode() == 1 && player.transitionDuration() == 1000 &&
+                     player.autoTransitions() == automatic && player.manualTransitions() != automatic &&
+                     !player.playRequested(), "Restart changed independent preferences") ? 0 : 1;
+    }
+    if (app.arguments().value(1) == "--transition-preferences")
+        return transitionPreferences(data) ? 0 : 1;
     if (app.arguments().value(1) == "--transition-edits")
         return transitionEdits(data, app.arguments().value(2).toInt()) ? 0 : 1;
     if (app.arguments().value(1) == "--transition-recovery") return transitionRecovery(data) ? 0 : 1;
