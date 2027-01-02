@@ -337,6 +337,14 @@ A failed preparation can notify controllers before direct fallback. Keep the out
 
 Exercise delayed starts, natural end, decoder errors and route changes while reusing a deck. Include slow provider loads and physical Android checks. Verify that retired callbacks cannot take over playback or cause a second advance.
 
+###### 4.5.2.2.1 Preserve navigation at early overlap end
+
+An incoming recording can finish before the transition timer, for example after a speed increase. The natural end may advance the queue once if the same deck and generation still own playback after controllers receive the transition notification. Preserve Pause and any newer selection, even when two occurrences share a URL. Verify progress in Fade, Crossfade and Mix.
+
+###### 4.5.2.2.2 Verify delayed callbacks across deck reuse and routing
+
+Exercise late starts, end notifications and errors after a deck has been reassigned or the route has changed. Include slow providers and physical Android output. Verify that only the current occurrence controls progress and output.
+
 ### 4.6 Qualify automatic/manual transition settings
 
 **Contract / acceptance:** Persist duration/mode/auto/manual separately, handle short tracks and streams, stop inactive deck, no silent change to musical output.

@@ -68,6 +68,10 @@ window. With less time left, playback switches directly at the end. If
 preloading fails, editing an unrelated row leaves that attempt alone.
 A different copy of the same file has its own turn.
 
+If a short track ends while the transition is still in progress, pressing
+**Next** at that moment advances one place. Selecting a specific queue
+entry instead keeps that selection, even if the same file appears twice.
+
 If the next file is missing, unreadable, corrupt or contains only video,
 the current track can finish even when automatic transitions are on.
 Playback then stops on the unavailable entry. Choosing **Next** yourself
