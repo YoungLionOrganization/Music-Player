@@ -1630,6 +1630,79 @@ static bool crashCheckpoint(const QTemporaryDir &data, const QStringList &args)
                  !player->playRequested() && !player->playing(), "Interrupted save lost committed state");
 }
 
+static bool handoffCommands(const QTemporaryDir &data)
+{
+    const auto first = QUrl::fromLocalFile(data.filePath("first.wav"));
+    const auto missing = QUrl::fromLocalFile(data.filePath("missing.wav"));
+    const auto last = QUrl::fromLocalFile(data.filePath("last.wav"));
+    if (!writeWave(first.toLocalFile(), 5) || !writeWave(last.toLocalFile(), 4)) return false;
+    const auto session = std::make_unique<Player>();
+    auto &player = *session;
+    player.setTransitionDuration(800);
+    player.setAutoTransitions(false);
+    enum Command { Pause, Stop, Select, Clear, Seek };
+    bool ok = true;
+    for (int mode : {1, 2, 3}) {
+        player.setTransitionMode(mode);
+        for (auto command : {Pause, Stop, Select, Clear, Seek}) {
+            player.clearQueue();
+            player.enqueueMany({first, missing, last});
+            player.play();
+            if (!waitFor([&] { return player.seekable() && player.position() > 100; })) return false;
+            const auto id = player.entryId();
+            const auto generation = player.entryGeneration();
+            bool pending = false, issued = false, restarted = false;
+            QObject observer;
+            // A controller consumes the transition notification synchronously,
+            // while the decoder's deferred error handler is still on the stack.
+            const auto signal = command == Stop || command == Clear ? &Player::stateChanged
+                                                                   : &Player::transitionSettingsChanged;
+            QObject::connect(&player, signal, &observer, [&] {
+                if (issued) return;
+                if (player.transitioning()) pending = true;
+                else if (pending) {
+                    issued = true;
+                    switch (command) {
+                    case Pause: player.pause(); break;
+                    case Stop: player.stop(); break;
+                    case Select: player.playAt(2); break;
+                    case Clear: player.clearQueue(); break;
+                    case Seek: player.seekEntry(generation, 1500); break;
+                    }
+                }
+            });
+            QObject::connect(&player, &Player::stateChanged, &observer, [&] {
+                if (issued && command != Select && command != Seek && (player.playRequested() || player.playing()))
+                    restarted = true;
+            });
+            player.next();
+            if (!check(waitFor([&] { return issued; }), "Missing deferred handoff failure")) return false;
+            if (command == Select) {
+                ok &= check(waitFor([&] {
+                    return player.playbackFailed() || (!player.transitioning() && player.position() > 100);
+                }) && player.playing() && player.source() == last && player.index() == 2 &&
+                       player.entryGeneration() == generation + 1 && player.error().isEmpty(),
+                       "Deferred failure replaced the newer selection");
+            } else if (command == Seek) {
+                ok &= check(waitFor([&] { return player.position() > 1600; }) && player.playing() &&
+                           player.entryId() == id && player.entryGeneration() == generation &&
+                           !player.transitioning(), "Deferred failure discarded the outgoing seek");
+            } else {
+                const bool quiet = !waitFor([&] { return restarted || player.playRequested() || player.playing(); }, 300);
+                ok &= check(quiet && !player.transitioning() && !player.playbackFailed() &&
+                       (command == Clear ? player.queueSize() == 0 && player.index() == -1 && !player.entryId()
+                                         : player.entryId() == id && player.entryGeneration() == generation &&
+                                           player.paused() == (command == Pause)),
+                       "Deferred failure overrode a transport command");
+            }
+            qInfo() << "mode" << mode << "command" << int(command) << "row" << player.index()
+                    << "generation" << generation << player.entryGeneration() << player.playbackState()
+                    << "position" << player.position();
+        }
+    }
+    return ok;
+}
+
 static bool preloadFailure(const QTemporaryDir &data, const QString &ffmpeg, int mode)
 {
     const auto local = [&](const char *name) { return QUrl::fromLocalFile(data.filePath(name)); };
@@ -2997,6 +3070,7 @@ int main(int argc, char **argv)
     QSettings::setDefaultFormat(QSettings::IniFormat);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, data.path());
 
+    if (app.arguments().value(1) == "--handoff-commands") return handoffCommands(data) ? 0 : 1;
     if (app.arguments().value(1) == "--preload-failure")
         return preloadFailure(data, app.arguments().at(2), app.arguments().at(3).toInt()) ? 0 : 1;
     if (app.arguments().value(1) == "--reopen-transitions") {

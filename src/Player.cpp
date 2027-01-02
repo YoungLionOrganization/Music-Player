@@ -1302,25 +1302,26 @@ void Player::cancelTransition()
 
 void Player::fallbackTransition()
 {
-    const int index=m_pendingIndex;
-    // A speculative load never authorizes ending the current entry early.
-    if (m_automatic && m_media->mediaStatus() != QMediaPlayer::EndOfMedia) {
-        cancelTransition();
-        return;
-    }
-    // Do not restore the outgoing deck to full volume immediately before
-    // stopping it (e.g. after a failed sequential fade).
-    if (index>=0 && index<m_queue.size()) {
-        m_audio->setVolume(0);
-        m_transitionGuard=true;
-        m_media->stop();
-        m_transitionGuard=false;
-        select(index, m_pendingBackward);
-        play();
-        requestSave();
-    } else {
-        cancelTransition();
-    }
+    const auto target = m_ids.value(m_pendingIndex);
+    const auto generation = m_entryGeneration;
+    const bool backward = m_pendingBackward;
+    const bool speculative = m_automatic && m_media->mediaStatus() != QMediaPlayer::EndOfMedia;
+
+    // Retire the failed preparation while the outgoing entry is still intact.
+    // A controller can issue a new command synchronously from either notification.
+    cancelTransition();
+    if (speculative || !target || generation != m_entryGeneration || transitioning() ||
+        !playRequested() || interrupted() || m_attemptedSuccessor != target) return;
+
+    const int index = m_queueIndex.byId.value(target, -1);
+    if (index < 0) return;
+    m_audio->setVolume(0);
+    m_transitionGuard = true;
+    m_media->stop();
+    m_transitionGuard = false;
+    select(index, backward);
+    if (playRequested() && !interrupted() && entryId() == target) play();
+    requestSave();
 }
 
 void Player::maybeTransition()
@@ -2328,9 +2329,10 @@ bool Player::movePlaylistTrack(const QString &name, int from, int to)
 void Player::replaceQueue(const QList<QUrl> &tracks, int index, bool startPlaying, const QString &playlist)
 {
     cancelQueueBuild();
+    // Both cancellation and stop can notify controllers synchronously.
+    if (!startPlaying) m_transport = PlaybackState::Stopped;
     cancelTransition();
     m_media->stop();
-    if (!startPlaying) m_transport = PlaybackState::Stopped;
     m_queue = tracks;
     m_ids.clear();
     m_queueIndex = {};
