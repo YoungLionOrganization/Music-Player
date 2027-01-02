@@ -53,6 +53,14 @@ appears twice, moving the second copy in the saved playlist moves that copy
 in every linked group. Removing the first copy keeps the second playing
 from its current position. Unlink a group to edit its copy independently.
 
+In **Settings → Audio transitions**, choose a mode and duration. Use
+**Automatic transitions** for the end of a track and **Transitions on manual
+track changes** for skips. Each switch controls its own fades and overlaps.
+For example, turning off automatic transitions during a manual crossfade
+lets that crossfade finish. The player remembers both switches, the mode
+and the duration. HTTP streams switch directly. Recordings shorter than a
+second advance directly at the end.
+
 With automatic transitions enabled, the player checks the next track again
 after you add, move or remove queue entries. An eligible replacement can
 still blend in if at least 250 ms of playback time remain in the transition

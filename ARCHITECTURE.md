@@ -333,6 +333,14 @@ For [#91](https://github.com/YoungLionOrganization/Music-Player/issues/91), comp
 
 Verify separate mode, duration, automatic and manual preferences across restarts and changes during playback. Cover short recordings, streams, inactive deck shutdown and direct fallback. Keep the physical Android provider checks in [#77](https://github.com/YoungLionOrganization/Music-Player/issues/77) separate from desktop results.
 
+##### 4.6.2.1 Keep desktop transition preferences independent
+
+Restore mode, duration and both switches independently. A pending Fade or an overlap belongs to the command that started it, even after the incoming deck becomes active. Changing the other switch must preserve both gains, playback position and the intended handoff. Disabling the matching switch cancels the effect. Verify one advance and an inactive deck that is stopped, unloaded and silent. Check direct changes with the corresponding switch off, automatic advance from recordings shorter than one second and transitions to and from HTTP streams.
+
+##### 4.6.2.2 Qualify Android provider transitions
+
+The player accepts file and content schemes for transition preparation. On physical Android devices, verify duration and seekability for both MediaStore and SAF entries. Observe automatic and manual handoffs, deck changes, output and focus. Record direct fallback separately for unsupported providers. The [MP-01 reference APK procedure](MANUAL_TESTS.md#6-local-transitions-interrupted-fades-and-failures) describes the older file-only behavior.
+
 ### 4.7 Validate volume and device recovery
 
 **Contract / acceptance:** Master gain applies to both decks, mute/volume persist, route loss yields safe paused/recovered state; user-selected output and system-follow behavior documented.
