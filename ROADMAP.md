@@ -100,7 +100,7 @@ Dependencies: 1/5 before 4 and platform transport; 6/7 before 8/9; 10 before 11;
         - [x] 4.5.2.2.1 Preserve navigation at early overlap end — [MP-30 evidence](#mp-30-early-overlap-end) — [Architecture L340–L342](ARCHITECTURE.md#L340-L342)
         - [ ] 4.5.2.2.2 Verify delayed callbacks across deck reuse and routing — [Architecture L344–L346](ARCHITECTURE.md#L344-L346)
         - [x] 4.5.2.2.3 Replace a pending manual transition safely — [MP-31 evidence](#mp-31-rapid-skips-and-deck-reuse) — [Architecture L348–L350](ARCHITECTURE.md#L348-L350)
-        - [ ] 4.5.2.2.4 Preserve replay at early overlap end — [Architecture L352–L354](ARCHITECTURE.md#L352-L354)
+        - [x] 4.5.2.2.4 Preserve replay at early overlap end — [MP-33 evidence](#mp-33-replay-at-early-overlap-end) — [Architecture L352–L354](ARCHITECTURE.md#L352-L354)
   - [ ] 4.6 Qualify automatic/manual transition settings — [Architecture L356–L358](ARCHITECTURE.md#L356-L358)
     - [x] 4.6.1 Recheck automatic transitions after queue edits — [MP-26 evidence](#mp-26-automatic-transitions-after-queue-edits) — [#91](https://github.com/YoungLionOrganization/Music-Player/issues/91) — [Architecture L360–L362](ARCHITECTURE.md#L360-L362)
     - [ ] 4.6.2 Qualify independent transition preferences and fallback — [#77](https://github.com/YoungLionOrganization/Music-Player/issues/77) — [Architecture L364–L366](ARCHITECTURE.md#L364-L366)
@@ -869,3 +869,17 @@ Automatic advance reached t13 (660 Hz FLAC, 48 kHz) at RMS 767.56. MPRIS Next st
 Linux x64 with Qt 6.8.2 and FFmpeg 7.1.5 passed 95/95 in 370.94 seconds with `ctest --test-dir ../build -j1 --output-on-failure`. Qt 6.8.3 Release with FFmpeg 7.1 passed eight tests three times in 63.75 seconds with `ctest --test-dir ../mp12qt683 -R '^(master-mute|transition-preferences|transition-recovery|player-transport|output-routing|shell-session|queue-persistence|theme-ui)$' -V --repeat until-fail:3 -j3`.
 
 [All nine delivery jobs](https://github.com/YoungLionOrganization/Music-Player/actions/runs/53285827950) passed. All six desktop targets passed master-mute, shell-session, theme-ui and player-transport. Both Linux targets passed 95/95 including output-routing. Android CI built ARM64. [Physical recovery checks](MANUAL_TESTS.md) remain open under 4.7.2.
+
+## MP-33 Replay at early overlap end
+
+[Delivery a7b026e](https://github.com/YoungLionOrganization/Music-Player/commit/a7b026e40b2868c32c74ae2af0307672a3d2f5f6) covers 4.5.2.2.4. On 5c7b8e9, selecting the ending occurrence during transition retirement moved from row 1 to row 2 in Fade, Crossfade and Mix. Pause followed by immediate Play also advanced or started a new transition. The deck and generation stayed the same during these commands. In dde24f6 [Player](src/Player.cpp) stops the old playback deadline before notifying controllers and checks whether a command superseded the end.
+
+The [overlap-end tests](tests/player-queue.cpp) use six-second and 1.6-second mono 16 kHz WAVs. Start at 0.5× with a 3,600 ms transition and increase to 2× when the short recording takes over. All 21 cases passed. Running `PlayerQueueTest --overlap-end` with modes 1, 2 and 3 kept row 1 and its generation on replay (128 ms), immediate resume (128–320 ms) and a requested seek to 400 ms (528–656 ms). Pause held at 1,600 ms. Natural end and Next reached row 2 once. Selecting the first occurrence returned to row 0.
+
+A temporary [shell-session](tests/shell-session.cpp) probe used private D-Bus and a PulseAudio null sink, volume 0.7 and a five-second Crossfade. MPRIS Play started t12 (440 Hz MP3, 44.1 kHz). MPRIS Next at 862 ms and automatic preparation at 5,067 ms in separate runs reached t13 (four-second 660 Hz FLAC, 48 kHz). MPRIS set 2× during overlap. At 4,000 ms the bundled queue row replayed t13 from zero on deck B in generation 15. First PCM and position returned without a corrective seek. At playback position 192 ms the probe disabled automatic blending. MPRIS restored 1×. Natural end advanced once to t14 (990 Hz WAV, 44.1 kHz) in generation 16. MPRIS Pause held at 1,486 and 1,578 ms respectively. Focus request stayed zero.
+
+In an initial manual run a 600 ms mono 44.1 kHz S16 monitor window estimated 643 Hz with short zero runs. In both subsequent runs the same check measured 660 Hz at RMS 1432.98 as t13 advanced from 960 to 1,632 ms. The initial MP3 measured 440 Hz and t14 measured 990 Hz. The cause of the short silences remains open under 4.2. Physical output and slow provider checks remain open under 4.5.2.2.2.
+
+Linux x64 with Qt 6.8.2 and FFmpeg 7.1.5 passed 95/95 in 479.28 seconds with `ctest --test-dir ../build -j1 --output-on-failure`. Qt 6.8.3 Release with FFmpeg 7.1 passed 12 tests three times in 141.05 seconds with `ctest --test-dir ../mp12qt683 -R '^(overlap-end-.*|deck-reuse-.*|handoff-commands|player-navigation|transition-recovery|player-transport|output-routing|shell-session)$' -V --repeat until-fail:3 -j3`.
+
+[All nine delivery jobs](https://github.com/YoungLionOrganization/Music-Player/actions/runs/53298659945) passed. All six desktop targets passed overlap-end-1 through -3, player-transport and shell-session. Both Linux targets passed 95/95 including output-routing. Android CI built ARM64. Android device playback remains unverified.
