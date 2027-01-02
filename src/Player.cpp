@@ -1032,13 +1032,19 @@ void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
         // Retiring the overlap notifies controllers synchronously. A new
         // selection can reuse this deck and even the same source URL.
         const auto endedGeneration = m_entryGeneration;
-        cancelTransition();
-        if (media != m_media || endedGeneration != m_entryGeneration || !playRequested()) return;
+        // The ended decoder's deadline must not suppress an explicit replay.
+        m_watchdog.stop();
+        const bool unchanged = cancelTransition();
+        if (media != m_media || endedGeneration != m_entryGeneration || !playRequested() || interrupted()) return;
+        if (!unchanged) {
+            // A replay or seek kept the same occurrence. A seek alone leaves Qt stopped.
+            if (!playing()) play();
+            return;
+        }
         const int target = m_repeat == 2 ? m_index : nextIndex();
         if (target >= 0) navigate(target);
         else {
             m_transport = PlaybackState::Ended;
-            m_watchdog.stop();
             requestSave();
             emit stateChanged();
         }

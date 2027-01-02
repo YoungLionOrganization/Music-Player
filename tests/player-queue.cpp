@@ -1707,10 +1707,10 @@ static bool overlapEnd(const QTemporaryDir &data, int mode)
     auto &player = *session;
     player.setTransitionDuration(3600);
     player.setAutoTransitions(false);
-    enum Command { Natural, Next, Select, Pause };
+    enum Command { Natural, Next, Select, Pause, Replay, Resume, Seek };
     bool ok = true;
     player.setTransitionMode(mode);
-    for (auto command : {Natural, Next, Select, Pause}) {
+    for (auto command : {Natural, Next, Select, Pause, Replay, Resume, Seek}) {
         player.clearQueue();
         player.setPreferredPlaybackRate(0.5);
         player.enqueueMany({longTrack, shortTrack, longTrack, longTrack});
@@ -1735,6 +1735,12 @@ static bool overlapEnd(const QTemporaryDir &data, int mode)
             if (command == Next) player.next();
             if (command == Select) player.playAt(0);
             if (command == Pause) player.pause();
+            if (command == Replay) player.playAt(player.index());
+            if (command == Seek) player.seekEntry(generation + 1, 400);
+            if (command == Resume) {
+                player.pause();
+                player.play();
+            }
             chosen = player.entryId();
         });
         // Speed up the short track so its natural end retires the transition.
@@ -1744,6 +1750,12 @@ static bool overlapEnd(const QTemporaryDir &data, int mode)
             ok &= check(!waitFor([&] { return player.playRequested() || player.playing(); }, 300)
                         && player.paused() && player.entryId() == incoming &&
                         player.entryGeneration() == generation + 1, "End ignored Pause");
+        } else if (command == Replay || command == Resume || command == Seek) {
+            const auto start = command == Seek ? 400 : 0;
+            ok &= check(waitFor([&] { return player.playing() && player.position() > start + 100; }) &&
+                        player.playRequested() && player.entryId() == incoming &&
+                        player.entryGeneration() == generation + 1 && !player.transitioning() &&
+                        player.position() < player.duration(), "End overrode replay of the incoming entry");
         } else {
             ok &= check(waitFor([&] { return player.playing() && player.position() > 100; }) &&
                         player.index() == (command == Select ? 0 : 2) &&
