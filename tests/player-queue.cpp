@@ -1635,7 +1635,8 @@ static bool transitionPreferences(const QTemporaryDir &data)
     const auto first = QUrl::fromLocalFile(data.filePath("first.wav"));
     const auto second = QUrl::fromLocalFile(data.filePath("second.wav"));
     if (!writeWave(first.toLocalFile(), 2) || !writeWave(second.toLocalFile(), 5)) return false;
-    Player player;
+    const auto session = std::make_unique<Player>();
+    auto &player = *session;
     player.setVolume(0.375);
     player.setTransitionDuration(1000);
     const auto outputs = player.findChildren<QAudioOutput *>();
@@ -1692,7 +1693,8 @@ static bool transitionFallback(const QTemporaryDir &data)
     const auto shortClip = QUrl::fromLocalFile(data.filePath("short.wav"));
     const auto track = QUrl::fromLocalFile(data.filePath("track.wav"));
     if (!writeWave(shortClip.toLocalFile(), 0.75) || !writeWave(track.toLocalFile(), 2)) return false;
-    Player player;
+    const auto session = std::make_unique<Player>();
+    auto &player = *session;
     player.setTransitionMode(1);
     player.setTransitionDuration(1000);
     bool blended = false;
@@ -2914,10 +2916,11 @@ int main(int argc, char **argv)
         app.setApplicationName(app.arguments().at(2));
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, app.arguments().at(3));
         const bool automatic = app.arguments().at(4).toInt();
-        Player player;
-        return check(player.transitionMode() == 1 && player.transitionDuration() == 1000 &&
-                     player.autoTransitions() == automatic && player.manualTransitions() != automatic &&
-                     !player.playRequested(), "Restart changed independent preferences") ? 0 : 1;
+        // A stack fixture here reserves the analysis buffers for every test in main.
+        const auto player = std::make_unique<Player>();
+        return check(player->transitionMode() == 1 && player->transitionDuration() == 1000 &&
+                     player->autoTransitions() == automatic && player->manualTransitions() != automatic &&
+                     !player->playRequested(), "Restart changed independent preferences") ? 0 : 1;
     }
     if (app.arguments().value(1) == "--transition-fallback")
         return transitionFallback(data) ? 0 : 1;
