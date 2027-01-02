@@ -233,6 +233,10 @@ if(BUILD_TESTING AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     if(TARGET PulseRouting)
         target_link_libraries(PlayerQueueTest PRIVATE PulseRouting)
     endif()
+    if(PYTHON3_EXECUTABLE)
+        add_test(NAME pcm-integrity COMMAND ${PYTHON3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_pcm_integrity.py)
+    endif()
     if(TARGET PulseRouting AND PYTHON3_EXECUTABLE AND PULSEAUDIO_EXECUTABLE AND PACTL_EXECUTABLE AND PAREC_EXECUTABLE)
         add_test(NAME output-routing COMMAND ${PYTHON3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/output-routing.py $<TARGET_FILE:PlayerQueueTest>
