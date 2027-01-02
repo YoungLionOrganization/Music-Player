@@ -96,7 +96,7 @@ Dependencies: 1/5 before 4 and platform transport; 6/7 before 8/9; 10 before 11;
   - [ ] 4.6 Qualify automatic/manual transition settings — [Architecture L324–L326](ARCHITECTURE.md#L324-L326)
     - [x] 4.6.1 Recheck automatic transitions after queue edits — [MP-26 evidence](#mp-26-automatic-transitions-after-queue-edits) — [#91](https://github.com/YoungLionOrganization/Music-Player/issues/91) — [Architecture L328–L330](ARCHITECTURE.md#L328-L330)
     - [ ] 4.6.2 Qualify independent transition preferences and fallback — [#77](https://github.com/YoungLionOrganization/Music-Player/issues/77) — [Architecture L332–L334](ARCHITECTURE.md#L332-L334)
-      - [ ] 4.6.2.1 Keep desktop transition preferences independent — [Architecture L336–L338](ARCHITECTURE.md#L336-L338)
+      - [x] 4.6.2.1 Keep desktop transition preferences independent — [MP-27 evidence](#mp-27-independent-transition-preferences) — [Architecture L336–L338](ARCHITECTURE.md#L336-L338)
       - [ ] 4.6.2.2 Qualify Android provider transitions — [#77](https://github.com/YoungLionOrganization/Music-Player/issues/77) — [Architecture L340–L342](ARCHITECTURE.md#L340-L342)
   - [ ] 4.7 Validate volume and device recovery — [Architecture L344–L346](ARCHITECTURE.md#L344-L346)
   - [ ] 4.8 Establish audio quality regression — [Architecture L348–L350](ARCHITECTURE.md#L348-L350)
@@ -773,3 +773,19 @@ A temporary [shell-session](tests/shell-session.cpp) probe ran the bundled shell
 PulseAudio monitor samples (600 ms, mono 44.1 kHz S16) measured 440 Hz at RMS 1361.66 on t12 (156–2,272 ms), 660 Hz at RMS 1432.95 on t14 (1,824–2,496 ms), 880 Hz at RMS 1432.77 on t15 (2,229–2,879 ms) and 660 Hz at RMS 1432.95 on return (2,112–2,880 ms).
 
 [All nine delivery jobs](https://github.com/YoungLionOrganization/Music-Player/actions/runs/53210216551) passed. All six desktop logs confirmed transition-edits-1 through -3, player-navigation and shell-session. Android CI built ARM64. Physical listening remains open under 4.2 and 4.3.2. Transition preferences and Android provider checks remain open under 4.6.2.
+
+## MP-27 Independent transition preferences
+
+[Delivery 8939054](https://github.com/YoungLionOrganization/Music-Player/commit/893905408a4c35449d60776775707851e80580dc) covers 4.6.2.1. On 0d45960, enabling the other switch interrupted all six automatic and manual cases. Fade lost its pending handoff at 1,024 ms for automatic playback and 128 ms for Next. Crossfade and Mix ended as soon as the incoming entry became active. In 3a68a72 [Player](src/Player.cpp) checks which action started the transition before cancelling it.
+
+The [transition-preferences test](tests/player-queue.cpp) plays two- and five-second 16 kHz mono WAVs at master 0.375. Fresh processes restored Fade, 1,000 ms and both opposite pairs of switch values without autoplay. In each mode, enabling and disabling the unrelated switch preserved the entry, position and both gains. Each handoff advanced one generation and ended at gains zero and 0.375. In 34d499d, transition-fallback checked cancellation by the matching switch, direct Next and natural advance, and direct advance from a 750 ms WAV. With Crossfade enabled, stream-recovery verified direct advance from a loopback HTTP WAV, Previous back to the stream and Next to the local file.
+
+A temporary [shell-session](tests/shell-session.cpp) probe on 3a68a72 used the bundled shell offscreen, private D-Bus and PulseAudio, eight-second generated tones, master 0.7 and a 1,800 ms crossfade. MPRIS Play started t12 (44.1 kHz MP3). During automatic advance to t13 (48 kHz FLAC), clicking the manual switch off and on kept position at 288 ms. During MPRIS Next to t14 (44.1 kHz WAV), disabling automatic transitions kept position at 278 ms. Previous returned to t13 and Pause held at 2,688 ms. Decks A, B, A, B reported first PCM and position for generations 14–17 with focus request zero. After each handoff the outgoing deck was stopped with an empty source and zero gain.
+
+PulseAudio monitor captures (600 ms, mono 44.1 kHz S16) measured 440 Hz at RMS 1361.66 on t12 (156–2,298 ms), 660 Hz at RMS 1432.95 on t13 (1,920–2,496 ms), 880 Hz at RMS 1432.77 on t14 (2,043–2,693 ms) and 660 Hz at RMS 1432.95 on return (2,016–2,688 ms). No corrective seek was used.
+
+[Both Windows jobs on 648ade0](https://github.com/YoungLionOrganization/Music-Player/actions/runs/53224061724) reported 25 crashes each. With GCC `-fstack-reuse=none -fstack-usage` and `ulimit -s 1024`, transition-preferences, transition-fallback and queue-groups crashed on Linux. Moving the three new test players to the heap in 8939054 reduced the main stack frame from 897,696 to 679,568 bytes. All three passed under the same limit.
+
+Linux x64 with Qt 6.8.2 and FFmpeg 7.1.5 passed 83/83 in 252.78 seconds with `ctest --test-dir build -j1 --output-on-failure`. Qt 6.8.3 Release with FFmpeg 7.1 passed three repetitions of all eight checks in 113.72 seconds with `ctest --test-dir build -R '^(transition-fallback|transition-preferences|transition-recovery|transition-edits-.*|stream-recovery|shell-session)$' -V --repeat until-fail:3 -j2`.
+
+[All nine delivery jobs](https://github.com/YoungLionOrganization/Music-Player/actions/runs/53225969756) passed. All six desktop logs confirmed transition-preferences, transition-fallback, stream-recovery and shell-session. Android CI built ARM64. Physical listening and Android MediaStore and SAF playback remain open under 4.2, 4.3.2 and 4.6.2.2.
