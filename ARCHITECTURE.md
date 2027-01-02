@@ -389,6 +389,14 @@ On the native routes in 4.1.2, test selected and system outputs during route los
 
 **Contract / acceptance:** Use deterministic PCM fixtures and physical/listening tests for clicks, clipping, underruns, latency and channel integrity; no hidden DSP, volume normalization or resampling claims.
 
+#### 4.8.1 Verify steady stereo output on Linux
+
+Generate a different tone for each channel and recording. Sample the selected private PulseAudio monitor at 44.1 and 48 kHz during steady playback after startup, automatic advance and manual return. Verify channel identity, signal level, peak and longest continuous zero run in a fixed window. Test the detector with known faults. Preserve the routing checks in 4.1.1.
+
+#### 4.8.2 Qualify transition boundaries and physical output
+
+Measure clicks, clipping, gaps, underruns, latency and channel separation across actual boundaries. Compare decoded samples, backend events and consented hardware captures. Record listening results separately. Investigate the zero runs from MP-33 under 4.2.
+
 ## 5.0 Queue identity, shuffle and transport
 
 **Priority:** P0. **Ownership / inspection:** src/Player.cpp; src/TrackListModel.h; src/Mpris.cpp; tests/player-queue.cpp; docs/playlists.md.

@@ -45,6 +45,9 @@ For [#89](https://github.com/YoungLionOrganization/Music-Player/issues/89), use 
 
 For a separate Linux software check, configure with testing enabled, libpulse development files, Python 3, `pulseaudio`, `pactl` and `parec`. Run `ctest --test-dir build -R '^output-routing$' -V`. The fixture starts a private server and checks a generated tone on virtual output monitors. Expect a row change with the same selected device, nonzero signal on the requested monitors and system routing after removal. This leaves the hardware checks above pending.
 
+For 4.8.1, use the same Linux setup and run `ctest --test-dir build -R '^(pcm-integrity|stereo-output|output-routing)$' -V`. The stereo test plays five-second WAVs at master 0.375 with transitions off. Expect 440 Hz left and 880 Hz right on Primary (44.1 kHz), then 660 Hz left and 1,320 Hz right on Other (48 kHz) after automatic advance. Manual return restores the first pair. Compare the entry IDs, playback generations and monitor readings.
+
+Each capture skips 250 ms of monitor startup and checks the next 250 ms once. Each S16 channel needs RMS of at least 100, absolute peak below 32,767, less than 10 ms of consecutive zeros and at least 90% of its power at the expected frequency. These thresholds apply to the generated steady tones only. Record any failure with the rate, channel and reported metrics. Keep boundary and physical measurements separate under 4.8.2.
 
 Test revision [bcfa5665203273d5f26b4b762ad9574fc4162dc5](https://github.com/YoungLionOrganization/Music-Player/commit/bcfa5665203273d5f26b4b762ad9574fc4162dc5). [CI](https://github.com/YoungLionOrganization/Music-Player/actions/runs/51129905927) validated an unsigned ARM64 APK and skipped signing and upload. The download in the project README points to an older release.
 
