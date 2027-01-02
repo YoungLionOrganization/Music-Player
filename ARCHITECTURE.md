@@ -357,6 +357,10 @@ An incoming track can end while its transition is still active. A controller tha
 
 When a failed preparation closes, a controller can select the still-playing entry again during either the transition or state notification. This command supersedes direct fallback even though the active deck, entry generation and failed destination remain unchanged. Check both Next and selection of a nonadjacent entry in Fade, Crossfade and Mix. Without a new command, preserve the failure behavior in 4.5.1.
 
+###### 4.5.2.2.6 Follow a moved entry after a failed manual skip
+
+When a controller edits the queue as a failed preparation closes, keep the manual destination by occurrence ID until notifications finish. A move must not let an automatic preload take its place, even near the end of the outgoing track. Verify that direct fallback selects the moved occurrence once among duplicate URLs. Removing it cancels the skip. Newer transport commands still take precedence.
+
 ### 4.6 Qualify automatic/manual transition settings
 
 **Contract / acceptance:** Persist duration/mode/auto/manual separately, handle short tracks and streams, stop inactive deck, no silent change to musical output.
