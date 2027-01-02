@@ -407,6 +407,7 @@ private:
     void tracePlayback(const char *event, const QAudioBuffer *pcm = nullptr) const;
     QElapsedTimer m_traceClock;
     bool m_firstPcm = false, m_firstPosition = false;
+    void failPlayback(const QString &error);
     void connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap);
     void syncSystemAudioOutput();
     void applyAudioOutput(bool pinnedDefault);

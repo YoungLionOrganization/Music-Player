@@ -859,6 +859,28 @@ void Player::tracePlayback(const char *event, const QAudioBuffer *pcm) const
         << "channels" << (pcm ? pcm->format().channelCount() : 0);
 }
 
+static bool videoOnlyFile(const QMediaPlayer *media)
+{
+    // Attached artwork can coexist with audio. A video clock alone is not audio progress.
+    return media->hasVideo() && !media->hasAudio() && media->source().isLocalFile();
+}
+
+void Player::failPlayback(const QString &error)
+{
+    cancelTransition();
+    m_transport = PlaybackState::Failed;
+    m_watchdog.stop();
+    m_zeroStartTimer.stop();
+    m_retryRequired = true;
+    // Stop on the failed occurrence after any provider fallback is exhausted.
+    // Only an explicit command may retry or move past it, even under repeat.
+    m_error = isStream(source()) ? tr("Stream unavailable. Press Play to retry.") : error;
+    if (source().isLocalFile() || source().scheme() == "content")
+        m_queueModel.setFailed(m_index, entryId(), true);
+    clearAnalysis();
+    emit stateChanged();
+}
+
 void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
 {
     connect(media,&QMediaPlayer::positionChanged,this,[this,media] {
@@ -867,7 +889,7 @@ void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
             // Some multimedia backends do not expose decoded PCM taps.
             // A progressing, playing incoming deck is an alternate readiness signal.
             if (m_pendingIndex>=0 && m_pendingIndex<m_queue.size() && m_incomingStarted &&
-                media->source()==m_queue.at(m_pendingIndex) && media->position()>0
+                media->source()==m_queue.at(m_pendingIndex) && media->position()>0 && !videoOnlyFile(media)
                 && media->playbackState()==QMediaPlayer::PlayingState)
                 activateIncoming();
             return;
@@ -956,18 +978,7 @@ void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
                 return;
             }
         }
-        cancelTransition();
-        m_transport = PlaybackState::Failed;
-        m_watchdog.stop();
-        m_zeroStartTimer.stop();
-        m_retryRequired = true;
-        // Stop on the failed occurrence after any provider fallback is exhausted.
-        // Only an explicit command may retry or move past it, even under repeat.
-        m_error = isStream(source()) ? tr("Stream unavailable. Press Play to retry.") : error;
-        if (source().isLocalFile() || source().scheme() == "content")
-            m_queueModel.setFailed(m_index, entryId(), true);
-        clearAnalysis();
-        emit stateChanged();
+        failPlayback(error);
     });
     connect(media,&QMediaPlayer::mediaStatusChanged,this,[this,media](auto status) {
         if (m_transitionGuard) return;
@@ -975,7 +986,7 @@ void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
             if (m_pendingIndex>=0 && m_pendingIndex<m_queue.size()
                 && (status==QMediaPlayer::InvalidMedia
                     || (status==QMediaPlayer::LoadedMedia && media->source()==m_queue.at(m_pendingIndex)
-                        && (!media->isSeekable() || media->duration()<=0))))
+                        && (!media->isSeekable() || media->duration()<=0 || videoOnlyFile(media)))))
                 QTimer::singleShot(0,this,[this,media,serial=m_transitionSerial] {
                     if (serial==m_transitionSerial && media!=m_media && m_pendingIndex>=0) fallbackTransition();
                 });
@@ -984,6 +995,19 @@ void Player::connectDeck(QMediaPlayer *media, QAudioBufferOutput *tap)
             return;
         }
         tracePlayback("status");
+        if ((status == QMediaPlayer::LoadedMedia || status == QMediaPlayer::BufferedMedia ||
+             status == QMediaPlayer::EndOfMedia) && videoOnlyFile(media) && playRequested()) {
+            // Let Qt finish its load before stopping, and ignore a retired selection.
+            QTimer::singleShot(0, this, [this, media, generation = m_entryGeneration] {
+                if (media != m_media || generation != m_entryGeneration || !playRequested() ||
+                    !videoOnlyFile(media)) return;
+                m_transitionGuard = true;
+                media->stop();
+                m_transitionGuard = false;
+                failPlayback(tr("This file has no audio track."));
+            });
+            return;
+        }
         restorePosition();
         if (status==QMediaPlayer::BufferedMedia)
             scheduleZeroStartRecovery();

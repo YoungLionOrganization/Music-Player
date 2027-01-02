@@ -265,6 +265,11 @@ if(BUILD_TESTING AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
         add_test(NAME tagged-details COMMAND PlayerQueueTest --tagged ${FFMPEG_EXECUTABLE})
         set_tests_properties(tagged-details PROPERTIES TIMEOUT 20
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_MEDIA_BACKEND=ffmpeg")
+        foreach(mode IN ITEMS 0 1 2 3)
+            add_test(NAME preload-failure-${mode} COMMAND PlayerQueueTest --preload-failure ${FFMPEG_EXECUTABLE} ${mode})
+            set_tests_properties(preload-failure-${mode} PROPERTIES TIMEOUT 45
+                ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_MEDIA_BACKEND=ffmpeg;QT_FORCE_STDERR_LOGGING=1")
+        endforeach()
         add_test(NAME player-mp3-artwork COMMAND PlayerQueueTest --mp3-artwork ${FFMPEG_EXECUTABLE})
         set_tests_properties(player-mp3-artwork PROPERTIES TIMEOUT 60
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_MEDIA_BACKEND=ffmpeg")

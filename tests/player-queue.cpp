@@ -1630,6 +1630,80 @@ static bool crashCheckpoint(const QTemporaryDir &data, const QStringList &args)
                  !player->playRequested() && !player->playing(), "Interrupted save lost committed state");
 }
 
+static bool preloadFailure(const QTemporaryDir &data, const QString &ffmpeg, int mode)
+{
+    const auto local = [&](const char *name) { return QUrl::fromLocalFile(data.filePath(name)); };
+    const auto first = local("first.mp3");
+    const auto last = local("last.wav");
+    const auto corrupt = local("corrupt.mp3");
+    const auto video = local("video.m4a");
+    if (QProcess::execute(ffmpeg, {"-loglevel", "error", "-f", "lavfi", "-i",
+            "sine=frequency=440:duration=1.8", "-ar", "44100", "-ac", "2", first.toLocalFile()}) ||
+        QProcess::execute(ffmpeg, {"-loglevel", "error", "-f", "lavfi", "-i",
+            "color=size=32x32:duration=2", "-c:v", "mpeg4", "-f", "mp4", video.toLocalFile()}) ||
+        !writeWave(last.toLocalFile(), 3)) return false;
+    QFile bad(corrupt.toLocalFile());
+    if (!bad.open(QIODevice::WriteOnly) || bad.write("not audio") != 9) return false;
+    bad.close();
+    QList<QUrl> unusable{local("missing.mp3"), corrupt};
+#ifdef Q_OS_UNIX
+    const auto denied = local("denied.wav");
+    QFile file(denied.toLocalFile());
+    if (!QFile::copy(last.toLocalFile(), file.fileName()) || !file.setPermissions({})) return false;
+    if (!file.open(QIODevice::ReadOnly)) unusable.append(denied);
+    else qInfo() << "Permission denial unavailable for this account";
+#endif
+    unusable.append(video);
+    const auto session = std::make_unique<Player>();
+    auto &player = *session;
+    player.setTransitionMode(mode);
+    player.setTransitionDuration(1000);
+    player.setVolume(0.375);
+    const auto outputs = player.findChildren<QAudioOutput *>();
+    if (outputs.size() != 2) return false;
+    for (const auto &target : unusable) {
+        for (bool manual : {false, true}) {
+            player.clearQueue();
+            player.enqueueMany({first, target, last});
+            const auto id = player.entryId();
+            const auto generation = player.entryGeneration();
+            qint64 tail = 0;
+            int attempts = 0;
+            float minimum = 0.375f;
+            QObject observer;
+            QObject::connect(&player, &Player::positionChanged, &observer, [&] {
+                if (player.entryId() == id) tail = qMax(tail, player.position());
+            });
+            QObject::connect(&player, &Player::transitionSettingsChanged, &observer, [&] {
+                if (player.transitioning() && player.entryId() == id) ++attempts;
+            });
+            player.play();
+            if (!waitFor([&] { return player.seekable() && player.position() > 100; })) return false;
+            auto *active = outputs[0]->volume() > 0 ? outputs[0] : outputs[1];
+            QObject::connect(active, &QAudioOutput::volumeChanged, &observer, [&](float gain) {
+                if (player.entryId() == id) minimum = qMin(minimum, gain);
+            });
+            if (manual) player.next();
+            const bool failed = waitFor([&] { return player.playbackFailed() || player.index() == 2; });
+            qInfo() << target.fileName() << "manual" << manual << "tail" << tail << "gain" << minimum
+                    << "attempts" << attempts << "index" << player.index() << player.playbackState();
+            if (!check(failed && player.playbackFailed() && player.index() == 1 && !player.playing() &&
+                       !player.transitioning() && player.entryGeneration() == generation + 1 &&
+                       player.queueModel()->index(1, 0).data(TrackListModel::TrackDataRole).toMap()
+                           .value("playbackFailed").toBool(),
+                       "Unusable entry did not stop once on its own row")) return false;
+            if (!check(attempts == (mode ? 1 : 0) &&
+                       (manual ? tail < 1500 : tail >= 1750 && minimum == 0.375f),
+                       "Failed preload changed the outgoing tail or ignored a manual skip")) return false;
+            player.next();
+            if (player.index() != 2 || player.playRequested()) return false;
+            player.play();
+            if (!waitFor([&] { return player.playing() && player.position() > 100; })) return false;
+        }
+    }
+    return true;
+}
+
 static bool transitionPreferences(const QTemporaryDir &data)
 {
     const auto first = QUrl::fromLocalFile(data.filePath("first.wav"));
@@ -2912,6 +2986,8 @@ int main(int argc, char **argv)
     QSettings::setDefaultFormat(QSettings::IniFormat);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, data.path());
 
+    if (app.arguments().value(1) == "--preload-failure")
+        return preloadFailure(data, app.arguments().at(2), app.arguments().at(3).toInt()) ? 0 : 1;
     if (app.arguments().value(1) == "--reopen-transitions") {
         app.setApplicationName(app.arguments().at(2));
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, app.arguments().at(3));

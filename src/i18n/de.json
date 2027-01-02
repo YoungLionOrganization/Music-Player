@@ -444,6 +444,7 @@
   "The plugin QML could not be loaded: %1": "Plugin-QML konnte nicht geladen werden: %1",
   "The plugin folder could not be created.": "Plugin-Ordner konnte nicht erstellt werden.",
   "Theme color": "Themenfarbe",
+  "This file has no audio track.": "Diese Datei hat keine Audiospur.",
   "This automatic playlist is read-only.": "Diese automatische Wiedergabeliste ist schreibgeschützt.",
   "This is an HLS stream manifest. Enter its HTTP or HTTPS URL as a stream instead.": "Dies ist ein HLS-Stream-Manifest. Geben Sie die HTTP-/HTTPS-URL stattdessen als Stream ein.",
   "This package can run code with your account's permissions. Install it if you trust the publisher.": "Dieses Paket kann Code mit den Rechten Ihres Kontos ausführen. Nur installieren, wenn Sie dem Herausgeber vertrauen.",

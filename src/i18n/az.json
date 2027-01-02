@@ -444,6 +444,7 @@
   "The plugin QML could not be loaded: %1": "Plagin QML yüklənə bilmədi: %1",
   "The plugin folder could not be created.": "Plagin qovluğu yaradıla bilmədi.",
   "Theme color": "Mövzu rəngi",
+  "This file has no audio track.": "Bu faylda səs treki yoxdur.",
   "This automatic playlist is read-only.": "Bu avtomatik pleylist yalnız oxumaq üçündür.",
   "This is an HLS stream manifest. Enter its HTTP or HTTPS URL as a stream instead.": "Bu bir HLS yayım manifestidir. Bunun əvəzinə onun HTTP və ya HTTPS URL-ini yayım kimi daxil edin.",
   "This package can run code with your account's permissions. Install it if you trust the publisher.": "Bu paket hesabınızın icazələri ilə kod işlədə bilər. Yalnız yayımçıya etibar edirsinizsə quraşdırın.",

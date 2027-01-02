@@ -444,6 +444,7 @@
   "The plugin QML could not be loaded: %1": "Eklenti QML yüklenemedi: %1",
   "The plugin folder could not be created.": "Eklenti klasörü oluşturulamadı.",
   "Theme color": "Tema rengi",
+  "This file has no audio track.": "Bu dosyada ses parçası yok.",
   "This automatic playlist is read-only.": "Bu otomatik çalma listesi salt okunurdur.",
   "This is an HLS stream manifest. Enter its HTTP or HTTPS URL as a stream instead.": "Bu bir HLS akış manifestidir. Bunun yerine HTTP veya HTTPS URL'sini akış olarak girin.",
   "This package can run code with your account's permissions. Install it if you trust the publisher.": "Bu paket hesabınızın izinleriyle kod çalıştırabilir. Yayıncıya güveniyorsanız yükleyin.",

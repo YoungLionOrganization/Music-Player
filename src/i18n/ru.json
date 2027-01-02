@@ -444,6 +444,7 @@
   "The plugin QML could not be loaded: %1": "Не удалось загрузить QML плагина: %1",
   "The plugin folder could not be created.": "Не удалось создать папку плагина.",
   "Theme color": "Цвет темы",
+  "This file has no audio track.": "В этом файле нет аудиодорожки.",
   "This automatic playlist is read-only.": "Этот автоматический плейлист доступен только для чтения.",
   "This is an HLS stream manifest. Enter its HTTP or HTTPS URL as a stream instead.": "Это манифест потока HLS. Введите его HTTP/HTTPS URL как поток.",
   "This package can run code with your account's permissions. Install it if you trust the publisher.": "Этот пакет может выполнять код с правами вашей учётной записи. Устанавливайте, только если доверяете издателю.",
