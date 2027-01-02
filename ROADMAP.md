@@ -106,7 +106,7 @@ Dependencies: 1/5 before 4 and platform transport; 6/7 before 8/9; 10 before 11;
       - [x] 4.6.2.1 Keep desktop transition preferences independent — [MP-27 evidence](#mp-27-independent-transition-preferences) — [Architecture L364–L366](ARCHITECTURE.md#L364-L366)
       - [ ] 4.6.2.2 Qualify Android provider transitions — [#77](https://github.com/YoungLionOrganization/Music-Player/issues/77) — [Architecture L368–L370](ARCHITECTURE.md#L368-L370)
   - [ ] 4.7 Validate volume and device recovery — [Architecture L372–L374](ARCHITECTURE.md#L372-L374)
-    - [ ] 4.7.1 Persist mute and restore master volume — [Architecture L376–L378](ARCHITECTURE.md#L376-L378)
+    - [x] 4.7.1 Persist mute and restore master volume — [MP-32 evidence](#mp-32-persistent-mute) — [Architecture L376–L378](ARCHITECTURE.md#L376-L378)
     - [ ] 4.7.2 Verify volume recovery on physical devices — [Architecture L380–L382](ARCHITECTURE.md#L380-L382)
   - [ ] 4.8 Establish audio quality regression — [Architecture L384–L386](ARCHITECTURE.md#L384-L386)
 
@@ -854,3 +854,17 @@ Continuous PulseAudio monitors sampled 600 ms windows of mono 44.1 kHz S16. Prim
 Linux x64 with Qt 6.8.2 and FFmpeg 7.1.5 passed 94/94 in 364.41 seconds with `ctest --test-dir ../build -j1 --output-on-failure`. Qt 6.8.3 Release with FFmpeg 7.1 passed 12 tests three times in 99.33 seconds with `ctest --test-dir ../mp12qt683 -R '^(deck-reuse-.*|overlap-end-.*|handoff-commands|player-navigation|transition-recovery|player-transport|output-routing|shell-session)$' -V --repeat until-fail:3 -j3`.
 
 [All nine delivery jobs](https://github.com/YoungLionOrganization/Music-Player/actions/runs/53273335786) passed. All six desktop jobs passed deck-reuse-1 through -3, player-transport and shell-session. Both Linux targets passed 94/94 including output-routing. Android CI built ARM64. Other late callbacks, slow providers and physical Android output remain open under 4.5.2.2.2.
+
+## MP-32 Persistent mute
+
+[Delivery e9277d4](https://github.com/YoungLionOrganization/Music-Player/commit/e9277d44279b85c53114198a1f6e7817b7341e07) covers 4.7.1. On 6230a19 the [player test](tests/player-queue.cpp) found no `toggleMute()` method and [shell-session](tests/shell-session.cpp) found no mute action. In c6dcb54 [Player](src/Player.cpp) saves the last positive master level alongside the effective volume. In aaca15e the [playback menu](MusicPlayerContent/PlayerShell.qml) uses the same master level as the volume slider.
+
+The master-mute test used two occurrences of a three-second mono 16 kHz WAV. During manual Crossfade and automatic Mix at 1,200 ms, both deck gains went from positive to zero. After a second zero write the successor advanced from 0 to 1,152 ms in each case with one generation change. Unmute restored a combined gain of 0.375. Fresh processes opened two and 300 entries muted without autoplay. Unmute restored 0.25 and 0.625 respectively. A missing level and a stored value of 2 each fell back to 0.7. Space at 1,024 px in English and clicks at 360 px in Turkish changed 0.475 to zero and back without moving the paused entry or position.
+
+A temporary shell-session probe used private D-Bus and PulseAudio, ten-second local tones, 1,800 ms Crossfade and 600 ms mono 44.1 kHz S16 monitor samples. MPRIS set volume to 0.375 and started t12 (440 Hz MP3, 44.1 kHz) on Primary. RMS was 729.46. The menu muted at 2,063 ms. Both decks switched from Primary (44.1 kHz) to Other (48 kHz) and MPRIS repeated zero. Successive samples on both monitors measured zero while position advanced from 2,533 to 3,840 ms. Menu Unmute at 5,067 ms restored 0.375 and Other measured 440 Hz at RMS 729.81.
+
+Automatic advance reached t13 (660 Hz FLAC, 48 kHz) at RMS 767.56. MPRIS Next started t14 (990 Hz WAV, 44.1 kHz). MPRIS set zero during overlap and Other measured zero from 743 to 1,393 ms. Menu Unmute restored 0.375 at 2,693 ms and Other measured 990 Hz at RMS 767.54. Primary remained silent in both post-unmute samples. MPRIS Pause held t14 at 4,272 ms. Decks A, B and A reported first PCM and position in generations 14, 15 and 16 with focus request zero and no corrective seek.
+
+Linux x64 with Qt 6.8.2 and FFmpeg 7.1.5 passed 95/95 in 370.94 seconds with `ctest --test-dir ../build -j1 --output-on-failure`. Qt 6.8.3 Release with FFmpeg 7.1 passed eight tests three times in 63.75 seconds with `ctest --test-dir ../mp12qt683 -R '^(master-mute|transition-preferences|transition-recovery|player-transport|output-routing|shell-session|queue-persistence|theme-ui)$' -V --repeat until-fail:3 -j3`.
+
+[All nine delivery jobs](https://github.com/YoungLionOrganization/Music-Player/actions/runs/53285827950) passed. All six desktop targets passed master-mute, shell-session, theme-ui and player-transport. Both Linux targets passed 95/95 including output-routing. Android CI built ARM64. [Physical recovery checks](MANUAL_TESTS.md) remain open under 4.7.2.
