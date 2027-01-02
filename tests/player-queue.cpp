@@ -50,7 +50,7 @@ bool check(bool condition, const char *message)
 
 // Valid, quiet PCM fixtures for anything that reaches QMediaPlayer. Empty
 // files are appropriate only for large enumeration tests, not playback.
-bool writeWave(const QString &path, int seconds = 1)
+bool writeWave(const QString &path, double seconds = 1)
 {
     QFile file(path);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
@@ -60,7 +60,7 @@ bool writeWave(const QString &path, int seconds = 1)
     QDataStream out(&file);
     out.setByteOrder(QDataStream::LittleEndian);
     constexpr quint32 sampleRate = 16000;
-    const quint32 bytes = sampleRate * 2 * seconds;
+    const quint32 bytes = 2 * quint32(sampleRate * seconds);
     out.writeRawData("RIFF",4);
     out << quint32(36+bytes);
     out.writeRawData("WAVEfmt ",8);
@@ -671,8 +671,24 @@ bool streamRecovery(const QUrl &tone)
     }, 3500) && player.focusRequest() == focus && player.entryId() == entry && player.error().isEmpty(),
                "Retry lost seekable offset, PCM, focus or occurrence")) return false;
     qInfo() << "Resumed position ms and PCM RMS" << player.position() << player.scopeRms();
+    player.setTransitionMode(2);
+    bool blended = false;
+    QObject observer;
+    QObject::connect(&player, &Player::transitionSettingsChanged, &observer, [&] {
+        if (player.transitioning()) blended = true;
+    });
     player.seek(player.duration() - 500);
-    if (!check(waitFor([&] { return player.index() == 3; }), "Normal EOF did not advance")) return false;
+    if (!check(waitFor([&] { return player.index() == 3 && player.position() > 0; }) && !blended,
+               "Stream EOF did not advance directly")) return false;
+    player.previous();
+    if (!check(waitFor([&] { return player.index() == 2 && player.position() > 100 && player.playing(); }) &&
+               !blended && player.entryId() == entry, "Manual return to stream did not switch directly")) return false;
+    // Leave the stream before changing server behavior. The retry cases
+    // start with a fresh load from another entry, not a buffered replay.
+    player.next();
+    if (!check(waitFor([&] { return player.index() == 3 && player.position() > 0; }) && !blended,
+               "Manual skip from stream did not switch directly")) return false;
+    player.setTransitionMode(0);
 
     const auto start = [&] {
         player.stop();
@@ -1669,6 +1685,50 @@ static bool transitionPreferences(const QTemporaryDir &data)
         }
     }
     return true;
+}
+
+static bool transitionFallback(const QTemporaryDir &data)
+{
+    const auto shortClip = QUrl::fromLocalFile(data.filePath("short.wav"));
+    const auto track = QUrl::fromLocalFile(data.filePath("track.wav"));
+    if (!writeWave(shortClip.toLocalFile(), 0.75) || !writeWave(track.toLocalFile(), 2)) return false;
+    Player player;
+    player.setTransitionMode(1);
+    player.setTransitionDuration(1000);
+    bool blended = false;
+    QObject observer;
+    QObject::connect(&player, &Player::transitionSettingsChanged, &observer, [&] {
+        if (player.transitioning()) blended = true;
+    });
+    for (bool automatic : {false, true}) {
+        player.clearQueue();
+        player.enqueueMany({track, track});
+        player.play();
+        if (!waitFor([&] { return player.position() > 100 && player.seekable(); })) return false;
+        if (!automatic) player.next();
+        if (!waitFor([&] { return player.transitioning(); })) return false;
+        const auto generation = player.entryGeneration();
+        if (automatic) player.setAutoTransitions(false);
+        else player.setManualTransitions(false);
+        if (!check(!player.transitioning() && player.index() == 0 && player.playing(),
+                   "Disabling the active Fade did not cancel preparation")) return false;
+        blended = false;
+        if (!automatic) player.next();
+        if (!check(waitFor([&] { return player.index() == 1 && player.position() > 100; }) &&
+                   !blended && player.entryGeneration() == generation + 1 && player.playing(),
+                   "Disabled transition did not advance directly")) return false;
+        player.setManualTransitions(true);
+        player.setAutoTransitions(true);
+    }
+    player.clearQueue();
+    player.enqueueMany({shortClip, track});
+    blended = false;
+    player.play();
+    if (!check(waitFor([&] {
+            return player.source() == shortClip && player.duration() == 750 && player.position() > 0;
+        }), "Short recording did not play")) return false;
+    return check(waitFor([&] { return player.index() == 1 && player.position() > 100; }) &&
+                 player.playing() && !blended, "Sub-second recording started an automatic blend");
 }
 
 static bool transitionEdits(const QTemporaryDir &data, int mode)
@@ -2859,6 +2919,8 @@ int main(int argc, char **argv)
                      player.autoTransitions() == automatic && player.manualTransitions() != automatic &&
                      !player.playRequested(), "Restart changed independent preferences") ? 0 : 1;
     }
+    if (app.arguments().value(1) == "--transition-fallback")
+        return transitionFallback(data) ? 0 : 1;
     if (app.arguments().value(1) == "--transition-preferences")
         return transitionPreferences(data) ? 0 : 1;
     if (app.arguments().value(1) == "--transition-edits")
