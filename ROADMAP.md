@@ -97,7 +97,7 @@ Dependencies: 1/5 before 4 and platform transport; 6/7 before 8/9; 10 before 11;
     - [ ] 4.5.2 Guard delayed deck callbacks — [Architecture L328–L330](ARCHITECTURE.md#L328-L330)
       - [x] 4.5.2.1 Honor transport commands during deferred handoff failure — [MP-29 evidence](#mp-29-deferred-handoff-commands) — [Architecture L332–L334](ARCHITECTURE.md#L332-L334)
       - [ ] 4.5.2.2 Qualify delayed starts, ends and route changes — [Architecture L336–L338](ARCHITECTURE.md#L336-L338)
-        - [ ] 4.5.2.2.1 Preserve navigation at early overlap end — [Architecture L340–L342](ARCHITECTURE.md#L340-L342)
+        - [x] 4.5.2.2.1 Preserve navigation at early overlap end — [MP-30 evidence](#mp-30-early-overlap-end) — [Architecture L340–L342](ARCHITECTURE.md#L340-L342)
         - [ ] 4.5.2.2.2 Verify delayed callbacks across deck reuse and routing — [Architecture L344–L346](ARCHITECTURE.md#L344-L346)
   - [ ] 4.6 Qualify automatic/manual transition settings — [Architecture L348–L350](ARCHITECTURE.md#L348-L350)
     - [x] 4.6.1 Recheck automatic transitions after queue edits — [MP-26 evidence](#mp-26-automatic-transitions-after-queue-edits) — [#91](https://github.com/YoungLionOrganization/Music-Player/issues/91) — [Architecture L352–L354](ARCHITECTURE.md#L352-L354)
@@ -823,3 +823,17 @@ A recorder opened after Pause initially measured RMS 896.69 despite stationary p
 Linux x64 with Qt 6.8.2 and FFmpeg 7.1.5 passed 88/88 in 353.39 seconds with `ctest --test-dir ../build -j1 --output-on-failure`. Qt 6.8.3 Release with FFmpeg 7.1 passed all ten tests three times in 109.03 seconds with `ctest --test-dir ../mp12qt683 -R '^(handoff-commands|preload-failure-.*|queue-clear|player-navigation|transition-recovery|player-transport|shell-session)$' -V --repeat until-fail:3 -j3`. As in MP-28, only fixture generation used system FFmpeg with LD_LIBRARY_PATH unset.
 
 [All nine delivery jobs](https://github.com/YoungLionOrganization/Music-Player/actions/runs/53249323583) passed. All six desktop jobs passed handoff-commands, player-transport and shell-session. Both Linux targets passed 88/88 including preload-failure-0 through -3. Android CI built ARM64. Slow providers, delayed starts, ends and route changes remain open under 4.5.2.2. Physical Android playback and listening remain unverified.
+
+## MP-30 Early overlap end
+
+[Delivery f2527e4](https://github.com/YoungLionOrganization/Music-Player/commit/f2527e43d1a50a5ebaf571f7e593a6cc46e02da2) covers 4.5.2.2.1. On 4fdcce5 a short recording ended while a transition was active. A controller issued Next during retirement and selected row 2. The old end handler then advanced to row 3. Selecting row 0 instead landed back on row 1. Both errors reproduced in Fade, Crossfade and Mix. In 8932c48 [Player](src/Player.cpp) checks the active deck and entry generation after notifying controllers before handling the end.
+
+The [overlap-end tests](tests/player-queue.cpp) use a six-second WAV at rows 0, 2 and 3 and a 1.6-second WAV at row 1, both mono 16 kHz. Manual Next starts a 3,600 ms transition at 0.5×. Increasing speed to 2× after handoff lets row 1 reach 1,600 ms during the transition. All 12 cases passed. Ordinary end and Next each reached row 2 in one generation change from row 1. Selecting row 0 preserved the original occurrence. Each destination progressed past 100 ms. Pause held row 1 without restarting for 300 ms.
+
+A temporary [shell-session](tests/shell-session.cpp) probe ran the bundled shell offscreen with private D-Bus and PulseAudio, master 0.7 and a five-second crossfade. MPRIS Play started t12 (440 Hz MP3, 44.1 kHz). MPRIS Next at 888 ms started t13 (660 Hz FLAC, 48 kHz). With Rate set to 2, t13 reached EndOfMedia at 4,000 ms during overlap. Clicking the shell Next button from the retirement notification selected t14 (990 Hz WAV, 44.1 kHz) once. Returning Rate to 1 and pausing through MPRIS held t14 at 1,578 ms. Decks A, B and B reported first PCM and position for generations 14, 15 and 16 with focus request zero. No corrective seek was used.
+
+The continuous mono 44.1 kHz S16 monitor measured 440 Hz at RMS 1361.66 and 990 Hz at RMS 1432.77 over 600 ms each. During overlap a 300 ms sample contained both 880 Hz and 1,320 Hz at double speed on this backend. An initial run used 880 Hz for t14. Repeating with 990 Hz distinguished t14 from the outgoing tone at double speed.
+
+Linux x64 with Qt 6.8.2 and FFmpeg 7.1.5 passed 91/91 in 381.83 seconds with `ctest --test-dir ../build -j1 --output-on-failure`. Qt 6.8.3 Release with FFmpeg 7.1 passed nine tests three times in 83.16 seconds with `ctest --test-dir ../mp12qt683 -R '^(overlap-end-.*|handoff-commands|player-navigation|transition-recovery|player-transport|playback-speed|shell-session)$' -V --repeat until-fail:3 -j3`.
+
+[All nine delivery jobs](https://github.com/YoungLionOrganization/Music-Player/actions/runs/53261243549) passed. All six desktop jobs passed overlap-end-1 through -3, handoff-commands, player-transport and shell-session. Both Linux targets passed 91/91. Android CI built ARM64. Delayed callbacks across deck reuse and routing, slow providers and physical Android output remain open under 4.5.2.2.2.
