@@ -2339,6 +2339,33 @@ static bool outputRouting(const QString &root, const QString &phase)
         if (!routed(expected.id())) coherent = false;
     });
     qInfo() << phase << "initial" << player.outputIndex();
+    if (phase == "stereo") {
+        const auto track = [&](const QString &name) {
+            return QUrl::fromLocalFile(QDir(root).filePath(name));
+        };
+        player.setVolume(0.375);
+        player.enqueueMany({track("Primary.wav"), track("Other.wav")});
+        player.play();
+        const auto first = player.entryId();
+        const auto generation = player.entryGeneration();
+        const auto verify = [&](const QByteArray &sink, int row, int offset) {
+            if (!waitFor([&] { return player.index() == row && player.playing() && player.position() > 300; },
+                         8000)) return false;
+            const auto id = player.entryId();
+            const auto before = player.position();
+            qInfo() << "Stereo entry" << id << "position" << before;
+            if (!id || (row == 0 ? id != first : id == first)) return false;
+            return routed(sink) && step(("stereo " + sink).constData()) &&
+                   player.entryId() == id && player.entryGeneration() == generation + offset &&
+                   player.playing() && player.position() > before;
+        };
+        if (!check(verify("Primary", 0, 0), "Initial stereo output failed")) return false;
+        player.setOutputIndex(choice("Other"));
+        if (!check(verify("Other", 1, 1), "Automatic stereo advance failed")) return false;
+        player.setOutputIndex(0);
+        player.playAt(0);
+        return check(verify("Primary", 0, 2) && coherent, "Manual stereo return failed");
+    }
     if (phase == "select") {
         if (!writeWave(tone.toLocalFile(), 30) || !routed("Primary") || choice("Other") < 1) return false;
         player.setVolume(0.375);

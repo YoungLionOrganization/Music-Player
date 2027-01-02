@@ -241,7 +241,10 @@ if(BUILD_TESTING AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
         add_test(NAME output-routing COMMAND ${PYTHON3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/output-routing.py $<TARGET_FILE:PlayerQueueTest>
             ${PULSEAUDIO_EXECUTABLE} ${PACTL_EXECUTABLE} ${PAREC_EXECUTABLE})
-        set_tests_properties(output-routing PROPERTIES TIMEOUT 75
+        add_test(NAME stereo-output COMMAND ${PYTHON3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/output-routing.py $<TARGET_FILE:PlayerQueueTest>
+            ${PULSEAUDIO_EXECUTABLE} ${PACTL_EXECUTABLE} ${PAREC_EXECUTABLE} --stereo)
+        set_tests_properties(output-routing stereo-output PROPERTIES TIMEOUT 75
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_MEDIA_BACKEND=ffmpeg")
     endif()
     if(FFMPEG_EXECUTABLE AND PYTHON3_EXECUTABLE)
