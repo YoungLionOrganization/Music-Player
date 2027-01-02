@@ -513,6 +513,7 @@ private:
     bool m_fading = false, m_incomingStarted = false, m_transitionGuard = false;
     bool m_fadeOut = false;
     quint64 m_attemptedSuccessor = 0;
+    quint64 m_manualFallback = 0;
     bool m_autoTransitions = true, m_manualTransitions = true;
     quint64 m_transitionSerial = 0;
     QSettings m_settings;

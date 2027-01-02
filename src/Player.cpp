@@ -24,6 +24,7 @@
 #include <QSet>
 #include <QFile>
 #include <QSaveFile>
+#include <QScopedValueRollback>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -1084,6 +1085,10 @@ void Player::publishQueueEdit()
     // Checking now avoids losing the last eligible interval between position
     // updates. Explicit navigation and unrelated notifications stay separate.
     if (transitioning()) return;
+    // A moved manual destination still owns the skip, even if another row
+    // now qualifies for automatic preparation.
+    if (m_manualFallback && m_attemptedSuccessor == m_manualFallback &&
+        m_queueIndex.byId.contains(m_manualFallback)) return;
     if (m_attemptedSuccessor && m_ids.value(nextIndex()) != m_attemptedSuccessor)
         m_attemptedSuccessor = 0;
     maybeTransition();
@@ -1330,7 +1335,10 @@ void Player::fallbackTransition()
 
     // Retire the failed preparation while the outgoing entry is still intact.
     // Reselecting the outgoing occurrence changes only the command serial.
-    if (!cancelTransition()) return;
+    {
+        QScopedValueRollback<quint64> fallback(m_manualFallback, m_automatic ? 0 : target);
+        if (!cancelTransition()) return;
+    }
     if (speculative || !target || generation != m_entryGeneration || transitioning() ||
         !playRequested() || interrupted() || m_attemptedSuccessor != target) return;
 

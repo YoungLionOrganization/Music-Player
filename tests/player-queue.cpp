@@ -1779,16 +1779,23 @@ static bool handoffCommands(const QTemporaryDir &data)
     const auto session = std::make_unique<Player>();
     auto &player = *session;
     player.setTransitionDuration(800);
-    player.setAutoTransitions(false);
-    enum Command { Pause, Stop, Select, Clear, Seek, ReselectNext, ReselectDirect };
+    enum Command { Pause, Stop, Select, Clear, Seek, ReselectNext, ReselectDirect, Move, MoveLate, Remove };
     bool ok = true;
     for (int mode : {1, 2, 3}) {
         player.setTransitionMode(mode);
-        for (auto command : {Pause, Stop, Select, Clear, Seek, ReselectNext, ReselectDirect}) {
+        for (auto command : {Pause, Stop, Select, Clear, Seek, ReselectNext, ReselectDirect,
+                             Move, MoveLate, Remove}) {
             player.clearQueue();
+            player.setAutoTransitions(false);
+            quint64 target = 0;
             if (command == ReselectDirect) player.enqueueMany({first, last, missing});
-            else player.enqueueMany({first, missing, last});
-            player.play();
+            else if (command == Move || command == MoveLate || command == Remove) {
+                player.enqueueMany({first, missing, last, missing});
+                player.next();
+                target = player.entryId();
+            } else player.enqueueMany({first, missing, last});
+            if (target) player.playAt(0);
+            else player.play();
             if (!waitFor([&] { return player.seekable() && player.position() > 100; })) return false;
             const auto id = player.entryId();
             const auto generation = player.entryGeneration();
@@ -1797,7 +1804,7 @@ static bool handoffCommands(const QTemporaryDir &data)
             QObject observer;
             // A controller consumes the transition notification synchronously,
             // while the decoder's deferred error handler is still on the stack.
-            const auto signal = command == Stop || command == Clear || command == ReselectDirect
+            const auto signal = command == Stop || command == Clear || command == ReselectDirect || command == MoveLate
                 ? &Player::stateChanged : &Player::transitionSettingsChanged;
             QObject::connect(&player, signal, &observer, [&] {
                 if (issued) return;
@@ -1810,6 +1817,9 @@ static bool handoffCommands(const QTemporaryDir &data)
                     case Select: player.playAt(2); break;
                     case Clear: player.clearQueue(); break;
                     case Seek: player.seekEntry(generation, 1500); break;
+                    case Move:
+                    case MoveLate: player.move(1, 3); break;
+                    case Remove: player.remove(1); break;
                     case ReselectNext:
                     case ReselectDirect:
                         reselectedAt = player.position();
@@ -1824,6 +1834,10 @@ static bool handoffCommands(const QTemporaryDir &data)
                     (player.playRequested() || player.playing()))
                     restarted = true;
             });
+            if (command == MoveLate) {
+                player.seekEntry(generation, 4300);
+                player.setAutoTransitions(true);
+            }
             if (command == ReselectDirect) player.playAt(2);
             else player.next();
             if (!check(waitFor([&] { return issued; }), "Missing deferred handoff failure")) return false;
@@ -1833,6 +1847,15 @@ static bool handoffCommands(const QTemporaryDir &data)
                 }) && player.playing() && player.source() == last && player.index() == 2 &&
                        player.entryGeneration() == generation + 1 && player.error().isEmpty(),
                        "Deferred failure replaced the newer selection");
+            } else if (command == Move || command == MoveLate) {
+                ok &= check(waitFor([&] { return player.playbackFailed() || player.entryId() != target; }, 1000) &&
+                           player.playbackFailed() && player.entryId() == target && player.index() == 3 &&
+                           player.entryGeneration() == generation + 1 && !player.playRequested() &&
+                           !player.transitioning(), "Deferred failure lost the moved occurrence");
+            } else if (command == Remove) {
+                ok &= check(waitFor([&] { return player.position() > 400; }) && player.queueSize() == 3 &&
+                           player.playing() && player.entryId() == id && player.entryGeneration() == generation &&
+                           !player.transitioning(), "Deferred failure selected a substitute for a removed entry");
             } else if (command == ReselectNext || command == ReselectDirect) {
                 ok &= check(waitFor([&] {
                     return player.entryId() != id || player.position() > reselectedAt + 300;
