@@ -349,6 +349,10 @@ Exercise late starts, end notifications and errors after a deck has been reassig
 
 A second skip can retire the pending preparation before reusing its deck. Retirement notifies controllers synchronously. Honor a pause, stop, seek or newer selection made during notification, including a pause followed by immediate resume. Follow a moved destination by occurrence ID, abandon a removed destination and handle an empty queue. Verify ordinary rapid Next and duplicate recordings in Fade, Crossfade and Mix.
 
+###### 4.5.2.2.4 Preserve replay at early overlap end
+
+An incoming track can end while its transition is still active. A controller that reselects that occurrence, resumes after Pause or seeks during retirement keeps the same deck and generation. Retire the old playback deadline before notifying controllers. Verify that playback progresses from the requested position and that an unopposed end still advances once in Fade, Crossfade and Mix.
+
 ### 4.6 Qualify automatic/manual transition settings
 
 **Contract / acceptance:** Persist duration/mode/auto/manual separately, handle short tracks and streams, stop inactive deck, no silent change to musical output.

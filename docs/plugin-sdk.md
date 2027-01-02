@@ -40,6 +40,8 @@ Enable **Clear queue** when `player.queueGroupCount > 0`, even if the model has 
 
 In `player.queueModel`, `trackData.playbackFailed` marks a local file or content entry after an active decoder error and any provider fallback. The marker follows that occurrence through queue edits. It clears on decoded audio or playback progress, removal or session replacement. Offer `player.playAt(index)` for an explicit retry. Repeat modes stop on the failed entry. Network recovery is separate.
 
+If a short track ends during a transition, the host notifies controllers as the transition closes. Calling `player.playAt(player.index)` at that point replays the ending occurrence. Its entry ID and generation stay the same. A Pause followed by Play during the notification also keeps that occurrence.
+
 ### Shuffle controls
 
 Bind Previous and Next to `player.canGoPrevious` and `player.canGoNext`. Call `player.previous()` and `player.next()` so the host applies the restart threshold and history cursor. While Previous prepares a return to the first row or a shuffle history visit, the host sets `canGoPrevious` to false and ignores further Previous commands. Next can cancel that return even at the end of a shuffle cycle. The last visible row may still have a next turn. Duplicate URLs have separate turns, and removing the active row can change the selection without changing its URL. Use `entryGeneration` to guard decoder callbacks. The host tracks [shuffle order](playlists.md#shuffle-and-navigation) separately.
