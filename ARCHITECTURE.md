@@ -345,6 +345,10 @@ An incoming recording can finish before the transition timer, for example after 
 
 Exercise late starts, end notifications and errors after a deck has been reassigned or the route has changed. Include slow providers and physical Android output. Verify that only the current occurrence controls progress and output.
 
+###### 4.5.2.2.3 Replace a pending manual transition safely
+
+A second skip can retire the pending preparation before reusing its deck. Retirement notifies controllers synchronously. Honor a pause, stop, seek or newer selection made during notification, including a pause followed by immediate resume. Follow a moved destination by occurrence ID, abandon a removed destination and handle an empty queue. Verify ordinary rapid Next and duplicate recordings in Fade, Crossfade and Mix.
+
 ### 4.6 Qualify automatic/manual transition settings
 
 **Contract / acceptance:** Persist duration/mode/auto/manual separately, handle short tracks and streams, stop inactive deck, no silent change to musical output.

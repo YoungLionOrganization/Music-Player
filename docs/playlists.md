@@ -68,6 +68,12 @@ window. With less time left, playback switches directly at the end. If
 preloading fails, editing an unrelated row leaves that attempt alone.
 A different copy of the same file has its own turn.
 
+If you press **Next** twice while the first skip is still loading, the
+second skip targets the following queue entry. If the queue changes
+as the player cancels the first skip, it follows the target to its new
+position or cancels the skip if the target was removed. Pausing at that
+moment and pressing Play again resumes the selected track.
+
 If a short track ends while the transition is still in progress, pressing
 **Next** at that moment advances one place. Selecting a specific queue
 entry instead keeps that selection, even if the same file appears twice.
