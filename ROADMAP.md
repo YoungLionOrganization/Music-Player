@@ -110,7 +110,7 @@ Dependencies: 1/5 before 4 and platform transport; 6/7 before 8/9; 10 before 11;
     - [x] 4.7.1 Persist mute and restore master volume — [MP-32 evidence](#mp-32-persistent-mute) — [Architecture L380–L382](ARCHITECTURE.md#L380-L382)
     - [ ] 4.7.2 Verify volume recovery on physical devices — [Architecture L384–L386](ARCHITECTURE.md#L384-L386)
   - [ ] 4.8 Establish audio quality regression — [Architecture L388–L390](ARCHITECTURE.md#L388-L390)
-    - [ ] 4.8.1 Verify steady stereo output on Linux — [Architecture L392–L394](ARCHITECTURE.md#L392-L394)
+    - [x] 4.8.1 Verify steady stereo output on Linux — [MP-34 evidence](#mp-34-stereo-output-regression) — [Architecture L392–L394](ARCHITECTURE.md#L392-L394)
     - [ ] 4.8.2 Qualify transition boundaries and physical output — [Architecture L396–L398](ARCHITECTURE.md#L396-L398)
 
 ### 5. Queue identity, shuffle and transport (P0)
@@ -885,3 +885,17 @@ In an initial manual run a 600 ms mono 44.1 kHz S16 monitor window estimated 643
 Linux x64 with Qt 6.8.2 and FFmpeg 7.1.5 passed 95/95 in 479.28 seconds with `ctest --test-dir ../build -j1 --output-on-failure`. Qt 6.8.3 Release with FFmpeg 7.1 passed 12 tests three times in 141.05 seconds with `ctest --test-dir ../mp12qt683 -R '^(overlap-end-.*|deck-reuse-.*|handoff-commands|player-navigation|transition-recovery|player-transport|output-routing|shell-session)$' -V --repeat until-fail:3 -j3`.
 
 [All nine delivery jobs](https://github.com/YoungLionOrganization/Music-Player/actions/runs/53298659945) passed. All six desktop targets passed overlap-end-1 through -3, player-transport and shell-session. Both Linux targets passed 95/95 including output-routing. Android CI built ARM64. Android device playback remains unverified.
+
+## MP-34 Stereo output regression
+
+[Delivery 32e4665](https://github.com/YoungLionOrganization/Music-Player/commit/32e46657293c06ddf193bd6b8a5da9de3c46fe4f) covers 4.8.1. On 061aaae the routing check accepted downmixed RMS of at least 100. With generated 440/880 Hz tones at 44.1 kHz, a missing right channel still measured 2121.09, swapped channels 2999.68, a 15 ms gap 2909.13 and a saturated segment 3192.98. The [new detector](tests/pcm_integrity.py) and [controls](tests/test_pcm_integrity.py) in 26dce65 accepted both clean rates and rejected all 14 faulty windows including a one-channel 10 ms gap.
+
+In 4cb032a [PlayerQueueTest](tests/player-queue.cpp) plays five-second local WAVs with transitions off. The [private monitors](tests/output-routing.py) check the next 250 ms after 250 ms of startup. With volume 0.375 the first entry on Primary (44.1 kHz) measured 440/880 Hz at RMS 1590.61 per channel. Automatic advance to the second entry on Other (48 kHz) measured 660/1320 Hz at RMS 1590.57/1590.56. Manual return restored the first pair. Entry IDs were 1, 2 and 1 in generations 1, 2 and 3. Position advanced in each window.
+
+A temporary [shell-session](tests/shell-session.cpp) probe used the same tones, a private D-Bus session and a 44.1 kHz virtual output. MPRIS Play started t12 at generation 14. Automatic advance reached t13 in generation 15. The bundled Next button selected a second occurrence of the first WAV as t14 in generation 16. Positions advanced from 371 to 2,136 ms, 512 to 2,133 ms and 464 to 2,136 ms during the three captures. Both channels passed each time. Deck A reported first PCM and progress with focus request zero and no seek. MPRIS Pause held t14 at 2,321 ms.
+
+The retained MP-33 mono S16 capture had four zero runs longer than 5 ms after initial silence. At 44.1 kHz, frame offsets 167062, 183306, 208708 and 222139 began runs of 2,403, 396, 1,959 and 686 frames (54.49, 8.98, 44.42 and 15.56 ms). A separate concurrent Qt 6.8.3 run using the test code from 4cb032a failed on manual return with 1,411 zero frames and 87.1% tone power on the left. Four diagnostic reruns passed. PulseAudio also logged underrun recovery in passing runs. The cause remains open under 4.2.
+
+In 32e4665 CTest runs stereo-output alone, keeping the [same thresholds](MANUAL_TESTS.md). Linux x64 Qt 6.8.3 Release with FFmpeg 7.1 passed seven tests three times in 114.08 seconds with `ctest --test-dir ../mp12qt683 -R '^(pcm-integrity|stereo-output|output-routing|player-transport|shell-session|master-mute|linux-media-controls)$' -V --repeat until-fail:3 -j2`. All 18 channel measurements peaked at 2,250 with a longest zero run of one frame.
+
+Linux x64 Qt 6.8.2 with FFmpeg 7.1.5 passed 97/97 in 489.23 seconds with `ctest --test-dir ../build -j1 --output-on-failure`. After the scheduling change, `ctest --test-dir ../build -R '^(pcm-integrity|stereo-output|output-routing)$' -j2 --output-on-failure` passed 3/3 in 22.68 seconds. [All nine delivery jobs](https://github.com/YoungLionOrganization/Music-Player/actions/runs/53312102290) passed. Both Linux targets ran the three checks and passed 97/97. Android CI built ARM64. Physical playback, latency and transition boundaries remain open under 4.8.2.
