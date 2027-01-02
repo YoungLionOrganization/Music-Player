@@ -353,6 +353,10 @@ A second skip can retire the pending preparation before reusing its deck. Retire
 
 An incoming track can end while its transition is still active. A controller that reselects that occurrence, resumes after Pause or seeks during retirement keeps the same deck and generation. Retire the old playback deadline before notifying controllers. Verify that playback progresses from the requested position and that an unopposed end still advances once in Fade, Crossfade and Mix.
 
+###### 4.5.2.2.5 Preserve the outgoing selection after a failed skip
+
+When a failed preparation closes, a controller can select the still-playing entry again during either the transition or state notification. This command supersedes direct fallback even though the active deck, entry generation and failed destination remain unchanged. Check both Next and selection of a nonadjacent entry in Fade, Crossfade and Mix. Without a new command, preserve the failure behavior in 4.5.1.
+
 ### 4.6 Qualify automatic/manual transition settings
 
 **Contract / acceptance:** Persist duration/mode/auto/manual separately, handle short tracks and streams, stop inactive deck, no silent change to musical output.
