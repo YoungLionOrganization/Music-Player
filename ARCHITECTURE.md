@@ -321,6 +321,14 @@ Repeat #89 with physical device output capture. Compare rapid navigation, seek, 
 
 **Contract / acceptance:** Bind prepare/start/end/error callbacks to deck and generation, cancel safely on seek/manual next/route change; no stale audio or double advance.
 
+#### 4.5.1 Protect playback from unusable local preloads
+
+For [#87](https://github.com/YoungLionOrganization/Music-Player/issues/87), compare Off, Fade, Crossfade and Mix with a missing, corrupt, unreadable or video-only next file. A failed automatic preparation leaves the outgoing occurrence playing at its original gain until natural end. Video progress alone cannot activate a local deck. Audio with embedded artwork remains eligible. A manual skip may leave the outgoing track early. In both cases stop on the failed occurrence once, mark it for retry and let the user retry or move on.
+
+#### 4.5.2 Guard delayed deck callbacks
+
+Exercise slow loads, late start and end signals and delayed decoder errors across seek, manual navigation, route changes and deck reuse. Check deck identity and generation before handling deferred work. Verify no stale output, repeated preparation or double advance. Qualify Android provider delays and physical output separately.
+
 ### 4.6 Qualify automatic/manual transition settings
 
 **Contract / acceptance:** Persist duration/mode/auto/manual separately, handle short tracks and streams, stop inactive deck, no silent change to musical output.

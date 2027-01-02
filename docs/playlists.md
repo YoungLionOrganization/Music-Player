@@ -68,6 +68,13 @@ window. With less time left, playback switches directly at the end. If
 preloading fails, editing an unrelated row leaves that attempt alone.
 A different copy of the same file has its own turn.
 
+If the next file is missing, unreadable, corrupt or contains only video,
+the current track can finish even when automatic transitions are on.
+Playback then stops on the unavailable entry. Choosing **Next** yourself
+can take you to that entry immediately. After fixing the file, choose
+**Retry**. To move past it, choose **Next** and then **Play**. Embedded
+cover art does not prevent an audio track from playing.
+
 An empty linked group receives tracks when you add them to the saved
 playlist. Unlinking an empty group removes it from the queue. If you linked
 the same playlist twice, the other group still receives updates.
