@@ -1128,14 +1128,22 @@ static qint64 wallMilliseconds(qint64 mediaMs, double rate)
 
 bool Player::beginTransition(int index,bool automatic,bool backward)
 {
-    if (!m_transitionMode || (automatic ? !m_autoTransitions : !m_manualTransitions)
-        || !playing() || m_media->mediaStatus()==QMediaPlayer::EndOfMedia || index<0 || index>=m_queue.size()
+    const auto enabled = [&] { return m_transitionMode && (automatic ? m_autoTransitions : m_manualTransitions); };
+    if (!enabled() || !playing() || m_media->mediaStatus()==QMediaPlayer::EndOfMedia || index<0 || index>=m_queue.size()
         || index==m_index || !isTransitionEligibleUrl(source()) || !isTransitionEligibleUrl(m_queue.at(index))
         || !seekable() || duration()<=0) return false;
-    cancelTransition();
+    const auto target = m_ids.at(index);
+    const auto generation = m_entryGeneration;
+    // Retirement notifies controllers before we can reuse the deck. A newer
+    // decision also consumes this request, so callers must not fall back to select().
+    if (!cancelTransition() || generation != m_entryGeneration || transitioning() ||
+        !playing() || !playRequested() || interrupted() || !enabled()) return true;
+
+    index = m_queueIndex.byId.value(target, -1);
+    if (index < 0) return true;
     // A failed preload or explicit cancellation consumes this occurrence's
     // attempt. A different occurrence can still use the remaining window.
-    m_attemptedSuccessor = m_ids.at(index);
+    m_attemptedSuccessor = target;
     m_automatic = automatic;
     m_pendingBackward = backward;
     m_pendingIndex=index;
@@ -1275,18 +1283,18 @@ void Player::tickTransition()
     if (m_progress>=1.0) cancelTransition();
 }
 
-void Player::cancelTransition()
+bool Player::cancelTransition()
 {
     const bool was=transitioning();
     if (!was && otherMedia()->source().isEmpty() && otherMedia()->playbackState()==QMediaPlayer::StoppedState) {
         if (otherAudio()->volume()!=0) otherAudio()->setVolume(0);
-        if (m_recovering && playing()) return;
+        if (m_recovering && playing()) return true;
         m_recovering = false;
         m_transitionTimer.stop();
         m_audio->setVolume(m_masterVolume);
-        return;
+        return true;
     }
-    ++m_transitionSerial;
+    const auto serial = ++m_transitionSerial;
     m_transitionTimer.stop();
     m_incomingZeroStartTimer.stop();
     m_incomingZeroStartRecovered=false;
@@ -1301,6 +1309,7 @@ void Player::cancelTransition()
     else m_audio->setVolume(m_masterVolume);
     m_transitionGuard=false;
     if (was) { emit transitionSettingsChanged(); emit stateChanged(); }
+    return serial == m_transitionSerial;
 }
 
 void Player::fallbackTransition()
@@ -1430,6 +1439,7 @@ QString Player::playbackStateName() const
 
 void Player::stop()
 {
+    ++m_transitionSerial;
     cancelStreamRetry();
     m_watchdog.stop();
     m_streamPosition = 0;
@@ -3626,6 +3636,8 @@ void Player::playAt(int index)
         if (beginTransition(index,false)) return;
         select(index);
     } else {
+        // Selecting the outgoing occurrence can also supersede a replacement.
+        ++m_transitionSerial;
         if (transitioning()) cancelTransition();
         if (!m_retryRequired && m_media->mediaStatus() == QMediaPlayer::EndOfMedia) seek(0);
     }
@@ -3817,6 +3829,8 @@ void Player::scheduleIncomingZeroStartRecovery()
 
 void Player::suspendPlayback()
 {
+    // Even an immediate resume must not revive an interrupted replacement.
+    ++m_transitionSerial;
     // Qt can queue Play during LoadingMedia while reporting StoppedState.
     // Cancel that request before late data arrives, even without a playing deck.
     if (m_media->mediaStatus() == QMediaPlayer::LoadingMedia)
@@ -3972,6 +3986,7 @@ void Player::seek(qint64 position)
     if (seekable()) {
         m_zeroStartTimer.stop();
         m_zeroStartRecovered = true;
+        ++m_transitionSerial; // Also cancel a replacement waiting for retirement notifications.
         cancelTransition();
         m_attemptedSuccessor = 0;
         clearAnalysis();

@@ -445,7 +445,7 @@ private:
     bool beginTransition(int index, bool automatic, bool backward = false);
     void startIncoming();
     void activateIncoming();
-    void cancelTransition();
+    bool cancelTransition();
     void fallbackTransition();
     void tickTransition();
     void maybeTransition();

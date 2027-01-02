@@ -1630,6 +1630,74 @@ static bool crashCheckpoint(const QTemporaryDir &data, const QStringList &args)
                  !player->playRequested() && !player->playing(), "Interrupted save lost committed state");
 }
 
+static bool deckReuse(const QTemporaryDir &data, int mode)
+{
+    const auto tone = QUrl::fromLocalFile(data.filePath("reuse.wav"));
+    if (!writeWave(tone.toLocalFile(), 6)) return false;
+    const auto session = std::make_unique<Player>();
+    auto &player = *session;
+    player.setTransitionDuration(600);
+    player.setTransitionMode(mode);
+    player.setAutoTransitions(false);
+    enum Command { NoneIssued, Pause, Resume, Stop, Seek, Stay, Select, Move, Remove, Clear };
+    bool ok = true;
+    for (Command command : {NoneIssued, Pause, Resume, Stop, Seek, Stay, Select, Move, Remove, Clear}) {
+        player.clearQueue();
+        player.enqueueMany({tone, tone, tone, tone});
+        player.next();
+        player.next();
+        const auto target = player.entryId();
+        player.playAt(0);
+        if (!waitFor([&] { return player.seekable() && player.position() > 100; })) return false;
+        const auto first = player.entryId();
+        const auto generation = player.entryGeneration();
+        player.next();
+        if (!check(player.transitioning() && player.index() == 0, "First skip was not pending")) return false;
+        bool retired = false;
+        QObject observer;
+        QObject::connect(&player, &Player::transitionSettingsChanged, &observer, [&] {
+            if (retired || player.transitioning()) return;
+            retired = true;
+            switch (command) {
+            case NoneIssued: break;
+            case Pause: player.pause(); break;
+            case Stop: player.stop(); break;
+            case Seek: player.seekEntry(generation, 1500); break;
+            case Resume: player.pause(); player.play(); break;
+            case Stay: player.playAt(0); break;
+            case Select: player.playAt(3); break;
+            case Move: player.move(2, 1); break;
+            case Remove: player.remove(2); break;
+            case Clear: player.clearQueue(); break;
+            }
+        });
+        // Both requests run before the event loop can deliver incoming PCM.
+        player.next();
+        if (!check(retired, "Second skip did not retire the first preparation")) return false;
+        if (command == NoneIssued || command == Move || command == Select) {
+            const int row = command == Move ? 1 : command == Select ? 3 : 2;
+            ok &= check(waitFor([&] { return !player.transitioning() && player.position() > 100; }) &&
+                        player.playRequested() && player.playing() && player.index() == row &&
+                        (player.entryId() == target) == (command != Select) &&
+                        player.entryGeneration() == generation + 1, "Replacement selected the wrong occurrence");
+        } else {
+            const bool active = command == Resume || command == Seek || command == Stay || command == Remove;
+            const auto offset = player.position();
+            ok &= check(!waitFor([&] {
+                return player.transitioning() || player.playRequested() != active || player.playing() != active;
+            }, 700), "Superseded skip started another deck");
+            ok &= check(command == Clear ? player.queueSize() == 0 && !player.entryId()
+                : player.entryId() == first && player.entryGeneration() == generation &&
+                  player.paused() == (command == Pause) &&
+                  (active ? player.position() > offset : player.position() == offset) &&
+                  (command != Seek || player.position() > 1500), "Lost command during deck reuse");
+        }
+        qInfo() << "reuse" << mode << int(command) << player.index() << player.entryId()
+                << generation << player.entryGeneration() << player.position() << player.playbackState();
+    }
+    return ok;
+}
+
 static bool overlapEnd(const QTemporaryDir &data, int mode)
 {
     const auto longTrack = QUrl::fromLocalFile(data.filePath("long.wav"));
@@ -3130,6 +3198,8 @@ int main(int argc, char **argv)
     QSettings::setDefaultFormat(QSettings::IniFormat);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, data.path());
 
+    if (app.arguments().value(1) == "--deck-reuse")
+        return deckReuse(data, app.arguments().value(2).toInt()) ? 0 : 1;
     if (app.arguments().value(1) == "--overlap-end")
         return overlapEnd(data, app.arguments().value(2).toInt()) ? 0 : 1;
     if (app.arguments().value(1) == "--handoff-commands") return handoffCommands(data) ? 0 : 1;
