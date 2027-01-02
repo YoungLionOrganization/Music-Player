@@ -1695,6 +1695,17 @@ static bool preloadFailure(const QTemporaryDir &data, const QString &ffmpeg, int
             if (!check(attempts == (mode ? 1 : 0) &&
                        (manual ? tail < 1500 : tail >= 1750 && minimum == 0.375f),
                        "Failed preload changed the outgoing tail or ignored a manual skip")) return false;
+            const auto failedId = player.entryId();
+            if (!check(!player.error().isEmpty() && !waitFor([&] {
+                    return !player.playbackFailed() || player.entryId() != failedId ||
+                           player.entryGeneration() != generation + 1 || player.playing();
+                }, 200), "A late event retried or skipped the failed entry")) return false;
+            if (target == video) {
+                player.play();
+                if (!check(waitFor([&] { return player.playbackFailed(); }) && !player.playing() &&
+                           player.entryId() == failedId && player.entryGeneration() == generation + 2,
+                           "Explicit retry did not reopen the video-only occurrence once")) return false;
+            }
             player.next();
             if (player.index() != 2 || player.playRequested()) return false;
             player.play();
